@@ -152,15 +152,21 @@ assert(settingsScreenSource.includes('flex-wrap') && settingsScreenSource.includ
 
 const backdropSource = fs.readFileSync(path.join(root, 'src', 'components', 'Backdrop.tsx'), 'utf8');
 assert(
-  backdropSource.includes('material === "frosted"') &&
-    backdropSource.includes('material === "clear"') &&
-    backdropSource.includes('glass || frosted') &&
-    backdropSource.includes('glass || frosted || clear'),
-  'Backdrop must enable blur for glass/frosted and rich backdrop for glass/frosted/clear',
+  backdropSource.includes('liquidGlassMode !== "none"') &&
+    backdropSource.includes('BACKGROUND_PRESETS') &&
+    backdropSource.includes('GlassTargetProvider'),
+  'Backdrop must unify gradient/aurora/wallpaper pipeline on liquidGlassMode and expose GlassTargetProvider',
+);
+
+const courseCardSource = fs.readFileSync(path.join(root, 'src', 'components', 'CourseCard.tsx'), 'utf8');
+assert(
+  courseCardSource.includes('material={material}') && courseCardSource.includes('material !== "flat"'),
+  'CourseCard must pass explicit 4-style material to GlassContainer independently of liquidGlassMode',
 );
 
 const glassContainerSource = fs.readFileSync(path.join(root, 'src', 'components', 'GlassContainer.tsx'), 'utf8');
 assert(glassContainerSource.includes('allowTargetLookup={!!glassTarget}'), 'GlassContainer must forward allowTargetLookup to native view');
+assert(glassContainerSource.includes('material === undefined'), 'GlassContainer must delegate un-typed containers to unified PrismLiquidGlass');
 assert(glassContainerSource.includes('effectiveMaterial === "clear"'), 'GlassContainer must handle clear material without blur');
 assert(glassContainerSource.includes('effectiveMaterial === "frosted"') && glassContainerSource.includes('resolveFrostedOpticalProfile'), 'GlassContainer must handle frosted material with soft blur and creamy sheen');
 
@@ -179,6 +185,7 @@ for (const symbol of [
   'rimFocus',
   'alertShine',
   'hairlineSide',
+  'lensZoom',
 ]) {
   assert(ktSource.includes(symbol), `LiquidGlassModule.kt missing Phase 2 Prism symbol: ${symbol}`);
 }
@@ -213,34 +220,52 @@ for (const token of [
   'reportWhaleDockOrigin',
   'triggerWhaleWave',
   'floatingNavBar',
+  'localTargetRef',
+  'GlassTargetProvider',
 ]) {
   assert(dockSrc.includes(token), `PrismNavigationDock.tsx missing Phase 3 token: ${token}`);
 }
 
 const tabsDir = path.join(root, 'src', 'app', '(tabs)');
-for (const file of ['_layout.tsx', 'index.tsx', 'grades.tsx', 'assistant.tsx', 'settings.tsx']) {
+for (const file of ['_layout.tsx', 'index.tsx', 'grades.tsx', 'more.tsx', 'settings.tsx']) {
   assert(fs.existsSync(path.join(tabsDir, file)), `missing (tabs) route file: ${file}`);
 }
-for (const legacyFile of ['index.tsx', 'grades.tsx', 'assistant.tsx', 'settings.tsx']) {
+assert(!fs.existsSync(path.join(tabsDir, 'assistant.tsx')), 'assistant.tsx should be moved out of (tabs) to standalone route');
+assert(fs.existsSync(path.join(root, 'src', 'app', 'assistant.tsx')), 'standalone src/app/assistant.tsx route must exist');
+for (const legacyFile of ['index.tsx', 'grades.tsx', 'settings.tsx']) {
   assert(!fs.existsSync(path.join(root, 'src', 'app', legacyFile)), `legacy top-level route should be removed after (tabs) migration: ${legacyFile}`);
 }
 const tabsLayoutSrc = fs.readFileSync(path.join(tabsDir, '_layout.tsx'), 'utf8');
 assert(
-  tabsLayoutSrc.includes('PrismGlassHost') && tabsLayoutSrc.includes('PrismNavigationDock') && tabsLayoutSrc.includes('tabAnimation'),
-  'src/app/(tabs)/_layout.tsx must integrate PrismGlassHost, PrismNavigationDock, and tabAnimation',
+  tabsLayoutSrc.includes('PrismGlassHost') &&
+    tabsLayoutSrc.includes('PrismNavigationDock') &&
+    tabsLayoutSrc.includes('tabAnimation') &&
+    tabsLayoutSrc.includes('ScheduleEditSheet') &&
+    tabsLayoutSrc.includes('isAction: true'),
+  'src/app/(tabs)/_layout.tsx must integrate 5-item PrismNavigationDock with ScheduleEditSheet action interception',
 );
 const rootLayoutSrc = fs.readFileSync(path.join(root, 'src', 'app', '_layout.tsx'), 'utf8');
-assert(rootLayoutSrc.includes('name="(tabs)"'), 'src/app/_layout.tsx must mount (tabs) group');
+assert(
+  rootLayoutSrc.includes('name="(tabs)"') &&
+    rootLayoutSrc.includes('name="assistant"') &&
+    rootLayoutSrc.includes('AssistantFloatingOrb'),
+  'src/app/_layout.tsx must mount (tabs), standalone assistant route, and AssistantFloatingOrb',
+);
 
 const scheduleHeaderSrc = fs.readFileSync(path.join(root, 'src', 'components', 'schedule', 'ScheduleHeader.tsx'), 'utf8');
 assert(
-  scheduleHeaderSrc.includes('PrismButton') && scheduleHeaderSrc.includes('variant="glass"') && scheduleHeaderSrc.includes('size="bar"'),
-  'ScheduleHeader.tsx must expose glass bar PrismButtons for add/import actions',
+  !scheduleHeaderSrc.includes('topActionsRow') && !scheduleHeaderSrc.includes('quickToolsRow'),
+  'ScheduleHeader.tsx must remove top circular action buttons and quickToolsRow capsule bar',
 );
 const scheduleScreenSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'CourseScheduleScreen.tsx'), 'utf8');
 assert(
-  !scheduleScreenSrc.includes('<ActionBar') && scheduleScreenSrc.includes('onAddCourse=') && scheduleScreenSrc.includes('onImport='),
-  'CourseScheduleScreen.tsx must remove ActionBar conflict and wire onAddCourse/onImport to ScheduleHeader',
+  !scheduleScreenSrc.includes('<ActionBar') && !scheduleScreenSrc.includes('onAddCourse='),
+  'CourseScheduleScreen.tsx must remove ActionBar and migrated ScheduleHeader tool callbacks',
+);
+const moreToolsSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'MoreToolsScreen.tsx'), 'utf8');
+assert(
+  moreToolsSrc.includes('PrismLiquidGlass') && moreToolsSrc.includes('PrismCard') && moreToolsSrc.includes('getDockBottomClearance'),
+  'MoreToolsScreen.tsx must render adaptive PrismLiquidGlass/PrismCard tiles with dock clearance',
 );
 
 const { generatePrismColorScheme } = load('src/theme/hct.ts');
@@ -313,7 +338,10 @@ for (const token of [
   'textScale',
   'MIN_TEXT_SCALE',
   'MAX_TEXT_SCALE',
-  'useLegacyBackdrop',
+  '课程卡片样式',
+  '极致',
+  '标准',
+  '扁平',
 ]) {
   assert(settingsScreenSource.includes(token), `AppearanceSettings.tsx missing Phase 4-5 Prism token: ${token}`);
 }
@@ -356,13 +384,27 @@ assert(
 const assistantHeaderSrc = fs.readFileSync(path.join(root, 'src', 'components', 'assistant', 'AssistantHeader.tsx'), 'utf8');
 const assistantScreenSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'AssistantScreen.tsx'), 'utf8');
 assert(
-  assistantHeaderSrc.includes('router.canGoBack()') && assistantHeaderSrc.includes('SurfaceScope'),
-  'AssistantHeader.tsx must check router.canGoBack() and wrap content in SurfaceScope',
+  assistantHeaderSrc.includes('router.canGoBack()') &&
+    assistantHeaderSrc.includes('SurfaceScope') &&
+    !assistantHeaderSrc.includes('<GlassContainer'),
+  'AssistantHeader.tsx must blend directly onto Backdrop without outer GlassContainer box',
 );
 assert(
-  assistantScreenSrc.includes('getDockBottomClearance') && assistantScreenSrc.includes('usePrismTheme'),
-  'AssistantScreen.tsx must use getDockBottomClearance and usePrismTheme',
+  assistantScreenSrc.includes('AssistantOriginTransition') &&
+    assistantScreenSrc.includes('UnifiedChatView') &&
+    assistantScreenSrc.includes('usePrismTheme'),
+  'AssistantScreen.tsx must integrate AssistantOriginTransition, UnifiedChatView, and usePrismTheme',
 );
+for (const assistantFile of [
+  'AssistantFloatingOrb.tsx',
+  'AssistantOriginTransition.tsx',
+  'UnifiedChatView.tsx',
+]) {
+  assert(
+    fs.existsSync(path.join(root, 'src', 'components', 'assistant', assistantFile)),
+    `missing Phase 3 assistant component: ${assistantFile}`,
+  );
+}
 
 const importScreenSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'ImportScreen.tsx'), 'utf8');
 const whaleSettingsSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'WhaleSettingsScreen.tsx'), 'utf8');

@@ -117,7 +117,7 @@ export function PrismThemeProvider({ children }: PropsWithChildren) {
   const tabAnimation = useSettings((s) => s.tabAnimation);
   const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const textScale = useSettings((s) => s.textScale);
-  const useLegacyBackdrop = useSettings((s) => s.useLegacyBackdrop);
+  const useLegacyBackdrop = false;
 
   const colorScheme = useMemo(
     () =>

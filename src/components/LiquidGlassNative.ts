@@ -50,6 +50,7 @@ export interface NativeLiquidGlassViewProps extends ViewProps {
   glowStrength?: number;
   glowReach?: number;
   glowWash?: number;
+  lensZoom?: number;
 }
 
 const MODULE_NAME = "DarkStudyLiquidGlass";

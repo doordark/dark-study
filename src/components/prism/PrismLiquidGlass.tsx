@@ -200,6 +200,7 @@ export function PrismLiquidGlass({
           glowStrength={effectiveGlow?.strength ?? 0}
           glowReach={effectiveGlow?.reach ?? 1}
           glowWash={effectiveGlow?.wash ?? 0}
+          lensZoom={resolved.lensZoom}
         />
       );
     }

@@ -10,12 +10,10 @@ import {
   View,
 } from "react-native";
 
-import { GlassContainer } from "@/components/GlassContainer";
 import { PrismButton, PrismCard, PrismSheet } from "@/components/prism";
 import { useSettings } from "@/store/useSettings";
 import { rgba } from "@/theme/hct";
 import {
-  SurfaceScope,
   usePrismTheme,
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
@@ -53,13 +51,7 @@ export function GraduationProgressCard({
   gradeYears,
   defaultExpanded = false,
 }: GraduationProgressCardProps) {
-  const { isDark, colorScheme, useLegacyBackdrop } = usePrismTheme();
-  const material = useSettings((s) => s.material);
-  const useGlassSurface =
-    useLegacyBackdrop ||
-    material === "glass" ||
-    material === "frosted" ||
-    material === "clear";
+  const { isDark, colorScheme } = usePrismTheme();
   const subSize = useScaledFont(11.5);
 
   const targets = useSettings((s) => s.graduationCreditTargets);
@@ -606,17 +598,7 @@ export function GraduationProgressCard({
 
   return (
     <>
-      {useGlassSurface ? (
-        <GlassContainer
-          radius={AppCorner.listGroup}
-          intensity={42}
-          borderOpacity={0.22}
-        >
-          <SurfaceScope level="card">{cardBody}</SurfaceScope>
-        </GlassContainer>
-      ) : (
-        <PrismCard radius={AppCorner.listGroup}>{cardBody}</PrismCard>
-      )}
+      <PrismCard radius={AppCorner.listGroup}>{cardBody}</PrismCard>
 
       {/* 配置毕业学分目标弹窗 */}
       <PrismSheet

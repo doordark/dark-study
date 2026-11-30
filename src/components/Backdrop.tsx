@@ -21,11 +21,9 @@ import {
 } from "@/constants/backgrounds";
 import { GlassTargetProvider } from "@/components/GlassContainer";
 import { NativeLiquidGlassTargetView } from "@/components/LiquidGlassNative";
-import { PrismGlassHost } from "@/components/prism/PrismGlassHost";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings } from "@/store/useSettings";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
-import { resolveSurfaceColor } from "@/theme/prismTokens";
 import { renderQuality } from "@/utils/renderQuality";
 
 const GLASS_LIGHT_ORBS = [
@@ -43,9 +41,8 @@ const GLASS_DARK_ORBS = [
 ] as const;
 
 /**
- * 沉浸式底色与连续衰减的径向光场，为液态玻璃提供丰富且柔和的透射色。
- * 支持用户自定义背景图（覆盖在渐变之上，柔光叠加其上）。
- * 色调和光效可由大肥鱼代大爹切换。
+ * 沉浸式底色与连续衰减的径向光场，为全站液态玻璃与课程卡片提供统一的背景采样源。
+ * 支持极光柔光 / 纯净渐变切换及自定义壁纸，完全解耦自课程卡片四材质设置。
  */
 export function Backdrop({
   children,
@@ -56,22 +53,23 @@ export function Backdrop({
 }) {
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
-  const { colorScheme: prismScheme, useLegacyBackdrop } = usePrismTheme();
+  const { liquidGlassMode } = usePrismTheme();
   const backgroundImage = useSettings((s) => s.backgroundImage);
   const backgroundDim = useSettings((s) => s.backgroundDim);
   const tint = useSettings((s) => s.backgroundTint);
   const effect = useSettings((s) => s.backgroundEffect);
-  const material = useSettings((s) => s.material);
-  const glass = material === "glass";
-  const frosted = material === "frosted";
-  const clear = material === "clear";
+  const courseCardMaterial = useSettings((s) => s.material);
   const quality = useSettings((s) => s.renderQuality);
   const reduceTransparency = useReducedTransparency();
   const blurEnabled =
-    (glass || frosted) && !reduceTransparency && renderQuality(quality).blur;
+    (liquidGlassMode !== "none" ||
+      courseCardMaterial === "glass" ||
+      courseCardMaterial === "frosted") &&
+    !reduceTransparency &&
+    renderQuality(quality).blur;
   const glowId = React.useId().replace(/:/g, "");
   const insets = useSafeAreaInsets();
-  // 玻璃材质下，这层背景会被本页所有玻璃卡片当作模糊与折射源
+  // 背景层作为页面内玻璃组件与课程卡片的统一模糊/折射目标
   const glassTarget = React.useRef<ComponentRef<typeof View> | null>(null);
   const [glassTargetId, setGlassTargetId] = React.useState<number | undefined>(
     undefined,
@@ -87,7 +85,7 @@ export function Backdrop({
 
   const preset = BACKGROUND_PRESETS[resolveTint(tint)];
   const mode = resolveEffect(effect);
-  const richGlassBackdrop = (glass || frosted || clear) && !reduceTransparency;
+  const richGlassBackdrop = liquidGlassMode !== "none" && !reduceTransparency;
   const gradientColors = richGlassBackdrop
     ? isDark
       ? preset.glassDark
@@ -284,23 +282,8 @@ export function Backdrop({
     </>
   );
 
-  const legacyActive =
-    useLegacyBackdrop || Boolean(backgroundImage) || glass || frosted || clear;
-
-  if (!legacyActive) {
-    return (
-      <PrismGlassHost
-        backgroundColor={resolveSurfaceColor(prismScheme, "page")}
-        overlay={overlay}
-      >
-        <View style={{ flex: 1, paddingTop: insets.top }}>{children}</View>
-      </PrismGlassHost>
-    );
-  }
-
-  // 页面级模糊源：本页面的玻璃组件模糊并折射本页面的背景。
-  // 不在导航器外层共享模糊源——BlurTarget 会代理子视图树，
-  // 仅包裹纯静态背景层，内容层作为其兄弟节点，彻底避免嵌套采样与转场异常。
+  // 页面级模糊源：统一使用极光/渐变/壁纸背景作为本页液态玻璃与课程卡片的采样目标，
+  // 仅包裹纯静态背景层，内容层与悬浮层作为兄弟节点，避免嵌套采样与转场异常。
   return (
     <GlassTargetProvider
       target={blurEnabled ? glassTarget : undefined}

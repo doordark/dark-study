@@ -179,6 +179,10 @@ class LiquidGlassModule : Module() {
         view.glowWash = wash
       }
 
+      Prop("lensZoom") { view: LiquidGlassView, zoom: Float ->
+        view.lensZoom = zoom
+      }
+
       OnViewDidUpdateProps { view: LiquidGlassView ->
         view.syncGlassState()
       }
@@ -191,6 +195,11 @@ class LiquidGlassModule : Module() {
 }
 
 private class UIManagerCompatibleLiquidBlurTarget(context: Context) : BlurTarget(context) {
+  init {
+    clipChildren = false
+    clipToPadding = false
+  }
+
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
     // React Native UIManager lays out children directly.
   }
@@ -206,6 +215,8 @@ class LiquidGlassTargetView(context: Context, appContext: AppContext) : ExpoView
   internal val blurTarget: BlurTarget = UIManagerCompatibleLiquidBlurTarget(context)
 
   init {
+    clipChildren = false
+    clipToPadding = false
     super.addView(
       blurTarget,
       LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
@@ -365,6 +376,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   internal var glowStrength = 0f
   internal var glowReach = 1f
   internal var glowWash = 0f
+  internal var lensZoom = 1f
 
   private var blurTargetId: Int? = null
   private var targetView: BlurTarget? = null
@@ -701,7 +713,23 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     super.onSizeChanged(w, h, oldw, oldh)
     needsClipUpdate = true
     if (w > 0 && h > 0 && isAttachedToWindow) {
-      resolveAndConfigure(allowRetry = true)
+      val needsTargetBind =
+        configuredTarget == null && configuredSharpTarget == null
+      if (needsTargetBind) {
+        resolveAndConfigure(allowRetry = true)
+      } else {
+        if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
+        if (blurView.visibility == View.VISIBLE) blurView.invalidate()
+        applyRenderEffect()
+      }
+    }
+  }
+
+  override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+    super.onLayout(changed, left, top, right, bottom)
+    if (changed && width > 0 && height > 0 && isAttachedToWindow) {
+      if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
+      if (blurView.visibility == View.VISIBLE) blurView.invalidate()
     }
   }
 
@@ -807,6 +835,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
       shader.setFloatUniform("alertShine", alertShine.coerceIn(0f, 1f))
       shader.setFloatUniform("glowParams", glowX, glowY, glowStrength.coerceIn(0f, 1f), glowReach.coerceAtLeast(1f))
       shader.setFloatUniform("glowWash", glowWash.coerceIn(0f, 1f))
+      shader.setFloatUniform("lensZoom", lensZoom.coerceIn(1f, 1.45f))
       setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
       true
     } catch (_: Throwable) {
@@ -985,6 +1014,7 @@ private const val PRISM_LIQUID_GLASS_AGSL = """
   uniform float alertShine;
   uniform float4 glowParams;
   uniform float glowWash;
+  uniform float lensZoom;
 
   const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
   const float kLine = 0.67;
@@ -1072,9 +1102,13 @@ private const val PRISM_LIQUID_GLASS_AGSL = """
 
     float2 shiftDp;
     if (lens) {
-      shiftDp = n * (-refractionDepth)
-        * smoothstep(0.0, bevelDp, inset)
-        * (1.0 - smoothstep(bevelDp, halfMinor, inset));
+      float zoomGain = clamp(lensZoom - 1.0, 0.0, 0.45);
+      float radialFactor = smoothstep(0.0, bevelDp * 1.1, inset);
+      float2 magShiftDp = pDp * (1.0 / (1.0 + zoomGain * radialFactor) - 1.0);
+      float2 bevelShiftDp = n * (-refractionDepth)
+        * smoothstep(0.0, bevelDp * 0.45, inset)
+        * (1.0 - smoothstep(bevelDp * 0.45, bevelDp * 1.65, inset));
+      shiftDp = magShiftDp + bevelShiftDp;
     } else {
       float depth = min(refractionDepth, halfMinor) * (1.0 - sqrt(max(1.0 - rise * rise, 0.0)));
       shiftDp = -n * depth;
@@ -1086,14 +1120,22 @@ private const val PRISM_LIQUID_GLASS_AGSL = """
     float microFrostPx = rimBlur * rise * rise * density * 0.65;
 
     float3 col = sampleBackdrop(basePx, microFrostPx, minBound, maxBound);
-    if (dispersion > 0.001 && inset < kPartReach) {
-      float2 partDp = float2(n.y, n.x) * 0.5 * dispersion
-        * (0.6 + 0.4 * abs(n.y) * max(1.0 - inset / kPartHold, 0.0))
-        * (1.0 - smoothstep(kPartHold, kPartReach, inset));
-      float2 partPx = partDp * density;
-      float3 redSample = sampleBackdrop(basePx + partPx, microFrostPx, minBound, maxBound);
-      float3 blueSample = sampleBackdrop(basePx - partPx, microFrostPx, minBound, maxBound);
-      col = float3(redSample.r, col.g, blueSample.b);
+    if (dispersion > 0.001) {
+      if (lens && inset < bevelDp * 1.35) {
+        float rimEdge = 1.0 - smoothstep(0.0, bevelDp * 1.35, inset);
+        float2 partPx = n * dispersion * 0.55 * rimEdge * density;
+        float3 redSample = sampleBackdrop(basePx + partPx, microFrostPx, minBound, maxBound);
+        float3 blueSample = sampleBackdrop(basePx - partPx, microFrostPx, minBound, maxBound);
+        col = float3(redSample.r, col.g, blueSample.b);
+      } else if (!lens && inset < kPartReach) {
+        float2 partDp = float2(n.y, n.x) * 0.5 * dispersion
+          * (0.6 + 0.4 * abs(n.y) * max(1.0 - inset / kPartHold, 0.0))
+          * (1.0 - smoothstep(kPartHold, kPartReach, inset));
+        float2 partPx = partDp * density;
+        float3 redSample = sampleBackdrop(basePx + partPx, microFrostPx, minBound, maxBound);
+        float3 blueSample = sampleBackdrop(basePx - partPx, microFrostPx, minBound, maxBound);
+        col = float3(redSample.r, col.g, blueSample.b);
+      }
     }
 
     col = clamp(mix(float3(dot(col, kLuma)), col, saturation) * brightness, 0.0, 1.0);
@@ -1119,7 +1161,10 @@ private const val PRISM_LIQUID_GLASS_AGSL = """
     float within = max(inset - kLine, 0.0);
     float facing;
     if (lens) {
-      facing = smoothstep(0.65, 0.95, abs(n.y));
+      float2 normN = normalize(n + float2(0.0001));
+      float diag1 = clamp(dot(normN, normalize(float2(-0.72, -0.69))), 0.0, 1.0);
+      float diag2 = clamp(dot(normN, normalize(float2(0.72, 0.69))), 0.0, 1.0);
+      facing = clamp(0.28 + 0.72 * pow(max(diag1, diag2), 1.6) + 0.35 * smoothstep(0.65, 0.98, abs(n.y)), 0.0, 1.35);
     } else {
       float rise2 = n.y * n.y;
       float rise4 = rise2 * rise2;
@@ -1130,6 +1175,11 @@ private const val PRISM_LIQUID_GLASS_AGSL = """
     float tail = clamp(1.0 - max(inset - kLine, 0.0) / kRimTail, 0.0, 1.0);
     float shine = min(rimStrength * facing * mix(band, tail, rimTail), 1.0);
     glass += (float3(1.0) - (1.0 - rimAdded) * glass) * shine;
+    if (lens) {
+      float2 normPos = pDp / max(halfSizeDp, float2(1.0));
+      float dome = exp(-dot(normPos, normPos) * 1.8) * 0.06;
+      glass += float3(dome);
+    }
 
     if (alertShine > 0.001 && inset < 5.05) {
       float turn = atan(abs(pDp.x), max(abs(pDp.y), 0.001));

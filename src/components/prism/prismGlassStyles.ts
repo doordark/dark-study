@@ -29,6 +29,7 @@ export interface ResolvedPrismGlassStyle {
   hairline: number;
   hairlineSide: number;
   alertShine: number;
+  lensZoom: number;
 }
 
 function toNormalizedRgba(
@@ -61,6 +62,7 @@ interface RawPresetParams {
   hairline: number;
   hairlineSide: number;
   alertShine: number;
+  lensZoom?: number;
 }
 
 function buildPresetParams(
@@ -177,7 +179,7 @@ function buildPresetParams(
         haze: 0,
         hazeBlur: 0,
         refractionDepth: -4.3,
-        bevel: 5.5,
+        bevel: 11,
         saturation: 1,
         brightness: dark ? 1.33 : 1,
         rimStrength: dark ? 0.3 : 0.6,
@@ -191,6 +193,7 @@ function buildPresetParams(
         hairline: 0.42,
         hairlineSide: 0.42,
         alertShine: 0,
+        lensZoom: 1.15,
       };
 
     case "alert":
@@ -363,6 +366,7 @@ export function resolvePrismGlassStyle(
     hairline: raw.hairline,
     hairlineSide: raw.hairlineSide,
     alertShine: raw.alertShine,
+    lensZoom: isStandard ? Math.min(raw.lensZoom ?? 1, 1.1) : (raw.lensZoom ?? 1),
   };
 }
 

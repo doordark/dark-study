@@ -20,7 +20,6 @@ import {
   PrismRow,
   getDockBottomClearance,
 } from "@/components/prism";
-import { useSettings } from "@/store/useSettings";
 import { rgba } from "@/theme/hct";
 import {
   ElevatedSurfaceTheme,
@@ -153,13 +152,8 @@ export function GradesHeaderSection({
   filterKey,
   onChangeFilterKey,
 }: GradesHeaderSectionProps) {
-  const { isDark, colorScheme, useLegacyBackdrop } = usePrismTheme();
-  const material = useSettings((s) => s.material);
-  const useGlassSurface =
-    useLegacyBackdrop ||
-    material === "glass" ||
-    material === "frosted" ||
-    material === "clear";
+  const { isDark, colorScheme, liquidGlassMode } = usePrismTheme();
+  const useGlassSurface = liquidGlassMode !== "none";
   const showBack = canGoBack ?? router.canGoBack();
 
   const titleSize = useScaledFont(showBack ? 26 : 30);
@@ -876,13 +870,8 @@ export function GraduationCollapsedCard({
   summary: ReturnType<typeof computeGraduationProgress> | null;
   onExpand: () => void;
 }) {
-  const { isDark, colorScheme, useLegacyBackdrop } = usePrismTheme();
-  const material = useSettings((s) => s.material);
-  const useGlassSurface =
-    useLegacyBackdrop ||
-    material === "glass" ||
-    material === "frosted" ||
-    material === "clear";
+  const { isDark, colorScheme, liquidGlassMode } = usePrismTheme();
+  const useGlassSurface = liquidGlassMode !== "none";
   const blockSurface = resolveSurfaceColor(colorScheme, "block");
 
   const pct =

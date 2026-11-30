@@ -65,9 +65,7 @@ function TabButton({ item }: { item: ActionItem }) {
 
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
-  const translucent = useSettings(
-    (s) => s.material === "glass" || s.material === "clear",
-  );
+  const translucent = useSettings((s) => s.liquidGlassMode !== "none");
   const bgTint = useSettings((s) => s.backgroundTint);
   const reduced = useReducedMotion();
   const resolvedTint = resolveTint(bgTint);

@@ -30,7 +30,6 @@ import {
 } from "@/components/prism";
 import { GravityCard } from "@/components/ZeroG";
 import { WEEKDAY_LABELS } from "@/constants/palette";
-import { useSettings } from "@/store/useSettings";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { Course, Period } from "@/types";
@@ -92,13 +91,8 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
   onEditCourse,
   onQuickActions,
 }: ScheduleDayViewProps) {
-  const { colorScheme, floatingNavBar, useLegacyBackdrop } = usePrismTheme();
-  const material = useSettings((s) => s.material);
-  const useGlassSurface =
-    useLegacyBackdrop ||
-    material === "glass" ||
-    material === "frosted" ||
-    material === "clear";
+  const { colorScheme, floatingNavBar, liquidGlassMode } = usePrismTheme();
+  const useGlassSurface = liquidGlassMode !== "none";
   const insets = useSafeAreaInsets();
   const bottomClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
 

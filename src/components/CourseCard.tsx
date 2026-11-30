@@ -81,14 +81,10 @@ export const CourseCard = React.memo(function CourseCard({
   onLongPress,
 }: CourseCardProps) {
   const palette = coursePalette[course.color] ?? coursePalette.sky;
-  const { isDark, colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const { isDark, colorScheme } = usePrismTheme();
   const material = useSettings((s) => s.material);
   const translucent = material === "glass" || material === "clear";
-  const useGlassSurface =
-    useLegacyBackdrop ||
-    material === "glass" ||
-    material === "frosted" ||
-    material === "clear";
+  const useGlassSurface = material !== "flat";
   const quality = useSettings((s) => s.renderQuality);
   const reducedMotion = useReducedMotion();
   const animActive = useAnimationActive(active);
@@ -524,6 +520,7 @@ export const CourseCard = React.memo(function CourseCard({
             <View>
               {useGlassSurface ? (
                 <GlassContainer
+                  material={material}
                   radius={AppCorner.xl}
                   borderOpacity={active ? (translucent ? 0.28 : 0) : 0.2}
                   style={
@@ -575,12 +572,12 @@ export const EmptySlotCard = React.memo(function EmptySlotCard({
 }: {
   label: string;
 }) {
-  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const { colorScheme } = usePrismTheme();
   const material = useSettings((s) => s.material);
   const labelSize = useScaledFont(11.5);
   const [ambientOpen, setAmbientOpen] = useState(false);
 
-  const flatMode = material === "flat" && !useLegacyBackdrop;
+  const flatMode = material === "flat";
 
   return (
     <>

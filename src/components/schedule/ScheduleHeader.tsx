@@ -17,13 +17,12 @@ import Animated, {
 
 import { FocusMiniBanner } from "@/components/FocusMiniBanner";
 import { GlassContainer } from "@/components/GlassContainer";
-import { PrismButton, PrismCard } from "@/components/prism";
+import { PrismCard } from "@/components/prism";
 import {
   undoSchedulePreview,
   useLastScheduleChange,
   type ScheduleChange,
 } from "@/services/assistantSchedule";
-import { useSettings } from "@/store/useSettings";
 import { useStore } from "@/store/useStore";
 import {
   useStudyProgress,
@@ -39,10 +38,7 @@ import {
   getUpcomingTasks,
 } from "@/utils/courseTasks";
 import { selectHaptic } from "@/utils/haptics";
-import {
-  courseIdentityKey,
-  getAttendanceRiskCourses,
-} from "@/utils/studyProgress";
+import { courseIdentityKey } from "@/utils/studyProgress";
 
 export type ScheduleViewMode = "day" | "week";
 
@@ -84,12 +80,6 @@ export interface ScheduleHeaderProps {
     targetCourse: Course | null,
     tab: "focus" | "attendance",
   ) => void;
-  onOpenPeerCompare: () => void;
-  onOpenSearchStats: () => void;
-  onOpenHolidayShift: () => void;
-  onOpenExport: () => void;
-  onAddCourse?: () => void;
-  onImport?: () => void;
 }
 
 const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
@@ -180,70 +170,6 @@ const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
   );
 });
 
-const StudyToolsPill = React.memo(function StudyToolsPill({
-  schedule,
-  pillStyle,
-  textColor,
-  onPress,
-}: {
-  schedule: Schedule;
-  pillStyle: object;
-  textColor: string;
-  onPress: () => void;
-}) {
-  const { colorScheme } = usePrismTheme();
-  const attendanceByCourse = useStudyProgress((s) => s.attendanceByCourse);
-  const customAbsenceLimits = useStudyProgress((s) => s.customAbsenceLimits);
-  const activeFocusSession = useStudyProgress((s) => s.activeFocusSession);
-
-  const attendanceRiskCount = useMemo(
-    () =>
-      getAttendanceRiskCourses(
-        schedule,
-        attendanceByCourse,
-        customAbsenceLimits,
-      ).length,
-    [schedule, attendanceByCourse, customAbsenceLimits],
-  );
-
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={[styles.quickToolPill, pillStyle]}
-    >
-      <Ionicons name="timer-outline" size={13} color={colorScheme.success} />
-      <Text style={[styles.quickToolLabel, { color: textColor }]}>
-        专注 / 考勤
-      </Text>
-      {activeFocusSession ? (
-        <View
-          style={[
-            styles.focusDot,
-            {
-              backgroundColor: activeFocusSession.running
-                ? activeFocusSession.mode === "break"
-                  ? colorScheme.success
-                  : colorScheme.primary
-                : colorScheme.warning,
-            },
-          ]}
-        />
-      ) : null}
-      {attendanceRiskCount > 0 ? (
-        <View
-          style={[
-            styles.countBadge,
-            { backgroundColor: colorScheme.destructive },
-          ]}
-        >
-          <Text style={styles.countBadgeText}>{attendanceRiskCount}</Text>
-        </View>
-      ) : null}
-    </Pressable>
-  );
-});
-
 const ScheduleFocusBanners = React.memo(function ScheduleFocusBanners({
   courses,
   isDark,
@@ -258,13 +184,8 @@ const ScheduleFocusBanners = React.memo(function ScheduleFocusBanners({
     tab: "focus" | "attendance",
   ) => void;
 }) {
-  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
-  const material = useSettings((s) => s.material);
-  const useGlassSurface =
-    useLegacyBackdrop ||
-    material === "glass" ||
-    material === "frosted" ||
-    material === "clear";
+  const { colorScheme, liquidGlassMode } = usePrismTheme();
+  const useGlassSurface = liquidGlassMode !== "none";
   const activeFocusSession = useStudyProgress((s) => s.activeFocusSession);
   const [focusDoneNotice, setFocusDoneNotice] =
     useState<FocusSessionCompletion | null>(null);
@@ -374,20 +295,9 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
   onDismissHolidayUndo,
   onOpenTaskSheet,
   onOpenStudyModal,
-  onOpenPeerCompare,
-  onOpenSearchStats,
-  onOpenHolidayShift,
-  onOpenExport,
-  onAddCourse,
-  onImport,
 }: ScheduleHeaderProps) {
-  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
-  const material = useSettings((s) => s.material);
-  const useGlassSurface =
-    useLegacyBackdrop ||
-    material === "glass" ||
-    material === "frosted" ||
-    material === "clear";
+  const { colorScheme, liquidGlassMode } = usePrismTheme();
+  const useGlassSurface = liquidGlassMode !== "none";
   const reducedMotion = useReducedMotion();
   const { width: winW } = useWindowDimensions();
   const weekScrollRef = useRef<ScrollViewInstance>(null);
@@ -400,10 +310,6 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
   const upcomingTasks = useMemo(
     () => getUpcomingTasks(courseTasks, nowMs, 5),
     [courseTasks, nowMs],
-  );
-  const pendingTaskCount = useMemo(
-    () => courseTasks.reduce((n, t) => n + (t.completedAt ? 0 : 1), 0),
-    [courseTasks],
   );
 
   /** 横向周次条自动滚到当前选中周居中 */
@@ -737,7 +643,7 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
           </View>
         ) : null}
 
-        {/* 课表名称 + 学期外状态标签 + 右侧悬浮玻璃操作按钮（导入 / 添加课程） */}
+        {/* 课表名称 + 学期外状态标签 */}
         <View style={styles.topRow}>
           <View style={styles.schedulePickWrap}>
             <Pressable
@@ -781,29 +687,6 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
               </View>
             ) : null}
           </View>
-
-          {onImport || onAddCourse ? (
-            <View style={styles.topActionsRow}>
-              {onImport ? (
-                <PrismButton
-                  variant="glass"
-                  size="bar"
-                  icon="sparkles-outline"
-                  accessibilityLabel="导入课表"
-                  onPress={onImport}
-                />
-              ) : null}
-              {onAddCourse ? (
-                <PrismButton
-                  variant="glass"
-                  size="bar"
-                  icon="add"
-                  accessibilityLabel="添加课程"
-                  onPress={onAddCourse}
-                />
-              ) : null}
-            </View>
-          ) : null}
         </View>
 
         <View style={styles.titleRow}>
@@ -919,130 +802,6 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
         ) : (
           <PrismCard radius={AppCorner.md}>{weekBarContent}</PrismCard>
         )}
-      </View>
-
-      {/* ---------- 快捷工具胶囊条（待办 / 专注 / 对比 / 搜索统计 / 调休 / 导出壁纸） ---------- */}
-      <View style={styles.quickToolsRow}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={{ flexGrow: 0, height: 34 }}
-          contentContainerStyle={styles.quickToolsScroll}
-        >
-          <Pressable
-            onPress={onOpenTaskSheet}
-            accessibilityRole="button"
-            style={[styles.quickToolPill, pillSurfaceStyle]}
-          >
-            <Ionicons
-              name="checkbox-outline"
-              size={13}
-              color={colorScheme.destructive}
-            />
-            <Text
-              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
-            >
-              待办/考试
-            </Text>
-            {pendingTaskCount > 0 ? (
-              <View
-                style={[
-                  styles.countBadge,
-                  { backgroundColor: colorScheme.destructive },
-                ]}
-              >
-                <Text style={styles.countBadgeText}>{pendingTaskCount}</Text>
-              </View>
-            ) : null}
-          </Pressable>
-
-          <StudyToolsPill
-            schedule={schedule}
-            pillStyle={pillSurfaceStyle}
-            textColor={colorScheme.onSurface}
-            onPress={() => onOpenStudyModal(null, "focus")}
-          />
-
-          <Pressable
-            onPress={() => {
-              selectHaptic();
-              onOpenPeerCompare();
-            }}
-            accessibilityRole="button"
-            style={[styles.quickToolPill, pillSurfaceStyle]}
-          >
-            <Ionicons
-              name="people-outline"
-              size={13}
-              color={colorScheme.primary}
-            />
-            <Text
-              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
-            >
-              空课对比
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => {
-              selectHaptic();
-              onOpenSearchStats();
-            }}
-            accessibilityRole="button"
-            style={[styles.quickToolPill, pillSurfaceStyle]}
-          >
-            <Ionicons
-              name="search-outline"
-              size={13}
-              color={colorScheme.primary}
-            />
-            <Text
-              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
-            >
-              搜索与统计
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => {
-              selectHaptic();
-              onOpenHolidayShift();
-            }}
-            accessibilityRole="button"
-            style={[styles.quickToolPill, pillSurfaceStyle]}
-          >
-            <Ionicons
-              name="swap-horizontal-outline"
-              size={13}
-              color={colorScheme.warning}
-            />
-            <Text
-              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
-            >
-              节假日调休
-            </Text>
-          </Pressable>
-
-          <Pressable
-            onPress={() => {
-              selectHaptic();
-              onOpenExport();
-            }}
-            accessibilityRole="button"
-            style={[styles.quickToolPill, pillSurfaceStyle]}
-          >
-            <Ionicons
-              name="share-outline"
-              size={13}
-              color={colorScheme.tertiary}
-            />
-            <Text
-              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
-            >
-              导出与壁纸
-            </Text>
-          </Pressable>
-        </ScrollView>
       </View>
 
       {/* ---------- 番茄专注 / 短休迷你悬浮条（关闭学习弹窗后仍持续计时） ---------- */}
@@ -1195,12 +954,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: "700",
   },
-  topActionsRow: {
-    flexShrink: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    columnGap: 8,
-  },
   titleRow: {
     marginTop: 2,
     flexDirection: "row",
@@ -1303,44 +1056,12 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
-  quickToolsRow: {
-    marginTop: 8,
-    height: 34,
-    flexShrink: 0,
-  },
-  quickToolsScroll: {
-    paddingHorizontal: 16,
-    gap: 8,
-    alignItems: "center",
-  },
   quickToolPill: {
     height: 34,
     flexDirection: "row",
     alignItems: "center",
     borderRadius: AppCorner.full,
     paddingHorizontal: 12,
-  },
-  quickToolLabel: {
-    marginLeft: 5,
-    fontSize: 11.5,
-    fontWeight: "600",
-  },
-  focusDot: {
-    marginLeft: 5,
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-  },
-  countBadge: {
-    marginLeft: 5,
-    borderRadius: AppCorner.full,
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-  },
-  countBadgeText: {
-    fontSize: 9.5,
-    fontWeight: "700",
-    color: "#FFFFFF",
   },
   bannerSlot: {
     marginTop: 8,

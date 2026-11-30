@@ -624,6 +624,7 @@ export function useAssistantChat({
     whale,
     voiceOn,
     voiceScreenFocused,
+    messages,
     displayMessages,
     selectMode,
     selectedIds,

@@ -29,30 +29,25 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { AssistantEmptyState } from "@/components/AssistantEmptyState";
-import { AssistantMessage } from "@/components/AssistantMessage";
 import { Backdrop } from "@/components/Backdrop";
-import { ChatInputBar } from "@/components/ChatInputBar";
-import { getDockBottomClearance } from "@/components/prism";
 import { WhaleDeco } from "@/components/WhaleDeco";
 import {
-  NoticeBanner,
   SelectModeBar,
-  WhaleChatBubble,
   WhaleEmptyCard,
   WhaleQuickPill,
-  WhaleTypingBubble,
 } from "@/components/assistant/AssistantChatWidgets";
 import { AssistantHeader } from "@/components/assistant/AssistantHeader";
+import { AssistantOriginTransition } from "@/components/assistant/AssistantOriginTransition";
 import {
   AssistantCompanionPopover,
   AssistantOverlays,
 } from "@/components/assistant/AssistantOverlays";
+import { UnifiedChatView } from "@/components/assistant/UnifiedChatView";
 import {
   AVATAR_TAPS,
   POPOVER_SPRING,
   WHALE_QUICK_ITEMS,
   assistantStyles as styles,
-  messageKey,
 } from "@/components/assistant/assistantStyles";
 import { useAssistantChat } from "@/components/assistant/useAssistantChat";
 import { resolveGlassOpticalProfile } from "@/constants/glassThemes";
@@ -82,7 +77,7 @@ import { getWhaleAgentConfig, renderPersonaText } from "@/utils/whalePersona";
 /* -------------------------------------------------------------------------- */
 
 export function AssistantScreen() {
-  const { isDark, floatingNavBar } = usePrismTheme();
+  const { isDark } = usePrismTheme();
   const { width } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const animationActive = useAnimationActive();
@@ -114,7 +109,7 @@ export function AssistantScreen() {
   const refreshDesktop = useDesktopPet((s) => s.refresh);
 
   const insets = useSafeAreaInsets();
-  const dockClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
+  const bottomInset = Math.max(insets.bottom, 12);
   const emotionDesc = useMemo(() => describeWhaleEmotion(emotion), [emotion]);
   const bondStage = useMemo(
     () => resolveBondStage(bond, petCare.bond, factsCount),
@@ -234,7 +229,6 @@ export function AssistantScreen() {
   }, [popoverOpen, popoverMounted, popoverProgress, reducedMotion, finishClosePopover]);
 
   const listRef = useRef<FlatList<ChatMessage>>(null);
-  const followLatest = useRef(true);
 
   const chat = useAssistantChat({
     onBeforeSend: () => {
@@ -245,13 +239,8 @@ export function AssistantScreen() {
       setPopoverReaction(null);
       taps.current.count = 0;
     },
-    onFollowLatest: () => {
-      followLatest.current = true;
-    },
     onScrollToLatest: () => {
-      if (followLatest.current) {
-        listRef.current?.scrollToOffset({ offset: 0, animated: true });
-      }
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
     },
   });
 
@@ -432,69 +421,82 @@ export function AssistantScreen() {
     chat.summonFx || chat.leaveFx || Boolean(chat.scheduleChange) || Boolean(chat.preview);
 
   return (
-    <View className="flex-1">
-      <Backdrop>
-        {/* 仅在页面稳定后的人格切换时执行交叉淡入淡出，避免首次进场叠加整页 saveLayerAlpha 与扩散动画抢帧 */}
-        <Animated.View
-          key={chat.whale ? "whale" : "normal"}
-          entering={mountSettled && !reducedMotion ? FadeIn.duration(260) : undefined}
-          exiting={mountSettled && !reducedMotion ? FadeOut.duration(220) : undefined}
-          className="flex-1"
-          style={{ paddingBottom: chat.kbHeight }}
-        >
-          {/* 悬浮液态玻璃顶栏 */}
-          <AssistantHeader
-            isDark={isDark}
-            whale={chat.whale}
-            personaName={personaName}
-            userName={persona.userName}
-            emotionLabel={emotionDesc.label}
-            emotionColor={emotionDesc.color}
-            bondLevel={bondStage.level}
-            bondTitle={bondStage.title}
-            voiceOn={chat.voiceOn}
-            petVisible={petVisible}
-            popoverOpen={popoverOpen}
-            voiceScreenFocused={chat.voiceScreenFocused}
-            animationActive={animationActive}
-            mountSettled={mountSettled}
-            reducedMotion={Boolean(reducedMotion)}
-            onToggleVoice={chat.toggleVoice}
-            onOpenSettings={() => {
-              if (popoverOpen) closeCompanionPopover();
-              router.push("/whale-settings");
-            }}
-            onAvatarPress={onTopRightAvatarPress}
-          />
+    <AssistantOriginTransition>
+      <View className="flex-1">
+        <Backdrop>
+          {/* 仅在页面稳定后的人格切换时执行交叉淡入淡出，避免首次进场叠加整页 saveLayerAlpha 与扩散动画抢帧 */}
+          <Animated.View
+            key={chat.whale ? "whale" : "normal"}
+            entering={mountSettled && !reducedMotion ? FadeIn.duration(260) : undefined}
+            exiting={mountSettled && !reducedMotion ? FadeOut.duration(220) : undefined}
+            className="flex-1"
+            style={{ paddingBottom: chat.kbHeight }}
+          >
+            {/* 去框融合顶栏 */}
+            <AssistantHeader
+              isDark={isDark}
+              whale={chat.whale}
+              personaName={personaName}
+              userName={persona.userName}
+              emotionLabel={emotionDesc.label}
+              emotionColor={emotionDesc.color}
+              bondLevel={bondStage.level}
+              bondTitle={bondStage.title}
+              voiceOn={chat.voiceOn}
+              petVisible={petVisible}
+              popoverOpen={popoverOpen}
+              voiceScreenFocused={chat.voiceScreenFocused}
+              animationActive={animationActive}
+              mountSettled={mountSettled}
+              reducedMotion={Boolean(reducedMotion)}
+              onToggleVoice={chat.toggleVoice}
+              onOpenSettings={() => {
+                if (popoverOpen) closeCompanionPopover();
+                router.push("/whale-settings");
+              }}
+              onAvatarPress={onTopRightAvatarPress}
+            />
 
-          {/* 消息区：鲸鱼模式下在扩散动画落幕后再挂载柔光漂浮贴图，保证进场 120fps 零卡顿 */}
-          <View className="flex-1">
-            {chat.whale && mountSettled ? <WhaleDeco active /> : null}
-
-            {chat.selectMode ? (
-              <SelectModeBar
-                selectedCount={chat.selectedIds.length}
-                isDark={isDark}
-                onDelete={chat.deleteSelected}
-                onCancel={chat.exitSelect}
-              />
-            ) : null}
-
-            {chat.displayMessages.length === 0 ? (
-              <ScrollView
-                className="flex-1"
-                style={styles.listContainer}
-                contentContainerStyle={{
-                  flexGrow: 1,
-                  justifyContent: chat.kbHeight > 0 ? "flex-start" : "center",
-                  paddingTop: 10,
-                  paddingBottom: 18,
-                }}
-                overScrollMode="never"
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                {!chat.whale ? (
+            {/* 与桌宠浮层共用的统一单消息流聊天组件（full 模式） */}
+            <UnifiedChatView
+              variant="full"
+              messages={chat.messages}
+              whale={chat.whale}
+              personaName={personaName}
+              isDark={isDark}
+              input={chat.input}
+              onChangeText={chat.setInput}
+              onSend={() => void chat.send(chat.input)}
+              onStop={chat.stopRequest}
+              busy={chat.busy}
+              busyStatus={chat.busyStatus}
+              notice={chat.notice}
+              kbHeight={chat.kbHeight}
+              bottomInset={chat.kbHeight > 0 ? 10 : bottomInset}
+              placeholder={
+                chat.whale
+                  ? renderPersonaText("跟{{char}}说点什么吧，{{user}}…", persona)
+                  : undefined
+              }
+              selectMode={chat.selectMode}
+              selectedIds={chat.selectedIds}
+              onSelectMessage={chat.onSelectMessage}
+              onPreview={chat.setPreview}
+              onApplyActions={chat.applyActions}
+              listRef={listRef}
+              backdropDeco={chat.whale && mountSettled ? <WhaleDeco active /> : null}
+              topBanner={
+                chat.selectMode ? (
+                  <SelectModeBar
+                    selectedCount={chat.selectedIds.length}
+                    isDark={isDark}
+                    onDelete={chat.deleteSelected}
+                    onCancel={chat.exitSelect}
+                  />
+                ) : null
+              }
+              emptyComponent={
+                !chat.whale ? (
                   <AssistantEmptyState
                     isDark={isDark}
                     compact={chat.kbHeight > 0}
@@ -512,183 +514,79 @@ export function AssistantScreen() {
                     bondTitle={bondStage.title}
                     onPickPrompt={(prompt) => void chat.send(prompt)}
                   />
-                )}
+                )
+              }
+              quickStrip={
+                chat.whale ? (
+                  <View style={styles.quickStripWrap}>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.quickStripContent}
+                    >
+                      {WHALE_QUICK_ITEMS.map((item) => (
+                        <WhaleQuickPill
+                          key={item.label}
+                          item={item}
+                          isDark={isDark}
+                          disabled={chat.busy}
+                          onPress={() => void chat.send(item.prompt)}
+                        />
+                      ))}
+                    </ScrollView>
+                  </View>
+                ) : null
+              }
+            />
+          </Animated.View>
 
-                {chat.busy ? (
-                  <View style={{ marginTop: 12 }}>
-                    <WhaleTypingBubble
-                      whale={chat.whale}
-                      personaName={personaName}
-                      isDark={isDark}
-                      statusText={chat.busyStatus}
-                    />
-                  </View>
-                ) : null}
-                {chat.notice ? (
-                  <NoticeBanner
-                    notice={chat.notice}
-                    isDark={isDark}
-                    style={{ marginTop: 10 }}
-                  />
-                ) : null}
-              </ScrollView>
-            ) : (
-              <FlatList
-                ref={listRef}
-                data={chat.displayMessages}
-                inverted
-                keyExtractor={messageKey}
-                className="flex-1"
-                style={styles.listContainer}
-                contentContainerStyle={styles.listContent}
-                initialNumToRender={5}
-                maxToRenderPerBatch={4}
-                windowSize={5}
-                removeClippedSubviews={false}
-                overScrollMode="never"
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-                onScroll={(event) => {
-                  followLatest.current = event.nativeEvent.contentOffset.y < 100;
-                }}
-                scrollEventThrottle={100}
-                onContentSizeChange={() => {
-                  if (followLatest.current) {
-                    listRef.current?.scrollToOffset({ offset: 0, animated: false });
-                  }
-                }}
-                renderItem={({ item }) => (
-                  <View style={styles.messageGap}>
-                    {chat.whale ? (
-                      <WhaleChatBubble
-                        message={item}
-                        isDark={isDark}
-                        selectMode={chat.selectMode}
-                        checked={chat.selectedIds.includes(item.id)}
-                        onSelect={chat.onSelectMessage}
-                        onPreview={chat.setPreview}
-                        onApply={chat.applyActions}
-                      />
-                    ) : (
-                      <AssistantMessage
-                        message={item}
-                        whale={false}
-                        selectMode={chat.selectMode}
-                        checked={chat.selectedIds.includes(item.id)}
-                        onSelect={chat.onSelectMessage}
-                        onPreview={chat.setPreview}
-                        onApply={chat.applyActions}
-                      />
-                    )}
-                  </View>
-                )}
-                ListHeaderComponent={
-                  <View>
-                    {chat.busy ? (
-                      <WhaleTypingBubble
-                        whale={chat.whale}
-                        personaName={personaName}
-                        isDark={isDark}
-                        statusText={chat.busyStatus}
-                      />
-                    ) : null}
-                    {chat.notice ? (
-                      <NoticeBanner
-                        notice={chat.notice}
-                        isDark={isDark}
-                        style={{ marginTop: 8, marginBottom: 4 }}
-                      />
-                    ) : null}
-                  </View>
-                }
-              />
-            )}
-          </View>
-
-          {/* 用户专属：大肥鱼图标化液态玻璃快捷胶囊条 */}
-          {chat.whale ? (
-            <View style={styles.quickStripWrap}>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.quickStripContent}
-              >
-                {WHALE_QUICK_ITEMS.map((item) => (
-                  <WhaleQuickPill
-                    key={item.label}
-                    item={item}
-                    isDark={isDark}
-                    disabled={chat.busy}
-                    onPress={() => void chat.send(item.prompt)}
-                  />
-                ))}
-              </ScrollView>
-            </View>
+          {/* 右上角大肥鱼灵动玻璃态互动浮层（仅在展开时挂载，位于 Backdrop 内享原生液态玻璃折射） */}
+          {chat.whale && popoverMounted ? (
+            <AssistantCompanionPopover
+              isDark={isDark}
+              popoverWidth={popoverWidth}
+              popoverProgress={popoverProgress}
+              popoverAvatarBounce={popoverAvatarBounce}
+              glassProfile={glassProfile}
+              personaName={personaName}
+              emotionLabel={emotionDesc.label}
+              emotionColor={emotionDesc.color}
+              bondLevel={bondStage.level}
+              bondTitle={bondStage.title}
+              daysActive={bond.daysActive}
+              popoverLine={popoverReaction ?? defaultPopoverLine}
+              popoverLineKey={popoverReaction ?? "default-line"}
+              petCare={petCare}
+              petVisible={petVisible}
+              autoFollow={autoFollow}
+              desktopPermission={desktopPermission}
+              whaleAgent={whaleAgent}
+              onUpdateWhaleAgent={updateWhaleAgent}
+              onClose={closeCompanionPopover}
+              onPoke={onPokeInPopover}
+              onTogglePet={handleTogglePetFromPopover}
+              onToggleDesktopFollow={() => void handleDesktopFollowFromPopover()}
+              onPat={handlePatFromPopover}
+              onFeed={handleFeedFromPopover}
+            />
           ) : null}
+        </Backdrop>
 
-          {/* 液态玻璃浮动输入胶囊 */}
-          <ChatInputBar
-            value={chat.input}
-            onChangeText={chat.setInput}
-            onSend={() => void chat.send(chat.input)}
-            busy={chat.busy}
-            onStop={chat.stopRequest}
-            whaleTheme={chat.whale}
-            placeholder={
-              chat.whale
-                ? renderPersonaText("跟{{char}}说点什么吧，{{user}}…", persona)
-                : undefined
-            }
-            bottomInset={chat.kbHeight > 0 ? 10 : dockClearance}
-          />
-        </Animated.View>
-
-        {/* 右上角大肥鱼灵动玻璃态互动浮层（仅在展开时挂载，位于 Backdrop 内享原生液态玻璃折射） */}
-        {chat.whale && popoverMounted ? (
-          <AssistantCompanionPopover
-            isDark={isDark}
-            popoverWidth={popoverWidth}
-            popoverProgress={popoverProgress}
-            popoverAvatarBounce={popoverAvatarBounce}
-            glassProfile={glassProfile}
-            personaName={personaName}
-            emotionLabel={emotionDesc.label}
-            emotionColor={emotionDesc.color}
-            bondLevel={bondStage.level}
-            bondTitle={bondStage.title}
-            daysActive={bond.daysActive}
-            popoverLine={popoverReaction ?? defaultPopoverLine}
-            popoverLineKey={popoverReaction ?? "default-line"}
-            petCare={petCare}
-            petVisible={petVisible}
-            autoFollow={autoFollow}
-            desktopPermission={desktopPermission}
-            whaleAgent={whaleAgent}
-            onUpdateWhaleAgent={updateWhaleAgent}
-            onClose={closeCompanionPopover}
-            onPoke={onPokeInPopover}
-            onTogglePet={handleTogglePetFromPopover}
-            onToggleDesktopFollow={() => void handleDesktopFollowFromPopover()}
-            onPat={handlePatFromPopover}
-            onFeed={handleFeedFromPopover}
+        {/* 全屏动效、课表变更确认弹窗与图片预览（仅在有任一弹层打开时挂载） */}
+        {hasFullscreenOverlay ? (
+          <AssistantOverlays
+            summonFx={chat.summonFx}
+            onSummonDone={() => chat.setSummonFx(false)}
+            leaveFx={chat.leaveFx}
+            onLeaveDone={chat.finishLeaveWhale}
+            scheduleChange={chat.scheduleChange}
+            onCloseScheduleChange={chat.closeScheduleChange}
+            onAppliedScheduleChange={chat.markScheduleChangeApplied}
+            preview={chat.preview}
+            onClosePreview={() => chat.setPreview(null)}
           />
         ) : null}
-      </Backdrop>
-
-      {/* 全屏动效、课表变更确认弹窗与图片预览（仅在有任一弹层打开时挂载） */}
-      {hasFullscreenOverlay ? (
-        <AssistantOverlays
-          summonFx={chat.summonFx}
-          onSummonDone={() => chat.setSummonFx(false)}
-          leaveFx={chat.leaveFx}
-          onLeaveDone={chat.finishLeaveWhale}
-          scheduleChange={chat.scheduleChange}
-          onCloseScheduleChange={chat.closeScheduleChange}
-          onAppliedScheduleChange={chat.markScheduleChangeApplied}
-          preview={chat.preview}
-          onClosePreview={() => chat.setPreview(null)}
-        />
-      ) : null}
-    </View>
+      </View>
+    </AssistantOriginTransition>
   );
 }

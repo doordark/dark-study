@@ -76,9 +76,9 @@ const LIQUID_GLASS_MODES: readonly {
   label: string;
   hint: string;
 }[] = [
-  { key: "ultra", label: "极致折射", hint: "双通道色散" },
-  { key: "standard", label: "标准雾化", hint: "均衡清晰" },
-  { key: "none", label: "关闭", hint: "纯色省电" },
+  { key: "ultra", label: "极致", hint: "双通道色散" },
+  { key: "standard", label: "标准", hint: "均衡清晰" },
+  { key: "none", label: "扁平", hint: "纯色省电" },
 ];
 
 const TEXT_SCALE_PRESETS = [0.85, 1.0, 1.15, 1.3] as const;
@@ -152,8 +152,6 @@ export function AppearanceSettings() {
   const setLiquidGlassMode = useSettings((s) => s.setLiquidGlassMode);
   const textScale = useSettings((s) => s.textScale);
   const setTextScale = useSettings((s) => s.setTextScale);
-  const useLegacyBackdrop = useSettings((s) => s.useLegacyBackdrop);
-  const setUseLegacyBackdrop = useSettings((s) => s.setUseLegacyBackdrop);
 
   const material = useSettings((s) => s.material);
   const setMaterial = useSettings((s) => s.setMaterial);
@@ -726,29 +724,12 @@ export function AppearanceSettings() {
         </PrismListGroup>
       </Animated.View>
 
-      {/* 兼容材质与旧版背景 */}
+      {/* 课程卡片样式（独立于全局液态玻璃） */}
       <Animated.View entering={enter3}>
         <PrismListGroup
-          header="卡片材质与背景兼容"
-          footer={`当前卡片材质为「${MATERIAL_LABELS[material] ?? "扁平"}」。开启兼容旧版背景或选择非扁平材质时，将启用极光渐变与自定义壁纸渲染管线。`}
+          header="课程卡片样式"
+          footer={`当前课程卡片为「${MATERIAL_LABELS[material] ?? "扁平"}」，仅作用于课表中的课程卡片，与全局液态玻璃、极光渐变和自定义壁纸互不混用。`}
         >
-          <PrismRow
-            title="兼容旧版极光/壁纸背景"
-            subtitle="关闭时使用 FlClash Prism 分层纯色表面；开启后显示全屏极光或自定义壁纸"
-            trailing={
-              <Switch
-                accessibilityLabel="兼容旧版极光/壁纸背景"
-                value={useLegacyBackdrop}
-                onValueChange={setUseLegacyBackdrop}
-                trackColor={{
-                  true: colorScheme.primary,
-                  false: rgba(colorScheme.onSurface, isDark ? 0.24 : 0.18),
-                }}
-                thumbColor="#FFFFFF"
-              />
-            }
-          />
-
           <View style={styles.groupBlock}>
             <Text
               style={{
@@ -758,7 +739,7 @@ export function AppearanceSettings() {
                 color: colorScheme.onSurface,
               }}
             >
-              卡片材质
+              课程卡片四选一材质
             </Text>
             <Text
               style={{

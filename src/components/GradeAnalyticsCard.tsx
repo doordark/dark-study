@@ -20,12 +20,10 @@ import Svg, {
 } from "react-native-svg";
 
 import { AmbientCraftModal } from "@/components/AmbientCraft";
-import { GlassContainer } from "@/components/GlassContainer";
 import { PrismButton, PrismCard } from "@/components/prism";
 import { playSfx } from "@/services/soundEffects";
-import { useSettings } from "@/store/useSettings";
 import { rgba } from "@/theme/hct";
-import { SurfaceScope, usePrismTheme } from "@/theme/PrismThemeProvider";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type {
   GpaScaleId,
@@ -82,13 +80,7 @@ export function GradeAnalyticsCard({
   scale,
   onCollapse,
 }: GradeAnalyticsCardProps) {
-  const { isDark, colorScheme, useLegacyBackdrop } = usePrismTheme();
-  const material = useSettings((s) => s.material);
-  const useGlassSurface =
-    useLegacyBackdrop ||
-    material === "glass" ||
-    material === "frosted" ||
-    material === "clear";
+  const { isDark, colorScheme } = usePrismTheme();
   const gradId = `gpa-area-${useId().replace(/[^\w-]/g, "")}`;
 
   const [chartWidth, setChartWidth] = useState(280);
@@ -902,17 +894,7 @@ export function GradeAnalyticsCard({
 
   return (
     <>
-      {useGlassSurface ? (
-        <GlassContainer
-          radius={AppCorner.listGroup}
-          intensity={44}
-          borderOpacity={0.22}
-        >
-          <SurfaceScope level="card">{body}</SurfaceScope>
-        </GlassContainer>
-      ) : (
-        <PrismCard radius={AppCorner.listGroup}>{body}</PrismCard>
-      )}
+      <PrismCard radius={AppCorner.listGroup}>{body}</PrismCard>
       {ambientOpen ? (
         <AmbientCraftModal
           visible

@@ -1,9 +1,11 @@
 import React, { useId, useMemo, useState } from "react";
 import {
   Platform,
+  type StyleProp,
   StyleSheet,
   View as RNView,
   type ViewProps,
+  type ViewStyle,
 } from "react-native";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
@@ -35,8 +37,76 @@ import {
   usePrismTheme,
   useRaisedSurfaceLevel,
 } from "@/theme/PrismThemeProvider";
-import { resolveSurfaceColor, type LiquidGlassMode } from "@/theme/prismTokens";
+import {
+  resolveSurfaceColor,
+  type LiquidGlassMode,
+} from "@/theme/prismTokens";
 import { renderQuality } from "@/utils/renderQuality";
+
+const INNER_STYLE_KEYS = new Set<keyof ViewStyle>([
+  "padding",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "paddingHorizontal",
+  "paddingVertical",
+  "paddingStart",
+  "paddingEnd",
+  "flexDirection",
+  "alignItems",
+  "justifyContent",
+  "flexWrap",
+  "alignContent",
+  "gap",
+  "rowGap",
+  "columnGap",
+]);
+
+function mergeViewStyle(
+  style: StyleProp<ViewStyle> | undefined,
+  out: Record<string, unknown>,
+) {
+  if (!style || typeof style === "boolean" || typeof style === "number") {
+    return;
+  }
+  if (Array.isArray(style)) {
+    for (const item of style) {
+      mergeViewStyle(item, out);
+    }
+    return;
+  }
+  Object.assign(out, style);
+}
+
+function splitGlassContainerStyle(style?: StyleProp<ViewStyle>): {
+  outerStyle: ViewStyle | undefined;
+  innerStyle: ViewStyle | undefined;
+} {
+  if (!style) {
+    return { outerStyle: undefined, innerStyle: undefined };
+  }
+  const flatStyle: Record<string, unknown> = {};
+  mergeViewStyle(style, flatStyle);
+  const outer: Record<string, unknown> = {};
+  const inner: Record<string, unknown> = {};
+  let hasOuter = false;
+  let hasInner = false;
+  for (const [k, v] of Object.entries(flatStyle)) {
+    if (v === undefined) continue;
+    if (INNER_STYLE_KEYS.has(k as keyof ViewStyle)) {
+      inner[k] = v;
+      hasInner = true;
+    } else {
+      outer[k] = v;
+      hasOuter = true;
+    }
+  }
+  return {
+    outerStyle: hasOuter ? (outer as ViewStyle) : undefined,
+    innerStyle: hasInner ? (inner as ViewStyle) : undefined,
+  };
+}
 
 export {
   GlassTargetProvider,
@@ -105,24 +175,15 @@ export function GlassContainer({
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
   const darkGlass = tint === "dark" || (tint !== "light" && isDark);
-  const selectedMaterial = useSettings((s) => s.material);
   const activeBgTint = useSettings((s) => s.backgroundTint);
   const hasWallpaper = useSettings((s) => !!s.backgroundImage);
   const quality = useSettings((s) => s.renderQuality);
   const reduceTransparency = useReducedTransparency();
-  const {
-    liquidGlassMode,
-    colorScheme: prismScheme,
-    useLegacyBackdrop,
-  } = usePrismTheme();
+  const { colorScheme: prismScheme } = usePrismTheme();
   const raisedLevel = useRaisedSurfaceLevel();
-  const effectiveGlassMode = glassMode ?? liquidGlassMode;
-  const effectiveMaterial = material ?? selectedMaterial;
+  const effectiveMaterial: CardMaterial = material ?? "flat";
   const blurCapable = !reduceTransparency && renderQuality(quality).blur;
-  const glass =
-    effectiveMaterial === "glass" &&
-    blurCapable &&
-    effectiveGlassMode !== "none";
+  const glass = effectiveMaterial === "glass" && blurCapable;
   const frosted = effectiveMaterial === "frosted" && !reduceTransparency;
   const frostedBlur = frosted && blurCapable;
   const clear = effectiveMaterial === "clear" && !reduceTransparency;
@@ -152,7 +213,7 @@ export function GlassContainer({
     ? isDark
       ? "#111928"
       : "#FFFFFF"
-    : effectiveMaterial === "flat" && !useLegacyBackdrop && !overlayClassName
+    : effectiveMaterial === "flat" && !overlayClassName
       ? resolveSurfaceColor(prismScheme, raisedLevel)
       : isDark
         ? "rgba(17,25,40,0.78)"
@@ -277,10 +338,8 @@ export function GlassContainer({
       accentRgb={profile.accentRgb}
       reflectionRgb={profile.reflectionRgb}
       refractionStrength={frosted ? 0 : (refraction ?? depth.refraction)}
-      dispersion={
-        frosted || effectiveGlassMode === "standard" ? 0 : profile.dispersion
-      }
-      qualityTier={effectiveGlassMode}
+      dispersion={frosted ? 0 : profile.dispersion}
+      qualityTier="ultra"
       saturation={profile.saturation}
       rimStrength={rimStrength}
       reflectionStrength={reflectionStrength}
@@ -309,15 +368,32 @@ export function GlassContainer({
     : Math.min(0.95, edge * (darkGlass ? 3.8 : 4.8));
   const innerRadius = Math.max(0, radius - 1);
 
-  if (prismPreset) {
+  if (prismPreset || material === undefined) {
+    const resolvedPreset: PrismGlassPreset =
+      prismPreset ??
+      (variant === "floating"
+        ? "menu"
+        : variant === "sheet"
+          ? "alert"
+          : "regular");
+    const { outerStyle, innerStyle } = splitGlassContainerStyle(style);
     return (
       <PrismLiquidGlass
-        preset={prismPreset}
+        preset={resolvedPreset}
         radius={radius}
         mode={glassMode}
-        style={style}
+        shadow={variant === "floating" ? "menu" : "none"}
+        className={className}
+        style={outerStyle}
+        contentStyle={innerStyle}
         {...rest}
       >
+        {overlayClassName && !reduceTransparency ? (
+          <RNView
+            pointerEvents="none"
+            className={`absolute inset-0 ${overlayClassName}`}
+          />
+        ) : null}
         {children}
       </PrismLiquidGlass>
     );

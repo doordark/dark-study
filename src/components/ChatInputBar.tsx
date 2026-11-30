@@ -52,7 +52,7 @@ export function ChatInputBar({
   compact = false,
   onFocusChange,
 }: ChatInputBarProps) {
-  const { isDark, colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const { isDark, colorScheme } = usePrismTheme();
   const inputFontSize = useScaledFont(compact ? 12.5 : 14);
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
@@ -142,7 +142,7 @@ export function ChatInputBar({
             : canSend
               ? colorScheme.primary
               : rgba(colorScheme.onSurface, 0.08),
-          borderWidth: isStopping ? 1 : canSend && useLegacyBackdrop ? 0.75 : 0,
+          borderWidth: isStopping ? 1 : 0,
           borderColor: isStopping
             ? rgba(colorScheme.destructive, 0.42)
             : rgba(colorScheme.onPrimary, 0.28),
@@ -235,7 +235,7 @@ export function ChatInputBar({
               paddingRight: 5,
               overflow: "hidden",
               backgroundColor: blockSurface,
-              borderWidth: focused ? 1 : useLegacyBackdrop ? 1 : 0,
+              borderWidth: focused ? 1 : 0,
               borderColor: focused
                 ? colorScheme.primary
                 : rgba(colorScheme.outlineVariant, 0.36),
@@ -262,7 +262,7 @@ export function ChatInputBar({
         <GlassContainer
           radius={AppCorner.xxl}
           variant="floating"
-          borderOpacity={focused ? 0.34 : useLegacyBackdrop ? 0.22 : 0}
+          borderOpacity={focused ? 0.34 : 0}
           highlight
           style={{
             flexDirection: "row",
@@ -270,33 +270,20 @@ export function ChatInputBar({
             minHeight: 50,
             paddingLeft: 16,
             paddingRight: 6,
-            borderWidth: focused ? 1.2 : useLegacyBackdrop ? 1 : 0,
+            borderWidth: focused ? 1.2 : 0,
             borderColor: focused
               ? colorScheme.primary
               : rgba(colorScheme.outlineVariant, 0.4),
           }}
         >
-          {useLegacyBackdrop ? (
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                inset: 0,
-                backgroundColor: isDark
-                  ? rgba(colorScheme.surfaceContainer, 0.36)
-                  : rgba(colorScheme.surfaceBright, 0.48),
-              }}
-            />
-          ) : (
-            <View
-              pointerEvents="none"
-              style={{
-                position: "absolute",
-                inset: 0,
-                backgroundColor: cardSurface,
-              }}
-            />
-          )}
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              inset: 0,
+              backgroundColor: cardSurface,
+            }}
+          />
           {whaleTheme ? (
             <View
               style={{

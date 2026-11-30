@@ -15,61 +15,79 @@ import {
   PrismNavigationDock,
   type PrismDockDestination,
 } from "@/components/prism";
-import { WhaleAvatar } from "@/components/WhaleAvatar";
-import { useWhaleMemory } from "@/store/useWhaleMemory";
-import { useWhalePet } from "@/store/useWhalePet";
+import { ScheduleEditSheet } from "@/components/schedule/ScheduleEditSheet";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
 
-interface TabRouteMeta {
-  name: "index" | "grades" | "assistant" | "settings";
-  href: "/" | "/grades" | "/assistant" | "/settings";
+type RealTabName = "index" | "grades" | "more" | "settings";
+
+interface RealTabMeta {
+  name: RealTabName;
+  href: "/" | "/grades" | "/more" | "/settings";
+  dockIndex: number;
+}
+
+const REAL_TAB_ROUTES: readonly RealTabMeta[] = [
+  { name: "index", href: "/", dockIndex: 0 },
+  { name: "grades", href: "/grades", dockIndex: 1 },
+  { name: "more", href: "/more", dockIndex: 3 },
+  { name: "settings", href: "/settings", dockIndex: 4 },
+] as const;
+
+interface DockSlotMeta {
+  key: string;
   label: string;
   icon: PrismDockDestination["icon"];
   selectedIcon: NonNullable<PrismDockDestination["selectedIcon"]>;
-  isWhaleAnchor?: boolean;
+  tabName?: RealTabName;
+  isAction?: boolean;
 }
 
-const TAB_ROUTES: readonly TabRouteMeta[] = [
+/** 固定 5 项底栏顺序：课表 · 成绩 · 编辑 · 更多 · 设置 */
+const DOCK_ITEMS: readonly DockSlotMeta[] = [
   {
-    name: "index",
-    href: "/",
+    key: "index",
     label: "课表",
     icon: "calendar-outline",
     selectedIcon: "calendar",
+    tabName: "index",
   },
   {
-    name: "grades",
-    href: "/grades",
+    key: "grades",
     label: "成绩",
     icon: "school-outline",
     selectedIcon: "school",
+    tabName: "grades",
   },
   {
-    name: "assistant",
-    href: "/assistant",
-    label: "助手",
-    icon: "chatbubble-ellipses-outline",
-    selectedIcon: "chatbubble-ellipses",
-    isWhaleAnchor: true,
+    key: "edit",
+    label: "编辑",
+    icon: "add-circle-outline",
+    selectedIcon: "add-circle",
+    isAction: true,
   },
   {
-    name: "settings",
-    href: "/settings",
+    key: "more",
+    label: "更多",
+    icon: "grid-outline",
+    selectedIcon: "grid",
+    tabName: "more",
+  },
+  {
+    key: "settings",
     label: "设置",
     icon: "options-outline",
     selectedIcon: "options",
+    tabName: "settings",
   },
 ] as const;
 
 function TabsGlassChrome() {
   const { switchTab, getTrigger } = useTabTrigger({ name: "index" });
-  const { tabAnimation, useLegacyBackdrop } = usePrismTheme();
-  const whaleActive = useWhaleMemory((s) => s.active);
-  const petVisible = useWhalePet((s) => s.visible);
-  const whaleMode = whaleActive || petVisible;
+  const { tabAnimation } = usePrismTheme();
   const reducedMotion = useReducedMotion();
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [editSheetOpen, setEditSheetOpen] = useState(false);
 
   useEffect(() => {
     const showEvent =
@@ -89,9 +107,9 @@ function TabsGlassChrome() {
   }, []);
 
   const selectedIndex = (() => {
-    for (let i = 0; i < TAB_ROUTES.length; i++) {
-      if (getTrigger(TAB_ROUTES[i].name)?.isFocused) {
-        return i;
+    for (const route of REAL_TAB_ROUTES) {
+      if (getTrigger(route.name)?.isFocused) {
+        return route.dockIndex;
       }
     }
     return 0;
@@ -99,25 +117,27 @@ function TabsGlassChrome() {
 
   const destinations = useMemo<PrismDockDestination[]>(
     () =>
-      TAB_ROUTES.map((route) => ({
-        key: route.name,
-        label: route.label,
-        icon: route.icon,
-        selectedIcon: route.selectedIcon,
-        isWhaleAnchor: route.isWhaleAnchor,
-        iconNode:
-          route.isWhaleAnchor && whaleMode ? (
-            <WhaleAvatar size={26} variant="dock" />
-          ) : undefined,
+      DOCK_ITEMS.map((item) => ({
+        key: item.key,
+        label: item.label,
+        icon: item.icon,
+        selectedIcon: item.selectedIcon,
+        isAction: item.isAction,
       })),
-    [whaleMode],
+    [],
   );
 
   const handleSelect = useCallback(
     (index: number) => {
-      const target = TAB_ROUTES[index];
+      const target = DOCK_ITEMS[index];
       if (!target) return;
-      switchTab(target.name, {});
+      if (target.isAction) {
+        setEditSheetOpen(true);
+        return;
+      }
+      if (target.tabName) {
+        switchTab(target.tabName, {});
+      }
     },
     [switchTab],
   );
@@ -181,22 +201,28 @@ function TabsGlassChrome() {
   }));
 
   return (
-    <PrismGlassHost
-      transparentBackground={useLegacyBackdrop}
-      overlay={
-        <PrismNavigationDock
-          destinations={destinations}
-          selectedIndex={selectedIndex}
-          onSelect={handleSelect}
-          hidden={keyboardVisible}
-          whaleWaveEnabled={whaleMode}
-        />
-      }
-    >
-      <Animated.View style={[styles.slotWrap, slotAnimStyle]}>
-        <TabSlot />
-      </Animated.View>
-    </PrismGlassHost>
+    <>
+      <PrismGlassHost
+        transparentBackground
+        overlay={
+          <PrismNavigationDock
+            destinations={destinations}
+            selectedIndex={selectedIndex}
+            onSelect={handleSelect}
+            hidden={keyboardVisible}
+          />
+        }
+      >
+        <Animated.View style={[styles.slotWrap, slotAnimStyle]}>
+          <TabSlot />
+        </Animated.View>
+      </PrismGlassHost>
+
+      <ScheduleEditSheet
+        visible={editSheetOpen}
+        onClose={() => setEditSheetOpen(false)}
+      />
+    </>
   );
 }
 
@@ -204,9 +230,9 @@ export default function TabsLayout() {
   return (
     <Tabs style={styles.root}>
       <TabsGlassChrome />
-      {/* 声明式注册 4 个 Tab 路由供 Expo Router TabRouter 维护状态与懒加载 */}
+      {/* 声明式注册 4 个真实 Tab 路由供 Expo Router TabRouter 维护状态与懒加载 */}
       <TabList style={styles.hiddenTabList}>
-        {TAB_ROUTES.map((route) => (
+        {REAL_TAB_ROUTES.map((route) => (
           <TabTrigger key={route.name} name={route.name} href={route.href} />
         ))}
       </TabList>

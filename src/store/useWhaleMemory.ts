@@ -38,6 +38,23 @@ const MAX_MESSAGES = 200;
 const cap = (list: ChatMessage[]) =>
   list.length > MAX_MESSAGES ? list.slice(list.length - MAX_MESSAGES) : list;
 
+/** 合并统一消息列表：按 id 去重并按时间戳升序排列 */
+function mergeUnifiedMessages(primary: unknown, secondary: unknown): ChatMessage[] {
+  const map = new Map<string, ChatMessage>();
+  for (const list of [secondary, primary]) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      if (item && typeof item === "object" && typeof (item as ChatMessage).id === "string") {
+        map.set((item as ChatMessage).id, item as ChatMessage);
+      }
+    }
+  }
+  const merged = Array.from(map.values()).sort(
+    (a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0),
+  );
+  return cap(merged);
+}
+
 export interface WhaleCognitiveUpdate {
   memoryUpdates?: unknown;
   episode?: unknown;
@@ -142,9 +159,10 @@ export const useWhaleMemory = create<WhaleMemoryState>()(
       epoch: 0,
       revision: 0,
       setPetMessages: (next) =>
-        set((s) => ({
-          petMessages: cap(typeof next === "function" ? next(s.petMessages) : next),
-        })),
+        set((s) => {
+          const updated = cap(typeof next === "function" ? next(s.messages) : next);
+          return { messages: updated, petMessages: updated };
+        }),
       setAutoMemory: (on) => set((s) => ({ autoMemory: on, revision: s.revision + 1 })),
       setAutoReflect: (on) => set({ autoReflect: on }),
       saveFact: (text, id) =>
@@ -276,37 +294,45 @@ export const useWhaleMemory = create<WhaleMemoryState>()(
         }),
       setActive: (on) => set({ active: on }),
       setMessages: (next) =>
-        set((s) => ({
-          messages: cap(typeof next === "function" ? next(s.messages) : next),
-        })),
+        set((s) => {
+          const updated = cap(typeof next === "function" ? next(s.messages) : next);
+          return { messages: updated, petMessages: updated };
+        }),
       archive: () => {
         if (get().active) return;
         set((s) =>
-          s.messages.length ? { memory: cap(s.messages), messages: [] } : { messages: [] },
+          s.messages.length
+            ? { memory: cap(s.messages), messages: [], petMessages: [] }
+            : { messages: [], petMessages: [] },
         );
       },
       restore: () => {
         const { messages, memory } = get();
         if (!memory.length) return;
         const seen = new Set(messages.map((m) => m.id));
+        const restored = cap([...memory.filter((m) => !seen.has(m.id)), ...messages]);
         set({
-          messages: cap([...memory.filter((m) => !seen.has(m.id)), ...messages]),
+          messages: restored,
+          petMessages: restored,
           memory: [],
         });
       },
       removeMessages: (ids) => {
         if (!ids.length) return;
         const drop = new Set(ids);
-        set((s) => ({
-          messages: s.messages.filter((m) => !drop.has(m.id)),
-          memory: s.memory.filter((m) => !drop.has(m.id)),
-          petMessages: s.petMessages.filter((m) => !drop.has(m.id)),
-          facts: s.facts.filter((f) => !f.sourceMessageId || !drop.has(f.sourceMessageId)),
-          episodes: s.episodes.filter((e) => !e.sourceMessageId || !drop.has(e.sourceMessageId)),
-          openLoops: s.openLoops.filter((l) => !l.sourceMessageId || !drop.has(l.sourceMessageId)),
-          epoch: s.epoch + 1,
-          revision: s.revision + 1,
-        }));
+        set((s) => {
+          const nextMessages = s.messages.filter((m) => !drop.has(m.id));
+          return {
+            messages: nextMessages,
+            memory: s.memory.filter((m) => !drop.has(m.id)),
+            petMessages: nextMessages,
+            facts: s.facts.filter((f) => !f.sourceMessageId || !drop.has(f.sourceMessageId)),
+            episodes: s.episodes.filter((e) => !e.sourceMessageId || !drop.has(e.sourceMessageId)),
+            openLoops: s.openLoops.filter((l) => !l.sourceMessageId || !drop.has(l.sourceMessageId)),
+            epoch: s.epoch + 1,
+            revision: s.revision + 1,
+          };
+        });
       },
       clearMemory: () =>
         set((s) => ({
@@ -330,12 +356,16 @@ export const useWhaleMemory = create<WhaleMemoryState>()(
       storage: coordinatedJSONStorage("courseflow-whale"),
       merge: (saved, current) => {
         const raw = (saved ?? {}) as Partial<WhaleMemoryState>;
+        const unifiedMessages =
+          Array.isArray(raw.messages) || Array.isArray(raw.petMessages)
+            ? mergeUnifiedMessages(raw.messages, raw.petMessages)
+            : current.messages;
         return {
           ...current,
           ...raw,
-          messages: Array.isArray(raw.messages) ? cap(raw.messages) : current.messages,
+          messages: unifiedMessages,
           memory: Array.isArray(raw.memory) ? cap(raw.memory) : current.memory,
-          petMessages: Array.isArray(raw.petMessages) ? cap(raw.petMessages) : current.petMessages,
+          petMessages: unifiedMessages,
           facts: Array.isArray(raw.facts) ? raw.facts.slice(-MAX_WHALE_FACTS) : current.facts,
           episodes: Array.isArray(raw.episodes) ? raw.episodes.slice(-MAX_WHALE_EPISODES) : current.episodes,
           openLoops: Array.isArray(raw.openLoops) ? raw.openLoops.slice(-MAX_WHALE_OPEN_LOOPS) : current.openLoops,
@@ -354,7 +384,7 @@ export const useWhaleMemory = create<WhaleMemoryState>()(
         active: s.active,
         messages: s.messages,
         memory: s.memory,
-        petMessages: s.petMessages,
+        petMessages: [],
         facts: s.facts,
         episodes: s.episodes,
         openLoops: s.openLoops,

@@ -18,6 +18,7 @@ import { useWhalePet } from "@/store/useWhalePet";
 import { useWhaleVoice } from "@/store/useWhaleVoice";
 
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
+import { AssistantFloatingOrb } from "@/components/assistant/AssistantFloatingOrb";
 import { CourseReminderSync } from "@/components/CourseReminderSync";
 import { CourseWidgetSync } from "@/components/CourseWidgetSync";
 import { ImportTaskOverlay } from "@/components/ImportTaskOverlay";
@@ -247,6 +248,14 @@ export default function RootLayout() {
               }}
             >
               <Stack.Screen name="(tabs)" options={{ animation: "none" }} />
+              <Stack.Screen
+                name="assistant"
+                options={{
+                  presentation: "transparentModal",
+                  animation: "none",
+                  contentStyle: { backgroundColor: "transparent" },
+                }}
+              />
               <Stack.Screen name="import" options={{ presentation: "modal" }} />
               <Stack.Screen name="settings/[category]" options={{ animation: "slide_from_right" }} />
               <Stack.Screen name="whale-settings" options={{ presentation: "modal" }} />
@@ -265,8 +274,10 @@ export default function RootLayout() {
           <CourseWidgetSync />
           <WebdavAutoSync />
           <ImportTaskOverlay />
-          {/* 大肥鱼进退场与主题切换径向扩散波纹层（精确锚定底部中央按钮） */}
+          {/* 大肥鱼进退场与主题切换径向扩散波纹层（精确锚定触发球/桌宠坐标） */}
           <WhaleWaveCoordinator />
+          {/* 全局可拖动助手悬浮球（桌宠可见时自动隐藏并让位） */}
+          <AssistantFloatingOrb />
           {/* 大肥鱼桌宠：从对话里叫出来后常驻在所有页面之上 */}
           <WhalePet key={`pet-${dataRevision}`} />
           <ThemeCrossFade />

@@ -97,6 +97,8 @@ const ZUSTAND_STORE_HOOKS = new Set([
   "useStudyProgress",
   "useImportTask",
   "useDataSession",
+  "useAssistantUi",
+  "useScheduleTools",
 ]);
 
 /* -------------------------------------------------------------------------- */
@@ -240,8 +242,10 @@ assert.ok(
 /*  5. Lazy-loading & conditional-mount verification                          */
 /* -------------------------------------------------------------------------- */
 
-// 5a. CourseScheduleScreen.tsx + lazyScheduleModals.ts
+// 5a. CourseScheduleScreen.tsx, MoreToolsScreen.tsx, ScheduleEditSheet.tsx + lazyScheduleModals.ts
 const courseScheduleSrc = readRel("src/screens/CourseScheduleScreen.tsx");
+const moreToolsSrc = readRel("src/screens/MoreToolsScreen.tsx");
+const scheduleEditSheetSrc = readRel("src/components/schedule/ScheduleEditSheet.tsx");
 const lazyScheduleModalsSrc = readRel("src/components/schedule/lazyScheduleModals.ts");
 assert.ok(
   lazyScheduleModalsSrc.includes("React.lazy") || lazyScheduleModalsSrc.includes("lazy("),
@@ -263,6 +267,14 @@ for (const eagerModal of [
     `CourseScheduleScreen.tsx must not statically import ${eagerModal}`,
   );
   assert.ok(
+    !new RegExp(`import\\s*\\{[^}]*\\b${eagerModal}\\b[^}]*\\}\\s*from`).test(moreToolsSrc),
+    `MoreToolsScreen.tsx must not statically import ${eagerModal}`,
+  );
+  assert.ok(
+    !new RegExp(`import\\s*\\{[^}]*\\b${eagerModal}\\b[^}]*\\}\\s*from`).test(scheduleEditSheetSrc),
+    `ScheduleEditSheet.tsx must not statically import ${eagerModal}`,
+  );
+  assert.ok(
     lazyScheduleModalsSrc.includes(`@/components/${eagerModal}`),
     `lazyScheduleModals.ts must lazily import ${eagerModal}`,
   );
@@ -271,20 +283,42 @@ assert.ok(
   courseScheduleSrc.includes("<Suspense"),
   "CourseScheduleScreen.tsx must wrap lazy modals in <Suspense>",
 );
+assert.ok(
+  moreToolsSrc.includes("<Suspense"),
+  "MoreToolsScreen.tsx must wrap lazy modals in <Suspense>",
+);
+assert.ok(
+  scheduleEditSheetSrc.includes("<Suspense"),
+  "ScheduleEditSheet.tsx must wrap lazy modals in <Suspense>",
+);
 for (const gate of [
   "editorOpen ?",
   "taskSheetOpen ?",
-  "holidayOpen ?",
-  "searchStatsOpen ?",
-  "exportOpen ?",
   "studyModalOpen ?",
-  "peerCompareOpen ?",
   "afterHours ?",
   "nightOpen ?",
 ]) {
   assert.ok(
     courseScheduleSrc.includes(gate),
     `CourseScheduleScreen.tsx must conditionally mount lazy modal behind "${gate}"`,
+  );
+}
+for (const gate of [
+  "taskSheetOpen ?",
+  "studyModalOpen ?",
+  "peerCompareOpen ?",
+  "searchStatsOpen ?",
+  "exportOpen ?",
+]) {
+  assert.ok(
+    moreToolsSrc.includes(gate),
+    `MoreToolsScreen.tsx must conditionally mount lazy modal behind "${gate}"`,
+  );
+}
+for (const gate of ["editorOpen ?", "holidayOpen ?"]) {
+  assert.ok(
+    scheduleEditSheetSrc.includes(gate),
+    `ScheduleEditSheet.tsx must conditionally mount lazy modal behind "${gate}"`,
   );
 }
 

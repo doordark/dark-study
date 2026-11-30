@@ -1,7 +1,8 @@
 import { createRequestSession, type RequestTicket } from "@/utils/requestSession";
 import { foregroundStore } from "@/utils/foreground";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Ionicons } from "@expo/vector-icons";
 import { LinearGradient } from "expo-linear-gradient";
+import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AppState,
@@ -52,6 +53,8 @@ import {
   searchWeb,
 } from "@/services/whaleTools";
 import { speakWhale, stopWhaleVoice } from "@/services/whaleVoice";
+import { reportWhaleDockOrigin } from "@/components/WhaleSummonFX";
+import { useAssistantUi } from "@/store/useAssistantUi";
 import { useDesktopPet } from "@/store/useDesktopPet";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
@@ -132,7 +135,7 @@ export function WhalePetStage() {
   const hydrateVoice = useWhaleVoice((s) => s.hydrate);
   const schedule = useActiveSchedule();
   const schedules = useStore((s) => s.schedules);
-  const setChatMsgs = useWhaleMemory((s) => s.setPetMessages);
+  const setChatMsgs = useWhaleMemory((s) => s.setMessages);
 
   useEffect(() => {
     hydrateVoice();
@@ -1207,7 +1210,7 @@ export function WhalePetStage() {
     setFrame("idle");
     if (idleTimer.current) clearTimeout(idleTimer.current);
     if (sleepTimer.current) clearTimeout(sleepTimer.current);
-    if (useWhaleMemory.getState().petMessages.length === 0) {
+    if (useWhaleMemory.getState().messages.length === 0) {
       setChatMsgs([
         petMsg("assistant", "{{user}}叫我？想聊什么，还是想给我抛个白饭团子呀～"),
       ]);
@@ -1409,7 +1412,7 @@ export function WhalePetStage() {
     }
     let ticket = chatSession.begin(false);
     setInput("");
-    const prevMsgs = useWhaleMemory.getState().petMessages;
+    const prevMsgs = useWhaleMemory.getState().messages;
     const userMsg: ChatMessage = { id: uid(), role: "user", content, timestamp: nowMs() };
     setChatMsgs((prev) => [...prev, userMsg]);
     const memoryEpoch = useWhaleMemory.getState().epoch;
@@ -1507,6 +1510,25 @@ export function WhalePetStage() {
       .finally(() => {
         if (chatSession.finish(ticket)) setBusy(false);
       });
+  };
+
+  const handleExpandToAssistant = () => {
+    tapHaptic();
+    const cx = boxX.value + SIZE / 2;
+    const cy = boxY.value + H / 2;
+    useAssistantUi.getState().setLaunchOrigin({
+      x: cx,
+      y: cy,
+      size: SIZE,
+      seq: Date.now(),
+    });
+    reportWhaleDockOrigin({ x: cx, y: cy });
+    if (!useWhaleMemory.getState().active) {
+      useWhaleMemory.getState().restore();
+      useWhaleMemory.getState().setActive(true);
+    }
+    closeChat();
+    router.push("/assistant");
   };
 
   const dismiss = () => {
@@ -1671,6 +1693,7 @@ export function WhalePetStage() {
           onDismiss={dismiss}
           onQuickAction={handleQuickActionPress}
           onQuickDesktopFollow={() => void handleQuickDesktopFollow()}
+          onExpandToAssistant={handleExpandToAssistant}
         />
       ) : null}
     </View>

@@ -15,13 +15,9 @@ import { Backdrop } from "@/components/Backdrop";
 import {
   LazyAfterHours,
   LazyCourseEditorPanel,
-  LazyCourseSearchStatsModal,
   LazyCourseStudyModal,
   LazyCourseTaskSheet,
-  LazyHolidayShiftModal,
   LazyNightSky,
-  LazyPeerCompareModal,
-  LazyScheduleExportModal,
 } from "@/components/schedule/lazyScheduleModals";
 import {
   ScheduleDayView,
@@ -29,7 +25,6 @@ import {
 } from "@/components/schedule/ScheduleDayView";
 import {
   ScheduleHeader,
-  type HolidayUndoNotice,
   type ScheduleViewMode,
 } from "@/components/schedule/ScheduleHeader";
 import { ScheduleQuickCourseModal } from "@/components/schedule/ScheduleQuickCourseModal";
@@ -40,6 +35,7 @@ import { WEEKDAY_LABELS } from "@/constants/palette";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
 import { playSfx, playStarScaleNote } from "@/services/soundEffects";
 import { useDataSession } from "@/store/useDataSession";
+import { useScheduleTools } from "@/store/useScheduleTools";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { useStudyProgress } from "@/store/useStudyProgress";
@@ -56,9 +52,9 @@ import {
 } from "@/utils/time";
 
 export interface CourseScheduleScreenProps {
-  /** 打开 AI 识图导入 */
-  onImport: () => void;
-  /** 打开课程表助手（可选，主 Tab 架构下由 PrismNavigationDock 接管） */
+  /** 打开 AI 识图导入（可选，现已整合至底栏「编辑」半屏） */
+  onImport?: () => void;
+  /** 打开课程表助手（可选，主 Tab 架构下由悬浮球/桌宠接管） */
   onAssistant?: () => void;
   /** 打开成绩（可选，主 Tab 架构下由 PrismNavigationDock 接管） */
   onGrades?: () => void;
@@ -71,7 +67,6 @@ export interface CourseScheduleScreenProps {
 }
 
 export function CourseScheduleScreen({
-  onImport,
   onFarm,
   style,
 }: CourseScheduleScreenProps) {
@@ -169,18 +164,13 @@ export function CourseScheduleScreen({
   const [taskSheetCourse, setTaskSheetCourse] = useState<Course | null>(null);
   const [taskSheetCreate, setTaskSheetCreate] = useState(false);
   const [taskSheetToken, setTaskSheetToken] = useState(0);
-  const [holidayOpen, setHolidayOpen] = useState(false);
-  const [holidayUndo, setHolidayUndo] = useState<HolidayUndoNotice | null>(
-    null,
-  );
-  const [searchStatsOpen, setSearchStatsOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
+  const holidayUndo = useScheduleTools((s) => s.holidayUndo);
+  const setHolidayUndo = useScheduleTools((s) => s.setHolidayUndo);
   const [studyModalOpen, setStudyModalOpen] = useState(false);
   const [studyCourse, setStudyCourse] = useState<Course | null>(null);
   const [studyInitialTab, setStudyInitialTab] = useState<
     "focus" | "attendance"
   >("focus");
-  const [peerCompareOpen, setPeerCompareOpen] = useState(false);
   const [nightOpen, setNightOpen] = useState(false);
   const [afterHours, setAfterHours] = useState<AfterHoursKind | null>(null);
 
@@ -407,23 +397,6 @@ export function CourseScheduleScreen({
     [],
   );
 
-  const handleApplyHolidayShift = useCallback(
-    (nextCourses: Course[], summary: string) => {
-      const prevCourses = schedule.courses.map((c) => ({
-        ...c,
-        weeks: [...c.weeks],
-      }));
-      replaceActiveCourses(nextCourses);
-      setHolidayUndo({
-        scheduleId: schedule.id,
-        prevCourses,
-        summary,
-      });
-      setHolidayOpen(false);
-    },
-    [replaceActiveCourses, schedule.courses, schedule.id],
-  );
-
   const handleUndoHolidayShift = useCallback(() => {
     if (!holidayUndo) return;
     if (holidayUndo.scheduleId !== activeScheduleId) {
@@ -434,7 +407,7 @@ export function CourseScheduleScreen({
     selectHaptic();
     replaceActiveCourses(holidayUndo.prevCourses);
     setHolidayUndo(null);
-  }, [activeScheduleId, holidayUndo, replaceActiveCourses]);
+  }, [activeScheduleId, holidayUndo, replaceActiveCourses, setHolidayUndo]);
 
   // 真实今天的课程数（不随用户翻看的周/日变化），供夜空感知课业松紧
   const realTodayCourseCount = useMemo(() => {
@@ -548,12 +521,6 @@ export function CourseScheduleScreen({
           onDismissHolidayUndo={() => setHolidayUndo(null)}
           onOpenTaskSheet={() => openTaskSheet()}
           onOpenStudyModal={openStudyModal}
-          onOpenPeerCompare={() => setPeerCompareOpen(true)}
-          onOpenSearchStats={() => setSearchStatsOpen(true)}
-          onOpenHolidayShift={() => setHolidayOpen(true)}
-          onOpenExport={() => setExportOpen(true)}
-          onAddCourse={() => openCreate()}
-          onImport={onImport}
         />
 
         {mode === "day" ? (
@@ -691,52 +658,6 @@ export function CourseScheduleScreen({
         </Suspense>
       ) : null}
 
-      {holidayOpen ? (
-        <Suspense fallback={null}>
-          <LazyHolidayShiftModal
-            visible
-            schedule={schedule}
-            onClose={() => setHolidayOpen(false)}
-            onApplyCourses={handleApplyHolidayShift}
-          />
-        </Suspense>
-      ) : null}
-
-      {searchStatsOpen ? (
-        <Suspense fallback={null}>
-          <LazyCourseSearchStatsModal
-            visible
-            schedule={schedule}
-            currentWeek={activeWeek}
-            onClose={() => setSearchStatsOpen(false)}
-            onSelectCourse={(course, targetWeek) => {
-              setSearchStatsOpen(false);
-              if (targetWeek && targetWeek >= 1 && targetWeek <= totalWeeks) {
-                setWeekIndex(targetWeek);
-              } else if (course.weeks.length) {
-                setWeekIndex(
-                  Math.min(Math.max(course.weeks[0], 1), totalWeeks),
-                );
-              }
-              setWeekday(course.weekday);
-              setQuickCourse(course);
-            }}
-          />
-        </Suspense>
-      ) : null}
-
-      {exportOpen ? (
-        <Suspense fallback={null}>
-          <LazyScheduleExportModal
-            visible
-            schedule={schedule}
-            currentWeek={activeWeek}
-            isDark={isDark}
-            onClose={() => setExportOpen(false)}
-          />
-        </Suspense>
-      ) : null}
-
       {studyModalOpen ? (
         <Suspense fallback={null}>
           <LazyCourseStudyModal
@@ -750,18 +671,6 @@ export function CourseScheduleScreen({
               setStudyModalOpen(false);
               setStudyCourse(null);
             }}
-          />
-        </Suspense>
-      ) : null}
-
-      {peerCompareOpen ? (
-        <Suspense fallback={null}>
-          <LazyPeerCompareModal
-            visible
-            schedule={schedule}
-            currentWeek={activeWeek}
-            isDark={isDark}
-            onClose={() => setPeerCompareOpen(false)}
           />
         </Suspense>
       ) : null}
