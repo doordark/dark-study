@@ -2,10 +2,11 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { type ReactNode } from "react";
 import {
   ActivityIndicator,
-  Pressable,
   ScrollView,
+  StyleSheet,
   Switch,
   Text,
+  useWindowDimensions,
   View,
 } from "react-native";
 import Animated, {
@@ -13,9 +14,16 @@ import Animated, {
   FadeInDown,
   useReducedMotion,
 } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Backdrop } from "@/components/Backdrop";
-import { GlassContainer } from "@/components/GlassContainer";
+import {
+  getDockBottomClearance,
+  PrismButton,
+  PrismCard,
+  PrismListGroup,
+  PrismRow,
+} from "@/components/prism";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
 import {
   currentVersion,
@@ -23,8 +31,16 @@ import {
   isAndroid,
   openInstallPermissionSettings,
 } from "@/services/updater";
+import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { useUpdateTask } from "@/store/useUpdateTask";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import {
+  AppCorner,
+  getListInsets,
+  resolveSurfaceColor,
+} from "@/theme/prismTokens";
 import {
   countDistinctCourses,
   countPeriodSlots,
@@ -51,28 +67,13 @@ export function DateRow({
   onPress: () => void;
 }) {
   return (
-    <Pressable
+    <PrismRow
+      title={label}
+      subtitle={hint}
+      value={value}
+      chevron
       onPress={onPress}
-      className="mb-2 flex-row items-center rounded-2xl border border-slate-300/30 bg-white/25 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-    >
-      <View className="flex-1">
-        <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-          {label}
-        </Text>
-        <Text className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-          {hint}
-        </Text>
-      </View>
-      <Text className="text-[12.5px] font-bold text-sky-600 dark:text-sky-300">
-        {value}
-      </Text>
-      <Ionicons
-        name="chevron-forward"
-        size={13}
-        color="#94A3B8"
-        style={{ marginLeft: 3 }}
-      />
-    </Pressable>
+    />
   );
 }
 
@@ -87,40 +88,48 @@ export function ToggleRow({
   value: boolean;
   onValueChange: (v: boolean) => void;
 }) {
+  const { colorScheme, isDark } = usePrismTheme();
+
   return (
-    <View className="flex-row items-center justify-between py-2">
-      <View className="flex-1 pr-3">
-        <Text className="text-[12.5px] font-semibold text-slate-700 dark:text-slate-200">
-          {label}
-        </Text>
-        <Text className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-          {hint}
-        </Text>
-      </View>
-      <Switch
-        accessibilityLabel={label}
-        value={value}
-        onValueChange={onValueChange}
-        trackColor={{ true: "#38BDF8", false: "#94A3B8" }}
-      />
-    </View>
+    <PrismRow
+      title={label}
+      subtitle={hint}
+      trailing={
+        <Switch
+          accessibilityLabel={label}
+          value={value}
+          onValueChange={onValueChange}
+          trackColor={{
+            true: colorScheme.primary,
+            false: rgba(colorScheme.onSurface, isDark ? 0.24 : 0.18),
+          }}
+          thumbColor="#FFFFFF"
+        />
+      }
+    />
   );
 }
 
 export function PrimaryBtn({
   label,
   onPress,
+  loading = false,
+  disabled = false,
 }: {
   label: string;
   onPress: () => void;
+  loading?: boolean;
+  disabled?: boolean;
 }) {
   return (
-    <Pressable
+    <PrismButton
+      label={label}
       onPress={onPress}
-      className="mt-3 items-center rounded-2xl bg-sky-500 py-2.5"
-    >
-      <Text className="text-[12px] font-bold text-white">{label}</Text>
-    </Pressable>
+      loading={loading}
+      disabled={disabled}
+      fullWidth
+      style={{ marginTop: 12 }}
+    />
   );
 }
 
@@ -129,21 +138,31 @@ export function SettingsCategoryFallback({
 }: {
   label?: string;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const labelSize = useScaledFont(13);
+
   return (
-    <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-      <View className="items-center justify-center px-4 py-8">
-        <ActivityIndicator size="small" color="#38BDF8" />
-        <Text className="mt-2.5 text-[11.5px] text-slate-500 dark:text-slate-400">
+    <PrismCard radius={AppCorner.listGroup} padding={28}>
+      <View style={styles.fallbackBox}>
+        <ActivityIndicator size="small" color={colorScheme.primary} />
+        <Text
+          style={{
+            marginTop: 10,
+            fontSize: labelSize,
+            color: colorScheme.onSurfaceVariant,
+          }}
+        >
           {label}
         </Text>
       </View>
-    </GlassContainer>
+    </PrismCard>
   );
 }
 
 /** 「检查更新」卡片：GitHub Releases 发现新版本 → 下载 APK → 调起安装器覆盖安装 */
 export function UpdateCard() {
   const enter = useCardEnter(100);
+  const { colorScheme } = usePrismTheme();
   const phase = useUpdateTask((s) => s.phase);
   const info = useUpdateTask((s) => s.info);
   const progress = useUpdateTask((s) => s.progress);
@@ -154,149 +173,289 @@ export function UpdateCard() {
   const install = useUpdateTask((s) => s.install);
 
   const version = currentVersion();
+  const bodySize = useScaledFont(13);
+  const hintSize = useScaledFont(12);
+  const titleSize = useScaledFont(16);
+  const blockBg = resolveSurfaceColor(colorScheme, "block");
 
   if (!isAndroid()) {
     return (
-      <Animated.View entering={enter} style={{ marginTop: 14 }}>
-        <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-          <View className="px-4 py-4">
-            <Text className="text-[14px] font-bold text-slate-800 dark:text-white">
-              检查更新
-            </Text>
-            <Text className="mt-1 text-[10.5px] text-slate-500 dark:text-slate-400">
-              当前版本 v{version} · 应用内更新仅支持 Android
-            </Text>
-          </View>
-        </GlassContainer>
+      <Animated.View entering={enter} style={styles.sectionGap}>
+        <PrismListGroup header="应用更新">
+          <PrismRow
+            leading={
+              <View
+                style={[
+                  styles.iconBadge,
+                  { backgroundColor: rgba(colorScheme.primary, 0.14) },
+                ]}
+              >
+                <Ionicons
+                  name="cloud-download-outline"
+                  size={18}
+                  color={colorScheme.primary}
+                />
+              </View>
+            }
+            title="检查更新"
+            subtitle={`当前版本 v${version} · 应用内更新仅支持 Android`}
+          />
+        </PrismListGroup>
       </Animated.View>
     );
   }
 
   return (
-    <Animated.View entering={enter} style={{ marginTop: 14 }}>
-      <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-        <View className="px-4 py-4">
-          <View className="mb-3 flex-row items-center">
-            <View className="h-9 w-9 items-center justify-center rounded-[13px] bg-sky-400/25">
+    <Animated.View entering={enter} style={styles.sectionGap}>
+      <PrismListGroup header="应用更新">
+        <View style={styles.updateCardInner}>
+          <View style={styles.updateHeader}>
+            <View
+              style={[
+                styles.iconBadge,
+                { backgroundColor: rgba(colorScheme.primary, 0.14) },
+              ]}
+            >
               <Ionicons
                 name="cloud-download-outline"
-                size={16}
-                color="#38BDF8"
+                size={18}
+                color={colorScheme.primary}
               />
             </View>
-            <View className="ml-2.5 flex-1">
-              <Text className="text-[14px] font-bold text-slate-800 dark:text-white">
+            <View style={styles.updateTitleCol}>
+              <Text
+                style={{
+                  fontSize: titleSize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurface,
+                }}
+              >
                 检查更新
               </Text>
-              <Text className="text-[10.5px] text-slate-500 dark:text-slate-400">
+              <Text
+                style={{
+                  marginTop: 2,
+                  fontSize: hintSize,
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
                 当前版本 v{version}
               </Text>
             </View>
           </View>
 
           {phase === "idle" ? (
-            <>
-              <Text className="mb-3 text-[11px] text-slate-500 dark:text-slate-400">
+            <View style={styles.updateBody}>
+              <Text
+                style={{
+                  fontSize: hintSize,
+                  lineHeight: Math.round(hintSize * 1.4),
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
                 自动择优选择最快线路检查与下载，覆盖安装后课程与设置数据自动保留
               </Text>
-              <PrimaryBtn label="检查更新" onPress={check} />
-            </>
+              <PrismButton label="检查更新" onPress={check} fullWidth />
+            </View>
           ) : null}
 
           {phase === "checking" ? (
-            <View className="flex-row items-center rounded-2xl bg-white/20 px-3.5 py-3 dark:bg-white/[0.05]">
-              <ActivityIndicator size="small" color="#38BDF8" />
-              <Text className="ml-2.5 text-[12px] text-slate-600 dark:text-slate-300">
+            <View style={[styles.statusBanner, { backgroundColor: blockBg }]}>
+              <ActivityIndicator size="small" color={colorScheme.primary} />
+              <Text
+                style={{
+                  marginLeft: 10,
+                  fontSize: bodySize,
+                  color: colorScheme.onSurface,
+                }}
+              >
                 正在检查新版本…
               </Text>
             </View>
           ) : null}
 
           {phase === "upToDate" ? (
-            <View className="flex-row items-center rounded-2xl bg-emerald-400/15 px-3.5 py-3">
-              <Ionicons name="checkmark-circle" size={16} color="#34D399" />
-              <Text className="ml-2 flex-1 text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">
+            <View
+              style={[
+                styles.statusBanner,
+                { backgroundColor: colorScheme.successContainer },
+              ]}
+            >
+              <Ionicons
+                name="checkmark-circle"
+                size={18}
+                color={colorScheme.success}
+              />
+              <Text
+                style={{
+                  marginLeft: 8,
+                  flex: 1,
+                  fontSize: bodySize,
+                  fontWeight: "600",
+                  color: colorScheme.onSuccessContainer,
+                }}
+              >
                 已是最新版本QwQ v{info?.version ?? version}
               </Text>
-              <Pressable onPress={check} hitSlop={8}>
-                <Text className="text-[11px] font-semibold text-sky-600 dark:text-sky-300">
-                  再查一次
-                </Text>
-              </Pressable>
+              <PrismButton
+                label="再查一次"
+                variant="text"
+                size="compact"
+                onPress={check}
+              />
             </View>
           ) : null}
 
           {phase === "available" && info ? (
-            <>
-              <View className="rounded-2xl bg-white/20 px-3.5 py-3 dark:bg-white/[0.05]">
-                <View className="flex-row items-center">
-                  <Ionicons name="arrow-up-circle" size={15} color="#38BDF8" />
-                  <Text className="ml-1.5 flex-1 text-[12.5px] font-bold text-slate-700 dark:text-slate-200">
+            <View style={styles.updateBody}>
+              <View
+                style={[styles.releaseBox, { backgroundColor: blockBg }]}
+              >
+                <View style={styles.releaseRow}>
+                  <Ionicons
+                    name="arrow-up-circle"
+                    size={17}
+                    color={colorScheme.primary}
+                  />
+                  <Text
+                    style={{
+                      marginLeft: 6,
+                      flex: 1,
+                      fontSize: bodySize,
+                      fontWeight: "700",
+                      color: colorScheme.onSurface,
+                    }}
+                  >
                     发现新版本 v{info.version}
                     {info.apkSize ? ` · ${formatBytes(info.apkSize)}` : ""}
                   </Text>
                 </View>
                 {info.publishedAt ? (
-                  <Text className="mt-1 text-[10px] text-slate-400 dark:text-slate-500">
+                  <Text
+                    style={{
+                      marginTop: 4,
+                      fontSize: hintSize,
+                      color: colorScheme.onSurfaceVariant,
+                    }}
+                  >
                     发布于 {formatDateLabel(info.publishedAt.slice(0, 10))}
                   </Text>
                 ) : null}
                 {info.notes ? (
-                  <View className="mt-2 rounded-xl border border-white/15 bg-white/15 px-2.5 py-2 dark:border-white/10 dark:bg-white/[0.04]">
-                    <Text className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                  <View
+                    style={[
+                      styles.notesBox,
+                      {
+                        backgroundColor: resolveSurfaceColor(
+                          colorScheme,
+                          "inset",
+                        ),
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={{
+                        fontSize: hintSize,
+                        lineHeight: Math.round(hintSize * 1.45),
+                        color: colorScheme.onSurfaceVariant,
+                      }}
+                    >
                       {info.notes}
                     </Text>
                   </View>
                 ) : null}
               </View>
               {message ? (
-                <Text className="mt-2 text-[10.5px] text-amber-600 dark:text-amber-300">
+                <Text
+                  style={{
+                    fontSize: hintSize,
+                    color: colorScheme.warning,
+                  }}
+                >
                   {message}
                 </Text>
               ) : null}
-              <PrimaryBtn
+              <PrismButton
                 label={`下载更新${info.apkSize ? `（${formatBytes(info.apkSize)}）` : ""}`}
                 onPress={download}
+                fullWidth
               />
-            </>
+            </View>
           ) : null}
 
           {phase === "downloading" ? (
-            <>
-              <View className="h-1.5 overflow-hidden rounded-full bg-sky-400/15">
+            <View style={styles.updateBody}>
+              <View
+                style={[
+                  styles.progressTrack,
+                  { backgroundColor: rgba(colorScheme.primary, 0.16) },
+                ]}
+              >
                 <View
-                  className="h-full rounded-full bg-sky-400"
-                  style={{
-                    width: `${Math.max(2, Math.round(progress * 100))}%`,
-                  }}
+                  style={[
+                    styles.progressFill,
+                    {
+                      backgroundColor: colorScheme.primary,
+                      width: `${Math.max(2, Math.round(progress * 100))}%`,
+                    },
+                  ]}
                 />
               </View>
-              <View className="mt-2 flex-row items-center justify-between">
-                <Text className="text-[11px] text-slate-500 dark:text-slate-400">
+              <View style={styles.downloadMetaRow}>
+                <Text
+                  style={{
+                    fontSize: hintSize,
+                    color: colorScheme.onSurfaceVariant,
+                  }}
+                >
                   下载中 {Math.round(progress * 100)}%
                 </Text>
-                <Pressable onPress={cancelDownload} hitSlop={8}>
-                  <Text className="text-[11px] font-semibold text-rose-500">
-                    取消
-                  </Text>
-                </Pressable>
+                <PrismButton
+                  label="取消"
+                  variant="destructive"
+                  size="compact"
+                  onPress={cancelDownload}
+                />
               </View>
-            </>
+            </View>
           ) : null}
 
           {phase === "downloaded" ? (
-            <>
-              <View className="flex-row items-center rounded-2xl bg-emerald-400/15 px-3.5 py-3">
-                <Ionicons name="checkmark-circle" size={16} color="#34D399" />
-                <Text className="ml-2 flex-1 text-[12px] font-semibold text-emerald-600 dark:text-emerald-300">
+            <View style={styles.updateBody}>
+              <View
+                style={[
+                  styles.statusBanner,
+                  { backgroundColor: colorScheme.successContainer },
+                ]}
+              >
+                <Ionicons
+                  name="checkmark-circle"
+                  size={18}
+                  color={colorScheme.success}
+                />
+                <Text
+                  style={{
+                    marginLeft: 8,
+                    flex: 1,
+                    fontSize: bodySize,
+                    fontWeight: "600",
+                    color: colorScheme.onSuccessContainer,
+                  }}
+                >
                   安装包准备就绪！
                 </Text>
               </View>
-              <PrimaryBtn label="立即安装" onPress={install} />
-              <Text className="mt-2 text-[10px] text-slate-400 dark:text-slate-500">
+              <PrismButton label="立即安装" onPress={install} fullWidth />
+              <Text
+                style={{
+                  fontSize: hintSize,
+                  lineHeight: Math.round(hintSize * 1.4),
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
                 覆盖安装不会丢失数据；如无反应，请先在
                 <Text
-                  className="text-sky-500 dark:text-sky-300"
+                  style={{ color: colorScheme.primary, fontWeight: "600" }}
                   onPress={() => {
                     openInstallPermissionSettings().catch(() => {});
                   }}
@@ -305,21 +464,31 @@ export function UpdateCard() {
                 </Text>
                 中允许本应用「安装未知应用」
               </Text>
-            </>
+            </View>
           ) : null}
 
           {phase === "error" ? (
-            <>
-              <View className="rounded-2xl bg-rose-400/15 px-3.5 py-3">
-                <Text className="text-[11.5px] text-rose-600 dark:text-rose-300">
+            <View style={styles.updateBody}>
+              <View
+                style={[
+                  styles.statusBanner,
+                  { backgroundColor: colorScheme.errorContainer },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: bodySize,
+                    color: colorScheme.onErrorContainer,
+                  }}
+                >
                   {message || "检查更新失败，请检查网络后重试QAQ"}
                 </Text>
               </View>
-              <PrimaryBtn label="重试" onPress={check} />
-            </>
+              <PrismButton label="重试" onPress={check} fullWidth />
+            </View>
           ) : null}
         </View>
-      </GlassContainer>
+      </PrismListGroup>
     </Animated.View>
   );
 }
@@ -333,15 +502,38 @@ function OverviewStat({
   value: string;
   unit: string;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const valueSize = useScaledFont(18);
+  const unitSize = useScaledFont(11);
+  const labelSize = useScaledFont(11);
+
   return (
-    <View className="flex-1 items-center">
-      <Text className="text-[17px] font-extrabold text-slate-800 dark:text-white">
+    <View style={styles.statCol}>
+      <Text
+        style={{
+          fontSize: valueSize,
+          fontWeight: "800",
+          color: colorScheme.onSurface,
+        }}
+      >
         {value}
-        <Text className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+        <Text
+          style={{
+            fontSize: unitSize,
+            fontWeight: "600",
+            color: colorScheme.onSurfaceVariant,
+          }}
+        >
           {unit}
         </Text>
       </Text>
-      <Text className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+      <Text
+        style={{
+          marginTop: 2,
+          fontSize: labelSize,
+          color: colorScheme.onSurfaceVariant,
+        }}
+      >
         {label}
       </Text>
     </View>
@@ -351,6 +543,7 @@ function OverviewStat({
 /** 顶部概览：统一使用 getSemesterStatus 与去重门数/真实节数 */
 export function SettingsOverview() {
   const enter = useCardEnter(0);
+  const { colorScheme } = usePrismTheme();
   const schedule = useActiveSchedule();
   const grades = useStore((s) => s.grades);
   const now = useForegroundClock();
@@ -380,67 +573,133 @@ export function SettingsOverview() {
         ? "已放假"
         : `第 ${status.clampedWeek} 周`;
 
+  const eyebrowSize = useScaledFont(10.5);
+  const nameSize = useScaledFont(22);
+  const subSize = useScaledFont(12);
+  const weekSize = useScaledFont(17);
+
   return (
     <Animated.View entering={enter}>
-      <GlassContainer radius={26} intensity={42} borderOpacity={0.22}>
-        <View className="px-5 py-4">
-          <View className="flex-row items-start">
-            <View className="flex-1">
-              <Text className="text-[10px] font-bold tracking-widest text-sky-600 dark:text-sky-300">
-                CURRENT SEMESTER
-              </Text>
-              <Text className="mt-1.5 text-[22px] font-extrabold text-slate-800 dark:text-white">
-                {schedule.name}
-              </Text>
-              <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                {status.phase === "before"
-                  ? `距开学还有 ${status.daysUntilStart} 天（${formatDateLabel(schedule.startDate)}）`
-                  : `开学于 ${formatDateLabel(schedule.startDate)}`}
-              </Text>
-            </View>
-            <View className="items-end">
-              <Text className="text-[17px] font-extrabold text-slate-800 dark:text-white">
-                {rightTitle}
-              </Text>
-              <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                {info.dateLabel} · 共 {status.totalWeeks} 周
-              </Text>
-            </View>
-          </View>
-
-          <View className="mt-4 flex-row items-center">
-            <View className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/35 dark:bg-white/10">
-              <View
-                className="h-full rounded-full bg-sky-400"
-                style={{ width: `${progress * 100}%` }}
-              />
-            </View>
-            <Text className="ml-2.5 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-              {Math.round(progress * 100)}%
+      <PrismCard radius={AppCorner.listGroup} padding={18}>
+        <View style={styles.overviewTopRow}>
+          <View style={styles.overviewLeft}>
+            <Text
+              style={{
+                fontSize: eyebrowSize,
+                fontWeight: "700",
+                letterSpacing: 1.2,
+                color: colorScheme.primary,
+              }}
+            >
+              CURRENT SEMESTER
+            </Text>
+            <Text
+              numberOfLines={2}
+              style={{
+                marginTop: 6,
+                fontSize: nameSize,
+                fontWeight: "800",
+                color: colorScheme.onSurface,
+              }}
+            >
+              {schedule.name}
+            </Text>
+            <Text
+              style={{
+                marginTop: 4,
+                fontSize: subSize,
+                color: colorScheme.onSurfaceVariant,
+              }}
+            >
+              {status.phase === "before"
+                ? `距开学还有 ${status.daysUntilStart} 天（${formatDateLabel(schedule.startDate)}）`
+                : `开学于 ${formatDateLabel(schedule.startDate)}`}
             </Text>
           </View>
-
-          <View className="mt-4 flex-row items-center rounded-2xl bg-white/25 py-2.5 dark:bg-white/[0.05]">
-            <OverviewStat
-              label="课程"
-              value={String(distinctCourseCount)}
-              unit=" 门"
-            />
-            <View className="h-7 w-px bg-slate-400/25 dark:bg-white/10" />
-            <OverviewStat
-              label="今日"
-              value={String(todayPeriods)}
-              unit=" 节"
-            />
-            <View className="h-7 w-px bg-slate-400/25 dark:bg-white/10" />
-            <OverviewStat
-              label="成绩"
-              value={String(grades.length)}
-              unit=" 条"
-            />
+          <View style={styles.overviewRight}>
+            <Text
+              style={{
+                fontSize: weekSize,
+                fontWeight: "800",
+                color: colorScheme.onSurface,
+              }}
+            >
+              {rightTitle}
+            </Text>
+            <Text
+              style={{
+                marginTop: 4,
+                fontSize: subSize,
+                color: colorScheme.onSurfaceVariant,
+              }}
+            >
+              {info.dateLabel} · 共 {status.totalWeeks} 周
+            </Text>
           </View>
         </View>
-      </GlassContainer>
+
+        <View style={styles.overviewProgressRow}>
+          <View
+            style={[
+              styles.progressTrack,
+              styles.progressFlex,
+              { backgroundColor: rgba(colorScheme.primary, 0.14) },
+            ]}
+          >
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  backgroundColor: colorScheme.primary,
+                  width: `${progress * 100}%`,
+                },
+              ]}
+            />
+          </View>
+          <Text
+            style={{
+              marginLeft: 10,
+              fontSize: subSize,
+              fontWeight: "600",
+              color: colorScheme.onSurfaceVariant,
+            }}
+          >
+            {Math.round(progress * 100)}%
+          </Text>
+        </View>
+
+        <View
+          style={[
+            styles.statsStrip,
+            {
+              backgroundColor: resolveSurfaceColor(colorScheme, "block"),
+              borderRadius: AppCorner.md,
+            },
+          ]}
+        >
+          <OverviewStat
+            label="课程"
+            value={String(distinctCourseCount)}
+            unit=" 门"
+          />
+          <View
+            style={[styles.statDivider, { backgroundColor: colorScheme.divider }]}
+          />
+          <OverviewStat
+            label="今日"
+            value={String(todayPeriods)}
+            unit=" 节"
+          />
+          <View
+            style={[styles.statDivider, { backgroundColor: colorScheme.divider }]}
+          />
+          <OverviewStat
+            label="成绩"
+            value={String(grades.length)}
+            unit=" 条"
+          />
+        </View>
+      </PrismCard>
     </Animated.View>
   );
 }
@@ -449,35 +708,84 @@ export function SettingsPage({
   title,
   children,
   onBack,
+  showBack,
+  bottomClearance,
 }: {
   title: string;
   children: ReactNode;
-  onBack: () => void;
+  onBack?: () => void;
+  showBack?: boolean;
+  bottomClearance?: number;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const { width } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  const floatingNavBar = useSettings((s) => s.floatingNavBar);
+  const listInsets = getListInsets(width);
+  const resolvedClearance =
+    bottomClearance ?? getDockBottomClearance(floatingNavBar, insets.bottom);
+  const hasBack = showBack ?? Boolean(onBack);
+  const largeTitleSize = useScaledFont(30);
+  const subTitleSize = useScaledFont(22);
+
   return (
     <Backdrop>
-      <View className="flex-row items-center gap-3 px-5 pb-3 pt-2">
-        <Pressable
-          onPress={onBack}
-          accessibilityRole="button"
-          accessibilityLabel="返回"
-          className="h-11 w-11 items-center justify-center rounded-full bg-white/40 dark:bg-white/10"
+      {hasBack && onBack ? (
+        <View
+          style={[
+            styles.subHeader,
+            { paddingHorizontal: listInsets.margin },
+          ]}
         >
-          <Ionicons name="chevron-back" size={21} color="#64748B" />
-        </Pressable>
-        <Text
-          accessibilityRole="header"
-          className="flex-1 text-2xl font-extrabold text-slate-800 dark:text-white"
+          <PrismButton
+            variant="glass"
+            size="bar"
+            icon="chevron-back"
+            accessibilityLabel="返回"
+            onPress={onBack}
+          />
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              fontSize: subTitleSize,
+              fontWeight: "700",
+              color: colorScheme.onSurface,
+            }}
+          >
+            {title}
+          </Text>
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.rootHeader,
+            { paddingHorizontal: listInsets.margin },
+          ]}
         >
-          {title}
-        </Text>
-      </View>
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={{
+              fontSize: largeTitleSize,
+              fontWeight: "800",
+              letterSpacing: -0.4,
+              color: colorScheme.onSurface,
+            }}
+          >
+            {title}
+          </Text>
+        </View>
+      )}
+
       <ScrollView
-        className="flex-1"
+        style={styles.scroll}
+        showsVerticalScrollIndicator={false}
         contentContainerStyle={{
-          paddingHorizontal: 20,
+          paddingHorizontal: listInsets.margin,
           paddingTop: 6,
-          paddingBottom: 40,
+          paddingBottom: resolvedClearance,
         }}
         keyboardShouldPersistTaps="handled"
       >
@@ -486,3 +794,121 @@ export function SettingsPage({
     </Backdrop>
   );
 }
+
+const styles = StyleSheet.create({
+  scroll: {
+    flex: 1,
+  },
+  rootHeader: {
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+  subHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingTop: 8,
+    paddingBottom: 10,
+  },
+  sectionGap: {
+    marginTop: 14,
+  },
+  fallbackBox: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+  },
+  iconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderCurve: "continuous",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  updateCardInner: {
+    padding: 16,
+  },
+  updateHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 12,
+  },
+  updateTitleCol: {
+    flex: 1,
+  },
+  updateBody: {
+    gap: 12,
+  },
+  statusBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+  },
+  releaseBox: {
+    padding: 14,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+  },
+  releaseRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  notesBox: {
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 12,
+    borderCurve: "continuous",
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: AppCorner.full,
+    overflow: "hidden",
+  },
+  progressFlex: {
+    flex: 1,
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: AppCorner.full,
+  },
+  downloadMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  overviewTopRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 12,
+  },
+  overviewLeft: {
+    flex: 1,
+  },
+  overviewRight: {
+    alignItems: "flex-end",
+  },
+  overviewProgressRow: {
+    marginTop: 14,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  statsStrip: {
+    marginTop: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 10,
+  },
+  statCol: {
+    flex: 1,
+    alignItems: "center",
+  },
+  statDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 26,
+  },
+});

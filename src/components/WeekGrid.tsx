@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import {
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   View,
   useWindowDimensions,
@@ -16,8 +17,13 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { getDockBottomClearance } from "@/components/prism";
 import { coursePalette, WEEKDAY_LABELS } from "@/constants/palette";
+import { getColorTone, hctToHex, hexToHct, rgba } from "@/theme/hct";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { Course, Period } from "@/types";
 import {
   addDays,
@@ -42,6 +48,13 @@ const MAX_ZOOM = 2.4;
 const SLIDE_SPRING = { damping: 26, stiffness: 240, mass: 1 };
 /** 翻页动画：纯缓动进入，观感利落 */
 const SLIDE_IN = { duration: 200, easing: Easing.out(Easing.cubic) };
+
+function resolveLiveBlockFill(hex: string): string {
+  const tone = getColorTone(hex);
+  if (tone <= 56) return rgba(hex, 0.88);
+  const hct = hexToHct(hex);
+  return rgba(hctToHex(hct.hue, hct.chroma, 46), 0.92);
+}
 
 export interface WeekGridProps {
   courses: Course[];
@@ -77,7 +90,7 @@ export interface WeekGridProps {
  * 现代课表周视图网格：
  * - 星期表头吸顶固定（含具体日期与今日列高亮），放大横向滚动时与网格 1:1 同步
  * - 支持「真实时间比例」与「节次等高紧凑排布」双模式
- * - 本周自动绘制当前时间红/蓝指示线与进行中课程高亮
+ * - 本周自动绘制当前时间指示线与进行中课程高亮
  * - 两指捏合缩放（0.72x ~ 2.4x）+ 一键复位胶囊；zoom=1 左右滑切周
  * - 点空白格可直接带入星期与节次快速新建课程
  */
@@ -101,6 +114,9 @@ export const WeekGrid = React.memo(function WeekGrid({
   onPickEmptySlot,
   onWeekChange,
 }: WeekGridProps) {
+  const { isDark, colorScheme, floatingNavBar } = usePrismTheme();
+  const insets = useSafeAreaInsets();
+  const bottomClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
   const winW = useWindowDimensions().width;
   const reducedMotion = useReducedMotion();
   const [baseW, setBaseW] = useState(winW - 16);
@@ -159,70 +175,99 @@ export const WeekGrid = React.memo(function WeekGrid({
   const ppm = PPM_BASE * zoom;
   const fs = (n: number) => n * zoom;
 
-  const { periodLayout, gridHeight, yOfMinutes, dayStartMin, dayEndMin } = useMemo(() => {
-    const startMin = timeToMinutes(periods[0]?.startTime ?? "08:00");
-    const endMin = timeToMinutes(periods[periods.length - 1]?.endTime ?? "22:30");
+  const { periodLayout, gridHeight, yOfMinutes, dayStartMin, dayEndMin } =
+    useMemo(() => {
+      const startMin = timeToMinutes(periods[0]?.startTime ?? "08:00");
+      const endMin = timeToMinutes(
+        periods[periods.length - 1]?.endTime ?? "22:30",
+      );
 
-    if (!compact || !periods.length) {
-      const yFn = (mins: number) => (mins - startMin) * ppm;
-      const layout = periods.map((p) => {
+      if (!compact || !periods.length) {
+        const yFn = (mins: number) => (mins - startMin) * ppm;
+        const layout = periods.map((p) => {
+          const s = timeToMinutes(p.startTime);
+          const e = timeToMinutes(p.endTime);
+          const top = yFn(s);
+          const height = Math.max(24 * zoom, yFn(e) - top);
+          return {
+            period: p,
+            top,
+            height,
+            startMin: s,
+            endMin: e,
+            breakBefore: false,
+          };
+        });
+        const last = layout[layout.length - 1];
+        const h = Math.max(
+          yFn(endMin) + 4,
+          last ? last.top + last.height + 4 : 200,
+        );
+        return {
+          periodLayout: layout,
+          gridHeight: h,
+          yOfMinutes: yFn,
+          dayStartMin: startMin,
+          dayEndMin: endMin,
+        };
+      }
+
+      // 紧凑模式：每节等高，大课间（≥45 分钟，如午休/晚饭）插入紧凑分隔带
+      const slotH = COMPACT_SLOT_BASE * zoom;
+      const breakH = COMPACT_BREAK_BASE * zoom;
+      let cursor = 0;
+      const layout = periods.map((p, i) => {
         const s = timeToMinutes(p.startTime);
         const e = timeToMinutes(p.endTime);
-        const top = yFn(s);
-        const height = Math.max(24 * zoom, yFn(e) - top);
-        return { period: p, top, height, startMin: s, endMin: e, breakBefore: false };
+        const prevEnd = i > 0 ? timeToMinutes(periods[i - 1].endTime) : s;
+        const breakBefore = i > 0 && s - prevEnd >= 45;
+        if (breakBefore) cursor += breakH;
+        const top = cursor;
+        cursor += slotH;
+        return {
+          period: p,
+          top,
+          height: slotH,
+          startMin: s,
+          endMin: e,
+          breakBefore,
+        };
       });
-      const last = layout[layout.length - 1];
-      const h = Math.max(yFn(endMin) + 4, last ? last.top + last.height + 4 : 200);
-      return { periodLayout: layout, gridHeight: h, yOfMinutes: yFn, dayStartMin: startMin, dayEndMin: endMin };
-    }
 
-    // 紧凑模式：每节等高，大课间（≥45 分钟，如午休/晚饭）插入紧凑分隔带
-    const slotH = COMPACT_SLOT_BASE * zoom;
-    const breakH = COMPACT_BREAK_BASE * zoom;
-    let cursor = 0;
-    const layout = periods.map((p, i) => {
-      const s = timeToMinutes(p.startTime);
-      const e = timeToMinutes(p.endTime);
-      const prevEnd = i > 0 ? timeToMinutes(periods[i - 1].endTime) : s;
-      const breakBefore = i > 0 && s - prevEnd >= 45;
-      if (breakBefore) cursor += breakH;
-      const top = cursor;
-      cursor += slotH;
-      return { period: p, top, height: slotH, startMin: s, endMin: e, breakBefore };
-    });
-
-    // 把任意分钟数分段线性映射到紧凑坐标，保证精确时间与当前时间线也精准对齐
-    const yFn = (mins: number): number => {
-      if (!layout.length) return 0;
-      if (mins <= layout[0].startMin) return layout[0].top;
-      for (let i = 0; i < layout.length; i++) {
-        const cur = layout[i];
-        if (mins <= cur.endMin) {
-          const span = Math.max(1, cur.endMin - cur.startMin);
-          const ratio = Math.max(0, Math.min(1, (mins - cur.startMin) / span));
-          return cur.top + ratio * cur.height;
+      // 把任意分钟数分段线性映射到紧凑坐标，保证精确时间与当前时间线也精准对齐
+      const yFn = (mins: number): number => {
+        if (!layout.length) return 0;
+        if (mins <= layout[0].startMin) return layout[0].top;
+        for (let i = 0; i < layout.length; i++) {
+          const cur = layout[i];
+          if (mins <= cur.endMin) {
+            const span = Math.max(1, cur.endMin - cur.startMin);
+            const ratio = Math.max(
+              0,
+              Math.min(1, (mins - cur.startMin) / span),
+            );
+            return cur.top + ratio * cur.height;
+          }
+          const next = layout[i + 1];
+          if (next && mins < next.startMin) {
+            const gapSpan = Math.max(1, next.startMin - cur.endMin);
+            const ratio = (mins - cur.endMin) / gapSpan;
+            const curBottom = cur.top + cur.height;
+            return curBottom + ratio * (next.top - curBottom);
+          }
         }
-        const next = layout[i + 1];
-        if (next && mins < next.startMin) {
-          const gapSpan = Math.max(1, next.startMin - cur.endMin);
-          const ratio = (mins - cur.endMin) / gapSpan;
-          const curBottom = cur.top + cur.height;
-          return curBottom + ratio * (next.top - curBottom);
-        }
-      }
-      const last = layout[layout.length - 1];
-      return last.top + last.height;
-    };
+        const last = layout[layout.length - 1];
+        return last.top + last.height;
+      };
 
-    return {
-      periodLayout: layout,
-      gridHeight: cursor + 6,
-      yOfMinutes: yFn,
-      dayStartMin: startMin,
-      dayEndMin: endMin,
-    };
-  }, [compact, periods, ppm, zoom]);
+      return {
+        periodLayout: layout,
+        gridHeight: cursor + 6,
+        yOfMinutes: yFn,
+        dayStartMin: startMin,
+        dayEndMin: endMin,
+      };
+    }, [compact, periods, ppm, zoom]);
 
   const canSwipe = zoom <= 1.02;
 
@@ -326,9 +371,13 @@ export const WeekGrid = React.memo(function WeekGrid({
       height: number;
     }[] = [];
 
-    const visibleSet = courses.filter((c) => c.weeks.includes(weekIndex) && c.weekday <= dayCount);
+    const visibleSet = courses.filter(
+      (c) => c.weeks.includes(weekIndex) && c.weekday <= dayCount,
+    );
     const otherSet = showOtherWeeks
-      ? courses.filter((c) => !c.weeks.includes(weekIndex) && c.weekday <= dayCount)
+      ? courses.filter(
+          (c) => !c.weeks.includes(weekIndex) && c.weekday <= dayCount,
+        )
       : [];
 
     for (const day of visibleDays) {
@@ -403,7 +452,16 @@ export const WeekGrid = React.memo(function WeekGrid({
       }
     }
     return { activeBlocks: curBlocks, ghostBlocks: otherBlocks };
-  }, [courses, dayCount, periods, showOtherWeeks, visibleDays, weekIndex, yOfMinutes, zoom]);
+  }, [
+    courses,
+    dayCount,
+    periods,
+    showOtherWeeks,
+    visibleDays,
+    weekIndex,
+    yOfMinutes,
+    zoom,
+  ]);
 
   /* ---------------- 当前时间指示线坐标 ---------------- */
   const nowLineY = useMemo(() => {
@@ -413,10 +471,18 @@ export const WeekGrid = React.memo(function WeekGrid({
     return yOfMinutes(mins);
   }, [dayEndMin, dayStartMin, isCurrentWeek, now, yOfMinutes]);
 
+  const gridLineColor = rgba(colorScheme.outlineVariant, isDark ? 0.34 : 0.6);
+  const headerBorderColor = rgba(
+    colorScheme.outlineVariant,
+    isDark ? 0.42 : 0.7,
+  );
+  const todayColWash = rgba(colorScheme.primary, isDark ? 0.08 : 0.055);
+  const selectedDayBg = rgba(colorScheme.primary, isDark ? 0.2 : 0.12);
+
   return (
-    <View style={{ flex: 1 }}>
+    <View style={styles.root}>
       <Animated.View
-        style={[{ flex: 1 }, slideStyle]}
+        style={[styles.root, slideStyle]}
         onLayout={(e) => {
           const w = e.nativeEvent.layout.width;
           if (w > 0 && Math.abs(w - baseW) > 1) setBaseW(w);
@@ -438,13 +504,27 @@ export const WeekGrid = React.memo(function WeekGrid({
             >
               {/* ---------- 吸顶星期表头（含日期 + 今日高亮） ---------- */}
               <View
-                style={{ flexDirection: "row", paddingBottom: 4 * zoom }}
-                className="border-b border-slate-200/70 dark:border-white/[0.08]"
+                style={[
+                  styles.headerRow,
+                  {
+                    paddingBottom: 4 * zoom,
+                    borderBottomWidth: StyleSheet.hairlineWidth,
+                    borderBottomColor: headerBorderColor,
+                  },
+                ]}
               >
-                <View style={{ width: axisW, alignItems: "flex-end", justifyContent: "center", paddingRight: 6 * zoom }}>
+                <View
+                  style={[
+                    styles.axisHeader,
+                    { width: axisW, paddingRight: 6 * zoom },
+                  ]}
+                >
                   <Text
-                    style={{ fontSize: fs(9), fontWeight: "700" }}
-                    className="text-slate-400 dark:text-slate-500"
+                    style={{
+                      fontSize: fs(9),
+                      fontWeight: "700",
+                      color: colorScheme.onSurfaceVariant,
+                    }}
                   >
                     节次
                   </Text>
@@ -467,28 +547,24 @@ export const WeekGrid = React.memo(function WeekGrid({
                           paddingHorizontal: 6 * zoom,
                           paddingVertical: 2 * zoom,
                           borderRadius: 10 * zoom,
-                        }}
-                        className={
-                          isTodayCol
-                            ? "bg-sky-500/85"
+                          backgroundColor: isTodayCol
+                            ? colorScheme.primary
                             : isSel
-                              ? "bg-sky-400/18"
-                              : ""
-                        }
+                              ? selectedDayBg
+                              : "transparent",
+                        }}
                       >
                         <Text
                           style={{
                             fontSize: fs(10.5),
                             fontWeight: "700",
                             textAlign: "center",
-                          }}
-                          className={
-                            isTodayCol
-                              ? "text-white"
+                            color: isTodayCol
+                              ? colorScheme.onPrimary
                               : isSel
-                                ? "text-sky-600 dark:text-sky-300"
-                                : "text-slate-600 dark:text-slate-300"
-                          }
+                                ? colorScheme.primary
+                                : colorScheme.onSurface,
+                          }}
                         >
                           {WEEKDAY_LABELS[day - 1]}
                         </Text>
@@ -497,12 +573,12 @@ export const WeekGrid = React.memo(function WeekGrid({
                             fontSize: fs(8),
                             textAlign: "center",
                             marginTop: 1,
+                            color: isTodayCol
+                              ? rgba(colorScheme.onPrimary, 0.88)
+                              : isSel
+                                ? colorScheme.primary
+                                : colorScheme.onSurfaceVariant,
                           }}
-                          className={
-                            isTodayCol
-                              ? "text-white/90"
-                              : "text-slate-400 dark:text-slate-500"
-                          }
                         >
                           {weekDates[idx]}
                         </Text>
@@ -514,10 +590,12 @@ export const WeekGrid = React.memo(function WeekGrid({
 
               {/* ---------- 纵向可滚动课程网格 ---------- */}
               <ScrollView
-                style={{ flex: 1 }}
+                style={styles.root}
                 showsVerticalScrollIndicator={false}
                 scrollEnabled={!zooming}
-                contentContainerStyle={{ paddingBottom: 110 }}
+                contentContainerStyle={{
+                  paddingBottom: bottomClearance + 16,
+                }}
               >
                 <View style={{ height: gridHeight }}>
                   {/* 今日整列极淡底色提示 */}
@@ -530,86 +608,114 @@ export const WeekGrid = React.memo(function WeekGrid({
                         bottom: 0,
                         left: axisW + (todayWeekday - 1) * colW,
                         width: colW,
+                        backgroundColor: todayColWash,
                       }}
-                      className="bg-sky-400/[0.06] dark:bg-sky-400/[0.07]"
                     />
                   ) : null}
 
                   {/* 背景网格线 + 左侧时间轴 + 可点击空白格 */}
-                  {periodLayout.map(({ period: p, top, height, breakBefore }) => (
-                    <React.Fragment key={p.index}>
-                      {breakBefore ? (
+                  {periodLayout.map(
+                    ({ period: p, top, height, breakBefore }) => (
+                      <React.Fragment key={p.index}>
+                        {breakBefore ? (
+                          <View
+                            pointerEvents="none"
+                            style={{
+                              position: "absolute",
+                              top: top - COMPACT_BREAK_BASE * zoom,
+                              left: axisW,
+                              right: 0,
+                              height: COMPACT_BREAK_BASE * zoom,
+                              justifyContent: "center",
+                              alignItems: "center",
+                            }}
+                          >
+                            <View
+                              style={{
+                                height: StyleSheet.hairlineWidth,
+                                width: "92%",
+                                backgroundColor: headerBorderColor,
+                              }}
+                            />
+                          </View>
+                        ) : null}
                         <View
-                          pointerEvents="none"
                           style={{
                             position: "absolute",
-                            top: top - COMPACT_BREAK_BASE * zoom,
-                            left: axisW,
+                            top,
+                            left: 0,
                             right: 0,
-                            height: COMPACT_BREAK_BASE * zoom,
-                            justifyContent: "center",
-                            alignItems: "center",
-                          }}
-                        >
-                          <View className="h-px w-[92%] bg-slate-300/45 dark:bg-white/[0.08]" />
-                        </View>
-                      ) : null}
-                      <View
-                        style={{
-                          position: "absolute",
-                          top,
-                          left: 0,
-                          right: 0,
-                          height,
-                          flexDirection: "row",
-                        }}
-                      >
-                        <View
-                          pointerEvents="none"
-                          style={{
-                            width: axisW,
-                            paddingRight: 6 * zoom,
-                            alignItems: "flex-end",
-                            justifyContent: "center",
-                          }}
-                        >
-                          <Text
-                            style={{ fontSize: fs(10), fontWeight: "700" }}
-                            className="text-slate-600 dark:text-slate-300"
-                          >
-                            {p.index}
-                          </Text>
-                          <Text
-                            style={{ fontSize: fs(7.8) }}
-                            className="text-slate-400 dark:text-slate-500"
-                          >
-                            {p.startTime}
-                          </Text>
-                        </View>
-                        <View
-                          style={{
-                            width: dayCount * colW,
-                            height: "100%",
+                            height,
                             flexDirection: "row",
                           }}
-                          className="border-b border-slate-200/70 dark:border-white/[0.06]"
                         >
-                          {visibleDays.map((day) => (
-                            <Pressable
-                              key={day}
-                              onPress={onPickEmptySlot ? () => onPickEmptySlot(day, p.index) : undefined}
-                              style={{ width: colW, height: "100%" }}
-                              className="border-r border-slate-200/70 active:bg-sky-400/12 dark:border-white/[0.06]"
-                            />
-                          ))}
+                          <View
+                            pointerEvents="none"
+                            style={{
+                              width: axisW,
+                              paddingRight: 6 * zoom,
+                              alignItems: "flex-end",
+                              justifyContent: "center",
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: fs(10),
+                                fontWeight: "700",
+                                color: colorScheme.onSurface,
+                              }}
+                            >
+                              {p.index}
+                            </Text>
+                            <Text
+                              style={{
+                                fontSize: fs(7.8),
+                                color: colorScheme.onSurfaceVariant,
+                              }}
+                            >
+                              {p.startTime}
+                            </Text>
+                          </View>
+                          <View
+                            style={{
+                              width: dayCount * colW,
+                              height: "100%",
+                              flexDirection: "row",
+                              borderBottomWidth: StyleSheet.hairlineWidth,
+                              borderBottomColor: gridLineColor,
+                            }}
+                          >
+                            {visibleDays.map((day) => (
+                              <Pressable
+                                key={day}
+                                onPress={
+                                  onPickEmptySlot
+                                    ? () => onPickEmptySlot(day, p.index)
+                                    : undefined
+                                }
+                                style={({ pressed }) => [
+                                  {
+                                    width: colW,
+                                    height: "100%",
+                                    borderRightWidth: StyleSheet.hairlineWidth,
+                                    borderRightColor: gridLineColor,
+                                    backgroundColor: pressed
+                                      ? rgba(colorScheme.primary, 0.1)
+                                      : "transparent",
+                                  },
+                                ]}
+                              />
+                            ))}
+                          </View>
                         </View>
-                      </View>
-                    </React.Fragment>
-                  ))}
+                      </React.Fragment>
+                    ),
+                  )}
 
                   {/* 非本周课程（虚线淡显，便于排课避重） */}
                   {ghostBlocks.map(({ course, top, height }) => {
-                    const palette = coursePalette[course.color] ?? coursePalette.sky;
+                    const palette =
+                      coursePalette[course.color] ?? coursePalette.sky;
                     return (
                       <Pressable
                         key={`ghost-${course.id}`}
@@ -617,15 +723,16 @@ export const WeekGrid = React.memo(function WeekGrid({
                         style={{
                           position: "absolute",
                           top,
-                          left: axisW + (course.weekday - 1) * colW + 2.5 * zoom,
+                          left:
+                            axisW + (course.weekday - 1) * colW + 2.5 * zoom,
                           width: Math.max(12, colW - 5 * zoom),
                           height,
                           borderRadius: 11 * Math.min(zoom, 1.5),
                           borderWidth: 1,
                           borderStyle: "dashed",
-                          borderColor: `${palette.solid}88`,
-                          backgroundColor: `${palette.solid}14`,
-                          opacity: 0.48,
+                          borderColor: rgba(palette.solid, 0.55),
+                          backgroundColor: rgba(palette.solid, 0.08),
+                          opacity: 0.62,
                           paddingHorizontal: 3.5 * zoom,
                           paddingVertical: 2.5 * zoom,
                           overflow: "hidden",
@@ -633,8 +740,12 @@ export const WeekGrid = React.memo(function WeekGrid({
                       >
                         <Text
                           numberOfLines={2}
-                          style={{ fontSize: fs(8.5), fontWeight: "600", includeFontPadding: false }}
-                          className="text-slate-600 dark:text-slate-300"
+                          style={{
+                            fontSize: fs(8.5),
+                            fontWeight: "600",
+                            includeFontPadding: false,
+                            color: colorScheme.onSurfaceVariant,
+                          }}
                         >
                           [非本周] {course.name}
                         </Text>
@@ -644,26 +755,36 @@ export const WeekGrid = React.memo(function WeekGrid({
 
                   {/* 本周课程块（按实际时间跨度定位；重叠课程等宽并排） */}
                   {activeBlocks.map(({ course, top, height, lane, lanes }) => {
-                    const palette = coursePalette[course.color] ?? coursePalette.sky;
+                    const palette =
+                      coursePalette[course.color] ?? coursePalette.sky;
                     const isConflict = conflicts?.has(course.id) ?? false;
                     const isLive =
                       isCurrentWeek &&
                       todayWeekday === course.weekday &&
                       !!now &&
-                      isCourseActive(course, periods, weekIndex, course.weekday, now);
+                      isCourseActive(
+                        course,
+                        periods,
+                        weekIndex,
+                        course.weekday,
+                        now,
+                      );
                     const laneW = colW / lanes;
                     const narrow = lanes > 1;
 
                     const padY = 3 * zoom;
                     const contentH = Math.max(0, height - padY * 2);
-                    const nameSize = fs(narrow ? 8.5 : showWeekend ? 10 : 11);
+                    const nameSize = fs(
+                      narrow ? 8.5 : showWeekend ? 10 : 11,
+                    );
                     const nameLineH = nameSize * 1.32;
                     const metaLineH = fs(8) * 1.34;
                     const teacherLineH = fs(7.5) * 1.34;
 
                     const hasTeacher = !!course.teacher;
                     const showTeacher = hasTeacher && contentH >= 70 * zoom;
-                    const showRoom = !!course.classroom && contentH >= 36 * zoom;
+                    const showRoom =
+                      !!course.classroom && contentH >= 36 * zoom;
                     const roomLines = contentH >= 60 * zoom ? 2 : 1;
 
                     const metaH =
@@ -675,11 +796,19 @@ export const WeekGrid = React.memo(function WeekGrid({
                       Math.min(7, Math.floor((contentH - metaH) / nameLineH)),
                     );
 
+                    const blockBg = isLive
+                      ? resolveLiveBlockFill(palette.solid)
+                      : rgba(palette.solid, isDark ? 0.24 : 0.16);
+
                     return (
                       <Pressable
                         key={course.id}
                         onPress={() => onPickCourse(course)}
-                        onLongPress={onLongPressCourse ? () => onLongPressCourse(course) : undefined}
+                        onLongPress={
+                          onLongPressCourse
+                            ? () => onLongPressCourse(course)
+                            : undefined
+                        }
                         delayLongPress={360}
                         style={{
                           position: "absolute",
@@ -693,13 +822,15 @@ export const WeekGrid = React.memo(function WeekGrid({
                           height,
                           borderRadius: 12 * Math.min(zoom, 1.5),
                           overflow: "hidden",
-                          backgroundColor: isLive ? `${palette.solid}CC` : `${palette.solid}3D`,
-                          borderLeftWidth: 2.8 * Math.min(zoom, 1.5),
+                          backgroundColor: blockBg,
+                          borderLeftWidth: 3 * Math.min(zoom, 1.5),
                           borderLeftColor: isLive ? "#FFFFFF" : palette.solid,
                           paddingHorizontal: (narrow ? 2.5 : 4.5) * zoom,
                           paddingVertical: padY,
                           borderWidth: isConflict ? 1.2 : isLive ? 1 : 0,
-                          borderColor: isConflict ? "#F59E0B" : "#FFFFFF",
+                          borderColor: isConflict
+                            ? colorScheme.warning
+                            : "#FFFFFF",
                         }}
                       >
                         <Text
@@ -708,9 +839,8 @@ export const WeekGrid = React.memo(function WeekGrid({
                             fontSize: nameSize,
                             fontWeight: "700",
                             includeFontPadding: false,
-                            color: isLive ? "#FFFFFF" : undefined,
+                            color: isLive ? "#FFFFFF" : colorScheme.onSurface,
                           }}
-                          className={isLive ? "" : "text-slate-800 dark:text-slate-100"}
                         >
                           {course.name}
                         </Text>
@@ -721,12 +851,8 @@ export const WeekGrid = React.memo(function WeekGrid({
                               fontSize: fs(7.5),
                               fontWeight: "700",
                               marginTop: 2 * zoom,
+                              color: isLive ? "#FEF3C7" : colorScheme.warning,
                             }}
-                            className={
-                              isLive
-                                ? "text-amber-100"
-                                : "text-amber-600 dark:text-amber-400"
-                            }
                           >
                             {narrow ? "⚠" : "⚠ 冲突"}
                           </Text>
@@ -737,9 +863,10 @@ export const WeekGrid = React.memo(function WeekGrid({
                             style={{
                               fontSize: fs(8),
                               marginTop: 2 * zoom,
-                              color: isLive ? "rgba(255,255,255,0.92)" : undefined,
+                              color: isLive
+                                ? "rgba(255,255,255,0.92)"
+                                : colorScheme.onSurfaceVariant,
                             }}
-                            className={isLive ? "" : "text-slate-600 dark:text-slate-300"}
                           >
                             {course.classroom}
                           </Text>
@@ -750,9 +877,10 @@ export const WeekGrid = React.memo(function WeekGrid({
                             style={{
                               fontSize: fs(7.5),
                               marginTop: 1 * zoom,
-                              color: isLive ? "rgba(255,255,255,0.8)" : undefined,
+                              color: isLive
+                                ? "rgba(255,255,255,0.82)"
+                                : colorScheme.onSurfaceVariant,
                             }}
-                            className={isLive ? "" : "text-slate-500 dark:text-slate-400"}
                           >
                             {course.teacher}
                           </Text>
@@ -779,15 +907,15 @@ export const WeekGrid = React.memo(function WeekGrid({
                           width: 7,
                           height: 7,
                           borderRadius: 3.5,
-                          backgroundColor: "#38BDF8",
+                          backgroundColor: colorScheme.primary,
                         }}
                       />
                       <View
                         style={{
                           flex: 1,
                           height: 1.5,
-                          backgroundColor: "#38BDF8",
-                          opacity: 0.85,
+                          backgroundColor: colorScheme.primary,
+                          opacity: 0.88,
                         }}
                       />
                     </View>
@@ -805,13 +933,50 @@ export const WeekGrid = React.memo(function WeekGrid({
           onPress={resetZoom}
           accessibilityRole="button"
           accessibilityLabel="恢复默认缩放"
-          className="absolute right-3 top-12 rounded-full border border-sky-400/40 bg-slate-900/75 px-3 py-1.5"
+          style={[
+            styles.zoomResetPill,
+            {
+              backgroundColor: resolveSurfaceColor(colorScheme, "block"),
+              borderColor: rgba(colorScheme.primary, 0.45),
+            },
+          ]}
         >
-          <Text className="text-[11px] font-bold text-sky-300">
+          <Text
+            style={[
+              styles.zoomResetText,
+              { color: colorScheme.primary },
+            ]}
+          >
             {Math.round(zoom * 100)}% · 重置
           </Text>
         </Pressable>
       ) : null}
     </View>
   );
+});
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  headerRow: {
+    flexDirection: "row",
+  },
+  axisHeader: {
+    alignItems: "flex-end",
+    justifyContent: "center",
+  },
+  zoomResetPill: {
+    position: "absolute",
+    right: 12,
+    top: 48,
+    borderRadius: AppCorner.full,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  zoomResetText: {
+    fontSize: 11,
+    fontWeight: "700",
+  },
 });

@@ -1,12 +1,21 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { Link, router } from "expo-router";
+import { router } from "expo-router";
 import React, { Suspense, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { GlassContainer } from "@/components/GlassContainer";
+import {
+  getDockBottomClearance,
+  PrismButton,
+  PrismListGroup,
+  PrismRow,
+} from "@/components/prism";
 import { playSfx, playStarScaleNote } from "@/services/soundEffects";
 import { currentVersion } from "@/services/updater";
+import { useSettings } from "@/store/useSettings";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import {
   advanceTapSequence,
   INITIAL_TAP_SEQUENCE,
@@ -61,8 +70,8 @@ const SETTINGS_GROUPS = [
   },
   {
     id: "appearance",
-    title: "外观与背景",
-    description: "深浅色、材质、6 套背景色调与自定义壁纸",
+    title: "外观与主题",
+    description: "主题色板、配色风格、液态玻璃与背景壁纸",
     icon: "color-palette-outline",
     Content: LazyAppearanceSettings,
   },
@@ -76,7 +85,7 @@ const SETTINGS_GROUPS = [
   {
     id: "backup",
     title: "备份与恢复",
-    description: "导入导出备份与重置全部数据",
+    description: "导入导出备份、WebDAV 同步与重置数据",
     icon: "save-outline",
     Content: LazyBackupSyncSettings,
   },
@@ -89,11 +98,18 @@ const SETTINGS_GROUPS = [
   },
 ] as const;
 
-export function SettingsScreen() {
+export function SettingsScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) {
   const enterList = useCardEnter(50);
+  const { colorScheme } = usePrismTheme();
   const [ambientOpen, setAmbientOpen] = useState(false);
   const versionTapRef = useRef(INITIAL_TAP_SEQUENCE);
   const appVersion = currentVersion();
+  const insets = useSafeAreaInsets();
+  const floatingNavBar = useSettings((s) => s.floatingNavBar);
+  const bottomClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
+  const versionSize = useScaledFont(12);
+  const canGoBack = router.canGoBack();
+  const showBack = !inTabBar && canGoBack;
 
   const handleVersionTap = () => {
     const res = advanceTapSequence(versionTapRef.current, Date.now(), {
@@ -114,54 +130,63 @@ export function SettingsScreen() {
   return (
     <SettingsPage
       title="设置"
-      onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+      bottomClearance={bottomClearance}
+      showBack={showBack}
+      onBack={showBack ? () => router.back() : undefined}
     >
       <SettingsOverview />
-      <Animated.View entering={enterList} style={{ marginTop: 14 }}>
-        <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-          {SETTINGS_GROUPS.map((group, index) => (
-            <Link
+
+      <Animated.View entering={enterList} style={styles.groupSection}>
+        <PrismListGroup header="偏好与管理" separatorInset={66}>
+          {SETTINGS_GROUPS.map((group) => (
+            <PrismRow
               key={group.id}
-              href={{
-                pathname: "/settings/[category]",
-                params: { category: group.id },
-              }}
-              asChild
-            >
-              <Pressable
-                className="min-h-[70px] flex-row items-center gap-3 px-4 py-2.5 active:bg-sky-400/15"
-                style={
-                  index > 0
-                    ? {
-                        borderTopWidth: 1,
-                        borderTopColor: "rgba(148,163,184,0.2)",
-                      }
-                    : undefined
-                }
-              >
-                <View className="h-10 w-10 items-center justify-center rounded-[14px] bg-sky-400/20">
-                  <Ionicons name={group.icon} size={19} color="#0EA5E9" />
+              title={group.title}
+              subtitle={group.description}
+              chevron
+              leading={
+                <View
+                  style={[
+                    styles.iconBadge,
+                    { backgroundColor: rgba(colorScheme.primary, 0.14) },
+                  ]}
+                >
+                  <Ionicons
+                    name={group.icon}
+                    size={19}
+                    color={colorScheme.primary}
+                  />
                 </View>
-                <View className="flex-1">
-                  <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
-                    {group.title}
-                  </Text>
-                  <Text className="mt-0.5 text-[12px] text-slate-600 dark:text-slate-400">
-                    {group.description}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={16} color="#94A3B8" />
-              </Pressable>
-            </Link>
+              }
+              onPress={() =>
+                router.push({
+                  pathname: "/settings/[category]",
+                  params: { category: group.id },
+                })
+              }
+            />
           ))}
-        </GlassContainer>
+        </PrismListGroup>
       </Animated.View>
+
       <UpdateCard />
-      <Pressable onPress={handleVersionTap}>
-        <Text className="mt-5 text-center text-[11px] text-slate-500 dark:text-slate-400">
+
+      <Pressable
+        onPress={handleVersionTap}
+        accessibilityRole="button"
+        accessibilityLabel={`Dark Study 版本 ${appVersion}`}
+        style={styles.versionBtn}
+      >
+        <Text
+          style={{
+            fontSize: versionSize,
+            color: colorScheme.onSurfaceVariant,
+          }}
+        >
           Dark Study v{appVersion}
         </Text>
       </Pressable>
+
       {ambientOpen ? (
         <Suspense fallback={null}>
           <LazyAmbientCraftModal
@@ -179,10 +204,14 @@ export function SettingsScreen() {
 export function SettingsCategoryScreen({ category }: { category: string }) {
   const group = SETTINGS_GROUPS.find((item) => item.id === category);
   const Content = group?.Content;
+  const insets = useSafeAreaInsets();
+  const bottomClearance = Math.max(insets.bottom + 24, 32);
 
   return (
     <SettingsPage
       title={group?.title ?? "设置"}
+      showBack
+      bottomClearance={bottomClearance}
       onBack={() =>
         router.canGoBack() ? router.back() : router.replace("/settings")
       }
@@ -192,14 +221,37 @@ export function SettingsCategoryScreen({ category }: { category: string }) {
           <Content />
         </Suspense>
       ) : (
-        <Link
-          href="/settings"
-          replace
-          className="py-3 text-sky-700 dark:text-sky-300"
-        >
-          返回设置
-        </Link>
+        <View style={styles.missingWrap}>
+          <PrismButton
+            label="返回设置"
+            variant="tonal"
+            onPress={() => router.replace("/settings")}
+          />
+        </View>
       )}
     </SettingsPage>
   );
 }
+
+const styles = StyleSheet.create({
+  groupSection: {
+    marginTop: 14,
+  },
+  iconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderCurve: "continuous",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  versionBtn: {
+    marginTop: 18,
+    paddingVertical: 6,
+    alignItems: "center",
+  },
+  missingWrap: {
+    paddingVertical: 16,
+    alignItems: "flex-start",
+  },
+});

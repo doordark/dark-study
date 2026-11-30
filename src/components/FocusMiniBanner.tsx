@@ -184,7 +184,7 @@ export function FocusMiniBanner({
     <Animated.View
       entering={reducedMotion ? undefined : FadeIn.duration(180)}
       exiting={reducedMotion ? undefined : FadeOut.duration(150)}
-      className="px-4 pt-1.5"
+      className="mt-2 shrink-0 px-4"
     >
       <GlassContainer radius={18} intensity={44} borderOpacity={0.26}>
         <View className="flex-row items-center px-3 py-2">

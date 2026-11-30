@@ -25,6 +25,16 @@ import { getStoredText, removeStoredKeys } from "@/utils/coordinatedStorage";
 import { isGpaScaleId } from "@/utils/grades";
 import type { RenderQuality } from "@/utils/renderQuality";
 import { coordinatedJSONStorage } from "@/utils/storage";
+import { normalizeHexColor, type ColorStyle } from "@/theme/hct";
+import {
+  DEFAULT_PRIMARY_COLOR,
+  DEFAULT_PRIMARY_COLORS,
+  DEFAULT_TEXT_SCALE,
+  MAX_TEXT_SCALE,
+  MIN_TEXT_SCALE,
+  type LiquidGlassMode,
+  type TabAnimationMode,
+} from "@/theme/prismTokens";
 import type { GpaScaleId } from "@/types";
 
 /** 卡片材质：扁平实心 / 液态玻璃（毛玻璃折射） / 柔雾玻璃（奶润磨砂） / 清透（零模糊通透） */
@@ -34,6 +44,49 @@ export function resolveMaterial(value: unknown): CardMaterial {
   return value === "glass" || value === "frosted" || value === "clear"
     ? value
     : "flat";
+}
+
+export function resolveColorStyle(value: unknown): ColorStyle {
+  return value === "tinted" || value === "soft" || value === "monochrome"
+    ? value
+    : "vivid";
+}
+
+export function resolveLiquidGlassMode(value: unknown): LiquidGlassMode {
+  return value === "none" || value === "standard" || value === "ultra"
+    ? value
+    : "ultra";
+}
+
+export function resolveTabAnimation(value: unknown): TabAnimationMode {
+  return value === "slide" || value === "fade" || value === "none"
+    ? value
+    : "slide";
+}
+
+export function sanitizePrimaryColor(value: unknown): string {
+  return normalizeHexColor(value) ?? DEFAULT_PRIMARY_COLOR;
+}
+
+export function sanitizeCustomColors(value: unknown): string[] {
+  if (!Array.isArray(value)) return [...DEFAULT_PRIMARY_COLORS];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    const clean = normalizeHexColor(item);
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+    if (out.length >= 24) break;
+  }
+  return out.length > 0 ? out : [...DEFAULT_PRIMARY_COLORS];
+}
+
+export function sanitizeTextScale(value: unknown): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_TEXT_SCALE;
+  const clamped = Math.max(MIN_TEXT_SCALE, Math.min(MAX_TEXT_SCALE, num));
+  return Math.round(clamped * 100) / 100;
 }
 
 interface SettingsState {
@@ -66,6 +119,24 @@ interface SettingsState {
   ) => void;
   /** 主题：跟随系统 / 浅色 / 深色 */
   appearance: "system" | "light" | "dark";
+  /** FlClash 主色种子 (#RRGGBB) */
+  primaryColor: string;
+  /** 用户色板列表 (#RRGGBB[]) */
+  customColors: string[];
+  /** FlClash HCT 配色风格 */
+  colorStyle: ColorStyle;
+  /** 深色纯黑 OLED 模式 */
+  pureBlack: boolean;
+  /** 导航栏样式：true=悬浮胶囊，false=贴底栏 */
+  floatingNavBar: boolean;
+  /** Tab 页面切换动效 */
+  tabAnimation: TabAnimationMode;
+  /** 液态玻璃渲染档位 */
+  liquidGlassMode: LiquidGlassMode;
+  /** 全局字体缩放倍率 (0.8 ~ 1.4) */
+  textScale: number;
+  /** 高级兼容开关：是否启用旧版极光/自定义壁纸与全卡片玻璃 */
+  useLegacyBackdrop: boolean;
   /** 卡片材质：扁平实心 / 液态玻璃（毛玻璃折射） / 柔雾玻璃（奶润磨砂） / 清透（零模糊通透） */
   material: CardMaterial;
   /** 自定义背景图 uri，null = 使用默认渐变 */
@@ -99,6 +170,18 @@ interface SettingsState {
   setAiVisionModel: (model: string) => void;
   setUpdateMirrorPrefix: (prefix: string) => void;
   setAppearance: (a: SettingsState["appearance"]) => void;
+  setPrimaryColor: (hex: string) => void;
+  setCustomColors: (colors: string[]) => void;
+  addCustomColor: (hex: string) => void;
+  removeCustomColor: (hex: string) => void;
+  resetThemeColors: () => void;
+  setColorStyle: (style: ColorStyle) => void;
+  setPureBlack: (enabled: boolean) => void;
+  setFloatingNavBar: (floating: boolean) => void;
+  setTabAnimation: (anim: TabAnimationMode) => void;
+  setLiquidGlassMode: (mode: LiquidGlassMode) => void;
+  setTextScale: (scale: number) => void;
+  setUseLegacyBackdrop: (enabled: boolean) => void;
   setMaterial: (m: SettingsState["material"]) => void;
   setBackgroundImage: (uri: string | null) => void;
   setBackgroundDim: (dim: number) => void;
@@ -129,6 +212,15 @@ type PersistedSettingsState = Pick<
   | "reminderMinutes"
   | "reminderCount"
   | "appearance"
+  | "primaryColor"
+  | "customColors"
+  | "colorStyle"
+  | "pureBlack"
+  | "floatingNavBar"
+  | "tabAnimation"
+  | "liquidGlassMode"
+  | "textScale"
+  | "useLegacyBackdrop"
   | "material"
   | "backgroundImage"
   | "backgroundDim"
@@ -211,6 +303,15 @@ function pickPersistedSettings(s: SettingsState): PersistedSettingsState {
     reminderMinutes: s.reminderMinutes,
     reminderCount: s.reminderCount,
     appearance: s.appearance,
+    primaryColor: s.primaryColor,
+    customColors: s.customColors,
+    colorStyle: s.colorStyle,
+    pureBlack: s.pureBlack,
+    floatingNavBar: s.floatingNavBar,
+    tabAnimation: s.tabAnimation,
+    liquidGlassMode: s.liquidGlassMode,
+    textScale: s.textScale,
+    useLegacyBackdrop: s.useLegacyBackdrop,
     material: s.material,
     backgroundImage: s.backgroundImage,
     backgroundDim: s.backgroundDim,
@@ -390,6 +491,15 @@ export const useSettings = create<SettingsState>()(
       reminderCount: 1,
       setReminder: (patch) => set(patch),
       appearance: "system",
+      primaryColor: DEFAULT_PRIMARY_COLOR,
+      customColors: [...DEFAULT_PRIMARY_COLORS],
+      colorStyle: "vivid",
+      pureBlack: false,
+      floatingNavBar: true,
+      tabAnimation: "slide",
+      liquidGlassMode: "ultra",
+      textScale: DEFAULT_TEXT_SCALE,
+      useLegacyBackdrop: false,
       material: "flat",
       backgroundImage: null,
       backgroundDim: 0.18,
@@ -427,6 +537,52 @@ export const useSettings = create<SettingsState>()(
         syncUpdateMirrorPrefix(clean);
       },
       setAppearance: (appearance) => set({ appearance }),
+      setPrimaryColor: (hex) =>
+        set({ primaryColor: sanitizePrimaryColor(hex) }),
+      setCustomColors: (colors) =>
+        set({ customColors: sanitizeCustomColors(colors) }),
+      addCustomColor: (hex) =>
+        set((s) => {
+          const clean = normalizeHexColor(hex);
+          if (!clean) return {};
+          const next = s.customColors.includes(clean)
+            ? s.customColors
+            : [...s.customColors, clean].slice(0, 24);
+          return { customColors: next, primaryColor: clean };
+        }),
+      removeCustomColor: (hex) =>
+        set((s) => {
+          const clean = normalizeHexColor(hex);
+          if (!clean) return {};
+          const filtered = s.customColors.filter((c) => c !== clean);
+          const customColors =
+            filtered.length > 0 ? filtered : [DEFAULT_PRIMARY_COLOR];
+          const primaryColor =
+            s.primaryColor === clean
+              ? customColors.includes(DEFAULT_PRIMARY_COLOR)
+                ? DEFAULT_PRIMARY_COLOR
+                : customColors[0]
+              : s.primaryColor;
+          return { customColors, primaryColor };
+        }),
+      resetThemeColors: () =>
+        set({
+          customColors: [...DEFAULT_PRIMARY_COLORS],
+          primaryColor: DEFAULT_PRIMARY_COLOR,
+          colorStyle: "vivid",
+        }),
+      setColorStyle: (colorStyle) =>
+        set({ colorStyle: resolveColorStyle(colorStyle) }),
+      setPureBlack: (pureBlack) => set({ pureBlack: Boolean(pureBlack) }),
+      setFloatingNavBar: (floatingNavBar) =>
+        set({ floatingNavBar: Boolean(floatingNavBar) }),
+      setTabAnimation: (tabAnimation) =>
+        set({ tabAnimation: resolveTabAnimation(tabAnimation) }),
+      setLiquidGlassMode: (liquidGlassMode) =>
+        set({ liquidGlassMode: resolveLiquidGlassMode(liquidGlassMode) }),
+      setTextScale: (scale) => set({ textScale: sanitizeTextScale(scale) }),
+      setUseLegacyBackdrop: (useLegacyBackdrop) =>
+        set({ useLegacyBackdrop: Boolean(useLegacyBackdrop) }),
       setMaterial: (material) => set({ material: resolveMaterial(material) }),
       setBackgroundImage: (backgroundImage) => set({ backgroundImage }),
       setBackgroundDim: (dim) =>
@@ -531,6 +687,41 @@ export const useSettings = create<SettingsState>()(
         const mergedMaterial = Object.hasOwn(raw, "material")
           ? resolveMaterial(raw.material)
           : current.material;
+        const mergedPrimaryColor = Object.hasOwn(raw, "primaryColor")
+          ? sanitizePrimaryColor(raw.primaryColor)
+          : current.primaryColor;
+        const mergedCustomColors = Object.hasOwn(raw, "customColors")
+          ? sanitizeCustomColors(raw.customColors)
+          : current.customColors;
+        const mergedColorStyle = Object.hasOwn(raw, "colorStyle")
+          ? resolveColorStyle(raw.colorStyle)
+          : current.colorStyle;
+        const mergedPureBlack =
+          typeof raw.pureBlack === "boolean"
+            ? raw.pureBlack
+            : current.pureBlack;
+        const mergedFloatingNavBar =
+          typeof raw.floatingNavBar === "boolean"
+            ? raw.floatingNavBar
+            : current.floatingNavBar;
+        const mergedTabAnimation = Object.hasOwn(raw, "tabAnimation")
+          ? resolveTabAnimation(raw.tabAnimation)
+          : current.tabAnimation;
+        const mergedLiquidGlassMode = Object.hasOwn(raw, "liquidGlassMode")
+          ? resolveLiquidGlassMode(raw.liquidGlassMode)
+          : current.liquidGlassMode;
+        const mergedTextScale = Object.hasOwn(raw, "textScale")
+          ? sanitizeTextScale(raw.textScale)
+          : current.textScale;
+        const hasPersistedWallpaper =
+          typeof raw.backgroundImage === "string" &&
+          raw.backgroundImage.trim().length > 0;
+        const mergedUseLegacyBackdrop =
+          typeof raw.useLegacyBackdrop === "boolean"
+            ? raw.useLegacyBackdrop
+            : hasPersistedWallpaper
+              ? true
+              : current.useLegacyBackdrop;
         const mergedGraduationCreditTargets = Object.hasOwn(
           raw,
           "graduationCreditTargets",
@@ -541,6 +732,15 @@ export const useSettings = create<SettingsState>()(
           ...current,
           ...safePersisted,
           material: mergedMaterial,
+          primaryColor: mergedPrimaryColor,
+          customColors: mergedCustomColors,
+          colorStyle: mergedColorStyle,
+          pureBlack: mergedPureBlack,
+          floatingNavBar: mergedFloatingNavBar,
+          tabAnimation: mergedTabAnimation,
+          liquidGlassMode: mergedLiquidGlassMode,
+          textScale: mergedTextScale,
+          useLegacyBackdrop: mergedUseLegacyBackdrop,
           aiProvider: mergedAiProvider,
           aiBaseUrl: mergedAiBaseUrl,
           aiTextModel: mergedAiTextModel,

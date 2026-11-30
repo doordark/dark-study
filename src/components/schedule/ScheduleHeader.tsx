@@ -3,31 +3,35 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   View,
   useWindowDimensions,
   type ScrollViewInstance,
 } from "react-native";
 import Animated, {
-  Easing,
   FadeIn,
-  FadeInDown,
   FadeOut,
   useReducedMotion,
 } from "react-native-reanimated";
 
 import { FocusMiniBanner } from "@/components/FocusMiniBanner";
 import { GlassContainer } from "@/components/GlassContainer";
+import { PrismButton, PrismCard } from "@/components/prism";
 import {
   undoSchedulePreview,
   useLastScheduleChange,
   type ScheduleChange,
 } from "@/services/assistantSchedule";
+import { useSettings } from "@/store/useSettings";
 import { useStore } from "@/store/useStore";
 import {
   useStudyProgress,
   type FocusSessionCompletion,
 } from "@/store/useStudyProgress";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { Course, Schedule } from "@/types";
 import {
   TASK_TYPES,
@@ -84,9 +88,12 @@ export interface ScheduleHeaderProps {
   onOpenSearchStats: () => void;
   onOpenHolidayShift: () => void;
   onOpenExport: () => void;
+  onAddCourse?: () => void;
+  onImport?: () => void;
 }
 
 const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
+  const { isDark, colorScheme } = usePrismTheme();
   const lastChange = useLastScheduleChange((s) => s.change);
   const lastChangeLabel = useLastScheduleChange((s) => s.label);
   const [undoChoice, setUndoChoice] = useState<ScheduleChange | null>(null);
@@ -95,10 +102,17 @@ const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
   if (!lastChange) return null;
 
   return (
-    <View className="mb-2 rounded-xl bg-sky-500/12 px-3 py-1.5">
-      <View className="flex-row items-center gap-2">
+    <View
+      style={[
+        styles.noticeBanner,
+        {
+          backgroundColor: rgba(colorScheme.primary, isDark ? 0.16 : 0.1),
+        },
+      ]}
+    >
+      <View style={styles.noticeRow}>
         <Text
-          className="flex-1 text-xs text-slate-700 dark:text-slate-200"
+          style={[styles.noticeText, { color: colorScheme.onSurface }]}
           numberOfLines={2}
         >
           {lastChangeLabel}
@@ -108,9 +122,14 @@ const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
             <Pressable
               accessibilityRole="button"
               onPress={() => setUndoChoice(null)}
-              className="px-2 py-2"
+              style={styles.noticeActionBtn}
             >
-              <Text className="text-xs text-slate-600 dark:text-slate-300">
+              <Text
+                style={[
+                  styles.noticeActionMuted,
+                  { color: colorScheme.onSurfaceVariant },
+                ]}
+              >
                 取消
               </Text>
             </Pressable>
@@ -120,9 +139,14 @@ const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
                 setUndoChoice(null);
                 if (!undoSchedulePreview(lastChange)) setUndoFailed(lastChange);
               }}
-              className="px-2 py-2"
+              style={styles.noticeActionBtn}
             >
-              <Text className="text-xs font-semibold text-sky-700 dark:text-sky-300">
+              <Text
+                style={[
+                  styles.noticeActionPrimary,
+                  { color: colorScheme.primary },
+                ]}
+              >
                 确认撤销
               </Text>
             </Pressable>
@@ -131,9 +155,14 @@ const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
           <Pressable
             accessibilityRole="button"
             onPress={() => setUndoChoice(lastChange)}
-            className="px-2 py-2"
+            style={styles.noticeActionBtn}
           >
-            <Text className="text-xs font-semibold text-sky-700 dark:text-sky-300">
+            <Text
+              style={[
+                styles.noticeActionPrimary,
+                { color: colorScheme.primary },
+              ]}
+            >
               撤销上次变更
             </Text>
           </Pressable>
@@ -142,7 +171,7 @@ const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
       {undoFailed === lastChange ? (
         <Text
           accessibilityLiveRegion="polite"
-          className="pb-1 text-xs text-amber-700 dark:text-amber-300"
+          style={[styles.noticeWarnText, { color: colorScheme.warning }]}
         >
           相关课表已有后续编辑，已保留当前内容。
         </Text>
@@ -151,16 +180,18 @@ const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
   );
 });
 
-const QUICK_TOOL_PILL_CLASS =
-  "h-8 flex-row items-center rounded-full border border-white/35 bg-white/45 px-3 dark:border-white/12 dark:bg-white/[0.07]";
-
 const StudyToolsPill = React.memo(function StudyToolsPill({
   schedule,
+  pillStyle,
+  textColor,
   onPress,
 }: {
   schedule: Schedule;
+  pillStyle: object;
+  textColor: string;
   onPress: () => void;
 }) {
+  const { colorScheme } = usePrismTheme();
   const attendanceByCourse = useStudyProgress((s) => s.attendanceByCourse);
   const customAbsenceLimits = useStudyProgress((s) => s.customAbsenceLimits);
   const activeFocusSession = useStudyProgress((s) => s.activeFocusSession);
@@ -179,28 +210,34 @@ const StudyToolsPill = React.memo(function StudyToolsPill({
     <Pressable
       onPress={onPress}
       accessibilityRole="button"
-      className={QUICK_TOOL_PILL_CLASS}
+      style={[styles.quickToolPill, pillStyle]}
     >
-      <Ionicons name="timer-outline" size={12} color="#10B981" />
-      <Text className="ml-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+      <Ionicons name="timer-outline" size={13} color={colorScheme.success} />
+      <Text style={[styles.quickToolLabel, { color: textColor }]}>
         专注 / 考勤
       </Text>
       {activeFocusSession ? (
         <View
-          className={`ml-1 h-2 w-2 rounded-full ${
-            activeFocusSession.running
-              ? activeFocusSession.mode === "break"
-                ? "bg-emerald-500"
-                : "bg-sky-500"
-              : "bg-amber-400"
-          }`}
+          style={[
+            styles.focusDot,
+            {
+              backgroundColor: activeFocusSession.running
+                ? activeFocusSession.mode === "break"
+                  ? colorScheme.success
+                  : colorScheme.primary
+                : colorScheme.warning,
+            },
+          ]}
         />
       ) : null}
       {attendanceRiskCount > 0 ? (
-        <View className="ml-1 rounded-full bg-rose-500/85 px-1.5 py-[1px]">
-          <Text className="text-[9.5px] font-bold text-white">
-            {attendanceRiskCount}
-          </Text>
+        <View
+          style={[
+            styles.countBadge,
+            { backgroundColor: colorScheme.destructive },
+          ]}
+        >
+          <Text style={styles.countBadgeText}>{attendanceRiskCount}</Text>
         </View>
       ) : null}
     </Pressable>
@@ -221,9 +258,59 @@ const ScheduleFocusBanners = React.memo(function ScheduleFocusBanners({
     tab: "focus" | "attendance",
   ) => void;
 }) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const material = useSettings((s) => s.material);
+  const useGlassSurface =
+    useLegacyBackdrop ||
+    material === "glass" ||
+    material === "frosted" ||
+    material === "clear";
   const activeFocusSession = useStudyProgress((s) => s.activeFocusSession);
   const [focusDoneNotice, setFocusDoneNotice] =
     useState<FocusSessionCompletion | null>(null);
+
+  const doneInner = focusDoneNotice ? (
+    <View style={styles.focusDoneRow}>
+      <Ionicons
+        name={focusDoneNotice.mode === "break" ? "cafe-outline" : "sparkles"}
+        size={14}
+        color={colorScheme.success}
+      />
+      <Pressable
+        onPress={() => {
+          const matched =
+            courses.find(
+              (c) => courseIdentityKey(c) === focusDoneNotice.courseKey,
+            ) ?? null;
+          setFocusDoneNotice(null);
+          onOpenStudyModal(matched, "focus");
+        }}
+        style={styles.focusDonePress}
+      >
+        <Text
+          numberOfLines={1}
+          style={[styles.focusDoneText, { color: colorScheme.success }]}
+        >
+          {focusDoneNotice.mode === "break"
+            ? `短休结束 · 准备回到「${focusDoneNotice.courseName}」`
+            : `「${focusDoneNotice.courseName}」专注完成 · +${focusDoneNotice.reward?.coins ?? 0} dark币`}
+        </Text>
+      </Pressable>
+      <Pressable
+        onPress={() => setFocusDoneNotice(null)}
+        accessibilityRole="button"
+        accessibilityLabel="关闭专注完成提示"
+        hitSlop={8}
+        style={styles.iconHitPad}
+      >
+        <Ionicons
+          name="close"
+          size={14}
+          color={colorScheme.onSurfaceVariant}
+        />
+      </Pressable>
+    </View>
+  ) : null;
 
   return (
     <>
@@ -244,50 +331,14 @@ const ScheduleFocusBanners = React.memo(function ScheduleFocusBanners({
       ) : null}
 
       {focusDoneNotice && !activeFocusSession && !studyModalOpen ? (
-        <View className="mt-2 px-4">
-          <GlassContainer radius={16} intensity={40} borderOpacity={0.25}>
-            <View className="flex-row items-center px-3 py-2">
-              <Ionicons
-                name={
-                  focusDoneNotice.mode === "break"
-                    ? "cafe-outline"
-                    : "sparkles"
-                }
-                size={14}
-                color="#10B981"
-              />
-              <Pressable
-                onPress={() => {
-                  const matched =
-                    courses.find(
-                      (c) =>
-                        courseIdentityKey(c) === focusDoneNotice.courseKey,
-                    ) ?? null;
-                  setFocusDoneNotice(null);
-                  onOpenStudyModal(matched, "focus");
-                }}
-                className="mx-2 min-w-0 flex-1"
-              >
-                <Text
-                  numberOfLines={1}
-                  className="text-[11.5px] font-bold text-emerald-700 dark:text-emerald-300"
-                >
-                  {focusDoneNotice.mode === "break"
-                    ? `短休结束 · 准备回到「${focusDoneNotice.courseName}」`
-                    : `「${focusDoneNotice.courseName}」专注完成 · +${focusDoneNotice.reward?.coins ?? 0} dark币`}
-                </Text>
-              </Pressable>
-              <Pressable
-                onPress={() => setFocusDoneNotice(null)}
-                accessibilityRole="button"
-                accessibilityLabel="关闭专注完成提示"
-                hitSlop={8}
-                className="p-1"
-              >
-                <Ionicons name="close" size={13} color="#94A3B8" />
-              </Pressable>
-            </View>
-          </GlassContainer>
+        <View style={styles.bannerSlot}>
+          {useGlassSurface ? (
+            <GlassContainer radius={16} intensity={40} borderOpacity={0.25}>
+              {doneInner}
+            </GlassContainer>
+          ) : (
+            <PrismCard radius={AppCorner.md}>{doneInner}</PrismCard>
+          )}
         </View>
       ) : null}
     </>
@@ -327,12 +378,24 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
   onOpenSearchStats,
   onOpenHolidayShift,
   onOpenExport,
+  onAddCourse,
+  onImport,
 }: ScheduleHeaderProps) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const material = useSettings((s) => s.material);
+  const useGlassSurface =
+    useLegacyBackdrop ||
+    material === "glass" ||
+    material === "frosted" ||
+    material === "clear";
   const reducedMotion = useReducedMotion();
   const { width: winW } = useWindowDimensions();
   const weekScrollRef = useRef<ScrollViewInstance>(null);
   const [taskBannerCollapsed, setTaskBannerCollapsed] = useState(false);
   const courseTasks = useStore((s) => s.courseTasks);
+
+  const weekTitleSize = useScaledFont(24);
+  const dateSubSize = useScaledFont(12);
 
   const upcomingTasks = useMemo(
     () => getUpcomingTasks(courseTasks, nowMs, 5),
@@ -357,17 +420,286 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
   const topTask = upcomingTasks.length > 0 ? upcomingTasks[0] : null;
   const topCountdown = topTask ? formatTaskCountdown(topTask.dueAt, nowMs) : null;
 
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const pillSurfaceStyle = useGlassSurface
+    ? {
+        borderWidth: 1,
+        borderColor: isDark
+          ? "rgba(255,255,255,0.12)"
+          : "rgba(255,255,255,0.45)",
+        backgroundColor: isDark
+          ? "rgba(255,255,255,0.07)"
+          : "rgba(255,255,255,0.52)",
+      }
+    : {
+        backgroundColor: cardSurface,
+      };
+
+  const viewSwitcherContent = (
+    <View style={styles.switcherRow}>
+      {(
+        [
+          ["day", "today"],
+          ["week", "grid"],
+        ] as const
+      ).map(([key, icon]) => {
+        const active = mode === key;
+        return (
+          <Pressable
+            key={key}
+            onPress={() => onChangeMode(key)}
+            onLongPress={onAfterHoursPermission}
+            delayLongPress={1400}
+            accessibilityRole="button"
+            accessibilityLabel={key === "day" ? "日视图" : "周视图"}
+            style={[
+              styles.switcherBtn,
+              active ? { backgroundColor: colorScheme.primary } : null,
+            ]}
+          >
+            <Ionicons
+              name={icon}
+              size={14}
+              color={
+                active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant
+              }
+            />
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const clockContent = (
+    <Pressable
+      onPress={onClockTap}
+      style={[
+        styles.clockBtn,
+        secretCharge > 0
+          ? {
+              backgroundColor: rgba(
+                colorScheme.primary,
+                0.05 + secretCharge * 0.025,
+              ),
+            }
+          : null,
+      ]}
+    >
+      <Ionicons
+        name={secretCharge >= 5 ? "sparkles" : "time-outline"}
+        size={12}
+        color={
+          secretCharge >= 3 ? colorScheme.primary : colorScheme.onSurfaceVariant
+        }
+      />
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.clockText,
+          {
+            color:
+              secretCharge >= 3
+                ? colorScheme.primary
+                : colorScheme.onSurface,
+          },
+        ]}
+      >
+        {clockText}
+      </Text>
+      {secretCharge > 0 ? (
+        <View pointerEvents="none" style={styles.secretDotsRow}>
+          {Array.from({ length: Math.min(secretCharge, 6) }).map((_, idx) => (
+            <View
+              key={idx}
+              style={[
+                styles.secretDot,
+                {
+                  backgroundColor:
+                    idx >= 4 ? colorScheme.warning : colorScheme.primary,
+                },
+              ]}
+            />
+          ))}
+        </View>
+      ) : null}
+    </Pressable>
+  );
+
+  const weekBarContent = (
+    <ScrollView
+      ref={weekScrollRef}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      style={{ flexGrow: 0 }}
+      contentContainerStyle={styles.weekScrollContent}
+    >
+      {Array.from({ length: totalWeeks }, (_, i) => i + 1).map((w) => {
+        const isNow = currentRealWeek !== null && w === currentRealWeek;
+        const isSel = w === activeWeek;
+        return (
+          <Pressable
+            key={w}
+            onPress={() => onSelectWeek(w)}
+            accessibilityRole="button"
+            accessibilityLabel={`第 ${w} 周`}
+            accessibilityState={{ selected: isSel }}
+          >
+            <View
+              style={[
+                styles.weekChip,
+                isSel
+                  ? { backgroundColor: colorScheme.primary }
+                  : isNow
+                    ? {
+                        backgroundColor: rgba(
+                          colorScheme.primary,
+                          isDark ? 0.2 : 0.12,
+                        ),
+                      }
+                    : null,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.weekChipText,
+                  {
+                    color: isSel
+                      ? colorScheme.onPrimary
+                      : isNow
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  },
+                ]}
+              >
+                {w}
+              </Text>
+            </View>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+
+  const taskBannerContent =
+    topTask && topCountdown ? (
+      <View style={styles.taskBannerRow}>
+        <Pressable onPress={onOpenTaskSheet} style={styles.taskBannerPress}>
+          <View
+            style={[
+              styles.taskTypePill,
+              {
+                backgroundColor:
+                  topTask.type === "exam"
+                    ? colorScheme.errorContainer
+                    : topTask.type === "review"
+                      ? colorScheme.tertiaryContainer
+                      : colorScheme.primaryContainer,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.taskTypeText,
+                {
+                  color:
+                    topTask.type === "exam"
+                      ? colorScheme.onErrorContainer
+                      : topTask.type === "review"
+                        ? colorScheme.onTertiaryContainer
+                        : colorScheme.onPrimaryContainer,
+                },
+              ]}
+            >
+              {TASK_TYPES[topTask.type]}
+            </Text>
+          </View>
+          <Text
+            numberOfLines={1}
+            style={[styles.taskTitleText, { color: colorScheme.onSurface }]}
+          >
+            {topTask.title}
+            {topTask.location ? ` · ${topTask.location}` : ""}
+          </Text>
+          <View
+            style={[
+              styles.taskCountdownPill,
+              {
+                backgroundColor: topCountdown.overdue
+                  ? colorScheme.errorContainer
+                  : topCountdown.urgent
+                    ? colorScheme.warningContainer
+                    : rgba(colorScheme.primary, isDark ? 0.2 : 0.12),
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.taskCountdownText,
+                {
+                  color: topCountdown.overdue
+                    ? colorScheme.onErrorContainer
+                    : topCountdown.urgent
+                      ? colorScheme.onWarningContainer
+                      : colorScheme.primary,
+                },
+              ]}
+            >
+              {topCountdown.label}
+            </Text>
+          </View>
+          {upcomingTasks.length > 1 ? (
+            <Text
+              style={[
+                styles.taskMoreText,
+                { color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              +{upcomingTasks.length - 1}
+            </Text>
+          ) : null}
+        </Pressable>
+        <Pressable
+          onPress={() => {
+            selectHaptic();
+            setTaskBannerCollapsed(true);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="折叠倒计时条"
+          hitSlop={8}
+          style={styles.taskCollapseBtn}
+        >
+          <Ionicons
+            name="chevron-up"
+            size={14}
+            color={colorScheme.onSurfaceVariant}
+          />
+        </Pressable>
+      </View>
+    ) : null;
+
   return (
     <>
       {/* ---------- 顶部：日期 + 周次 + 回今天 + 视图切换 ---------- */}
-      <View className="px-4 pt-1">
+      <View style={styles.headerRoot}>
         <AssistantUndoBanner />
 
         {holidayUndo && holidayUndo.scheduleId === activeScheduleId ? (
-          <View className="mb-2 flex-row items-center gap-2 rounded-xl border border-amber-400/35 bg-amber-500/12 px-3 py-1.5">
-            <Ionicons name="swap-horizontal" size={14} color="#F59E0B" />
+          <View
+            style={[
+              styles.holidayBanner,
+              { backgroundColor: colorScheme.warningContainer },
+            ]}
+          >
+            <Ionicons
+              name="swap-horizontal"
+              size={14}
+              color={colorScheme.warning}
+            />
             <Text
-              className="flex-1 text-xs text-slate-700 dark:text-slate-200"
+              style={[
+                styles.holidayText,
+                { color: colorScheme.onWarningContainer },
+              ]}
               numberOfLines={2}
             >
               {holidayUndo.summary}
@@ -375,9 +707,17 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
             <Pressable
               accessibilityRole="button"
               onPress={onUndoHolidayShift}
-              className="rounded-lg bg-amber-500/20 px-2.5 py-1"
+              style={[
+                styles.holidayUndoBtn,
+                { backgroundColor: rgba(colorScheme.warning, 0.2) },
+              ]}
             >
-              <Text className="text-xs font-bold text-amber-700 dark:text-amber-300">
+              <Text
+                style={[
+                  styles.holidayUndoText,
+                  { color: colorScheme.onWarningContainer },
+                ]}
+              >
                 撤销
               </Text>
             </Pressable>
@@ -386,48 +726,55 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
               accessibilityLabel="关闭提示"
               onPress={onDismissHolidayUndo}
               hitSlop={6}
-              className="p-1"
+              style={styles.iconHitPad}
             >
-              <Ionicons name="close" size={14} color="#94A3B8" />
+              <Ionicons
+                name="close"
+                size={14}
+                color={colorScheme.onWarningContainer}
+              />
             </Pressable>
           </View>
         ) : null}
 
-        <Animated.View
-          entering={
-            reducedMotion
-              ? undefined
-              : FadeInDown.duration(220).easing(Easing.out(Easing.cubic))
-          }
-        >
-          {/* 课表名称 + 学期外状态标签 */}
-          <View className="flex-row items-center gap-x-2">
+        {/* 课表名称 + 学期外状态标签 + 右侧悬浮玻璃操作按钮（导入 / 添加课程） */}
+        <View style={styles.topRow}>
+          <View style={styles.schedulePickWrap}>
             <Pressable
               onPress={onOpenSwitcher}
               onLongPress={onAfterHoursPlatform}
               delayLongPress={1600}
-              className="flex-row items-center self-start rounded-full py-0.5 pr-1.5"
-              style={{ flexShrink: 1 }}
+              style={styles.schedulePickBtn}
             >
               <Text
                 numberOfLines={1}
-                className="text-[10.5px] font-semibold tracking-wider text-sky-600/90 dark:text-sky-300/85"
-                style={{ flexShrink: 1 }}
+                style={[
+                  styles.schedulePickText,
+                  { color: colorScheme.primary },
+                ]}
               >
                 {schedule.name}
               </Text>
               <Ionicons
                 name="chevron-down"
-                size={11}
-                color="#38BDF8"
-                style={{ marginLeft: 2, flexShrink: 0 }}
+                size={12}
+                color={colorScheme.primary}
+                style={{ marginLeft: 3, flexShrink: 0 }}
               />
             </Pressable>
             {semesterBadge ? (
-              <View className="shrink-0 rounded-full bg-amber-400/20 px-2 py-0.5">
+              <View
+                style={[
+                  styles.semesterBadge,
+                  { backgroundColor: colorScheme.warningContainer },
+                ]}
+              >
                 <Text
                   numberOfLines={1}
-                  className="text-[9.5px] font-bold text-amber-700 dark:text-amber-300"
+                  style={[
+                    styles.semesterBadgeText,
+                    { color: colorScheme.onWarningContainer },
+                  ]}
                 >
                   {semesterBadge}
                 </Text>
@@ -435,249 +782,184 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
             ) : null}
           </View>
 
-          <View className="flex-row items-center justify-between gap-x-2">
-            <View className="min-w-0 flex-1">
-              <Pressable
-                onLongPress={onWeekTitleLongPress}
-                delayLongPress={800}
-                style={{ width: "100%" }}
-              >
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
-                  className="text-[23px] font-extrabold leading-[27px] text-slate-800 dark:text-white"
-                >
-                  第 {activeWeek} 周
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.85}
-                  className="mt-0.5 text-[11.5px] font-medium leading-[15px] text-slate-500 dark:text-slate-400"
-                >
-                  {viewDateLabel} {viewWeekdayLabel}
-                </Text>
-              </Pressable>
-            </View>
-
-            <View className="shrink-0 flex-row items-center gap-x-1.5">
-              {/* 偏离今天/本周时出现「回今天」一键复位胶囊 */}
-              {showBackToToday ? (
-                <Animated.View
-                  entering={reducedMotion ? undefined : FadeIn.duration(160)}
-                  exiting={reducedMotion ? undefined : FadeOut.duration(140)}
-                >
-                  <Pressable
-                    onPress={onJumpToToday}
-                    accessibilityRole="button"
-                    accessibilityLabel="回到今天"
-                    className="h-8 min-w-[32px] items-center justify-center rounded-[14px] border border-sky-400/45 bg-sky-500/20 px-2.5"
-                  >
-                    <Text
-                      numberOfLines={1}
-                      className="text-[11px] font-bold text-sky-700 dark:text-sky-300"
-                    >
-                      今
-                    </Text>
-                  </Pressable>
-                </Animated.View>
+          {onImport || onAddCourse ? (
+            <View style={styles.topActionsRow}>
+              {onImport ? (
+                <PrismButton
+                  variant="glass"
+                  size="bar"
+                  icon="sparkles-outline"
+                  accessibilityLabel="导入课表"
+                  onPress={onImport}
+                />
               ) : null}
+              {onAddCourse ? (
+                <PrismButton
+                  variant="glass"
+                  size="bar"
+                  icon="add"
+                  accessibilityLabel="添加课程"
+                  onPress={onAddCourse}
+                />
+              ) : null}
+            </View>
+          ) : null}
+        </View>
 
-              {/* 视图切换 */}
+        <View style={styles.titleRow}>
+          <View style={styles.titleCol}>
+            <Pressable
+              onLongPress={onWeekTitleLongPress}
+              delayLongPress={800}
+              style={{ width: "100%" }}
+            >
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                style={[
+                  styles.weekTitle,
+                  { fontSize: weekTitleSize, color: colorScheme.onSurface },
+                ]}
+              >
+                第 {activeWeek} 周
+              </Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                style={[
+                  styles.dateSub,
+                  {
+                    fontSize: dateSubSize,
+                    color: colorScheme.onSurfaceVariant,
+                  },
+                ]}
+              >
+                {viewDateLabel} {viewWeekdayLabel}
+              </Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.rightControls}>
+            {/* 偏离今天/本周时出现「回今天」一键复位胶囊 */}
+            {showBackToToday ? (
+              <Animated.View
+                entering={reducedMotion ? undefined : FadeIn.duration(160)}
+                exiting={reducedMotion ? undefined : FadeOut.duration(140)}
+              >
+                <Pressable
+                  onPress={onJumpToToday}
+                  accessibilityRole="button"
+                  accessibilityLabel="回到今天"
+                  style={[
+                    styles.todayPill,
+                    {
+                      backgroundColor: rgba(
+                        colorScheme.primary,
+                        isDark ? 0.22 : 0.14,
+                      ),
+                    },
+                  ]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.todayPillText,
+                      { color: colorScheme.primary },
+                    ]}
+                  >
+                    今
+                  </Text>
+                </Pressable>
+              </Animated.View>
+            ) : null}
+
+            {/* 视图切换 */}
+            {useGlassSurface ? (
               <GlassContainer
                 radius={14}
                 intensity={42}
                 borderOpacity={0.2}
                 style={{ height: 32, justifyContent: "center" }}
               >
-                <View className="flex-1 flex-row items-center p-0.5">
-                  {(
-                    [
-                      ["day", "today"],
-                      ["week", "grid"],
-                    ] as const
-                  ).map(([key, icon]) => (
-                    <Pressable
-                      key={key}
-                      onPress={() => onChangeMode(key)}
-                      onLongPress={onAfterHoursPermission}
-                      delayLongPress={1400}
-                      accessibilityRole="button"
-                      accessibilityLabel={key === "day" ? "日视图" : "周视图"}
-                      className={`h-full w-8 items-center justify-center rounded-[11px] ${
-                        mode === key ? "bg-sky-400/85" : ""
-                      }`}
-                    >
-                      <Ionicons
-                        name={icon}
-                        size={14}
-                        color={mode === key ? "#FFFFFF" : "#94A3B8"}
-                      />
-                    </Pressable>
-                  ))}
-                </View>
+                {viewSwitcherContent}
               </GlassContainer>
+            ) : (
+              <PrismCard radius={14} style={{ height: 32 }}>
+                {viewSwitcherContent}
+              </PrismCard>
+            )}
 
-              {/* 时钟 */}
+            {/* 时钟 */}
+            {useGlassSurface ? (
               <GlassContainer
                 radius={14}
                 intensity={42}
                 borderOpacity={0.2 + secretCharge * 0.045}
                 style={{ height: 32, justifyContent: "center" }}
               >
-                <Pressable
-                  onPress={onClockTap}
-                  className="h-full flex-row items-center justify-center px-2.5"
-                  style={
-                    secretCharge > 0
-                      ? {
-                          backgroundColor: `rgba(56,189,248,${0.04 + secretCharge * 0.025})`,
-                        }
-                      : undefined
-                  }
-                >
-                  <Ionicons
-                    name={secretCharge >= 5 ? "sparkles" : "time-outline"}
-                    size={12}
-                    color={secretCharge >= 3 ? "#7DD3FC" : "#38BDF8"}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    style={{ fontVariant: ["tabular-nums"] }}
-                    className={`ml-1 text-[11px] font-semibold ${
-                      secretCharge >= 3
-                        ? "text-sky-500 dark:text-sky-300"
-                        : "text-slate-600 dark:text-slate-300"
-                    }`}
-                  >
-                    {clockText}
-                  </Text>
-                  {secretCharge > 0 ? (
-                    <View
-                      pointerEvents="none"
-                      style={{
-                        position: "absolute",
-                        left: 8,
-                        right: 8,
-                        bottom: 2,
-                        flexDirection: "row",
-                        justifyContent: "center",
-                        gap: 3,
-                      }}
-                    >
-                      {Array.from({ length: Math.min(secretCharge, 6) }).map(
-                        (_, idx) => (
-                          <View
-                            key={idx}
-                            style={{
-                              width: 2.5,
-                              height: 2.5,
-                              borderRadius: 2,
-                              backgroundColor:
-                                idx >= 4
-                                  ? "rgba(253,230,138,0.9)"
-                                  : "rgba(125,211,252,0.85)",
-                            }}
-                          />
-                        ),
-                      )}
-                    </View>
-                  ) : null}
-                </Pressable>
+                {clockContent}
               </GlassContainer>
-            </View>
+            ) : (
+              <PrismCard radius={14} style={{ height: 32 }}>
+                {clockContent}
+              </PrismCard>
+            )}
           </View>
-        </Animated.View>
+        </View>
       </View>
 
       {/* ---------- 周次横向选择（自动滚至当前周居中） ---------- */}
-      <Animated.View
-        entering={
-          reducedMotion
-            ? undefined
-            : FadeInDown.delay(50).duration(220).easing(Easing.out(Easing.cubic))
-        }
-        className="mt-2 px-4"
-      >
-        <GlassContainer radius={16} intensity={40} borderOpacity={0.2}>
-          <ScrollView
-            ref={weekScrollRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{
-              paddingHorizontal: 6,
-              paddingVertical: 5,
-              gap: 6,
-            }}
-          >
-            {Array.from({ length: totalWeeks }, (_, i) => i + 1).map((w) => {
-              const isNow = currentRealWeek !== null && w === currentRealWeek;
-              const isSel = w === activeWeek;
-              return (
-                <Pressable
-                  key={w}
-                  onPress={() => onSelectWeek(w)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`第 ${w} 周`}
-                  accessibilityState={{ selected: isSel }}
-                >
-                  <View
-                    className={`h-7 min-w-[34px] items-center justify-center rounded-[10px] border px-1.5 ${
-                      isSel
-                        ? "border-sky-400/75 bg-sky-400/90"
-                        : isNow
-                          ? "border-sky-400/55 bg-sky-500/12 dark:border-sky-400/45 dark:bg-sky-400/15"
-                          : "border-transparent bg-transparent"
-                    }`}
-                  >
-                    <Text
-                      style={{ fontVariant: ["tabular-nums"] }}
-                      className={`text-[12px] font-bold ${
-                        isSel
-                          ? "text-white"
-                          : isNow
-                            ? "text-sky-600 dark:text-sky-300"
-                            : "text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      {w}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
-        </GlassContainer>
-      </Animated.View>
+      <View style={styles.weekBarOuter}>
+        {useGlassSurface ? (
+          <GlassContainer radius={16} intensity={40} borderOpacity={0.2}>
+            {weekBarContent}
+          </GlassContainer>
+        ) : (
+          <PrismCard radius={AppCorner.md}>{weekBarContent}</PrismCard>
+        )}
+      </View>
 
       {/* ---------- 快捷工具胶囊条（待办 / 专注 / 对比 / 搜索统计 / 调休 / 导出壁纸） ---------- */}
-      <View className="mt-2">
+      <View style={styles.quickToolsRow}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 16, gap: 8 }}
+          style={{ flexGrow: 0, height: 34 }}
+          contentContainerStyle={styles.quickToolsScroll}
         >
           <Pressable
             onPress={onOpenTaskSheet}
             accessibilityRole="button"
-            className={QUICK_TOOL_PILL_CLASS}
+            style={[styles.quickToolPill, pillSurfaceStyle]}
           >
-            <Ionicons name="checkbox-outline" size={12} color="#F43F5E" />
-            <Text className="ml-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <Ionicons
+              name="checkbox-outline"
+              size={13}
+              color={colorScheme.destructive}
+            />
+            <Text
+              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
+            >
               待办/考试
             </Text>
             {pendingTaskCount > 0 ? (
-              <View className="ml-1 rounded-full bg-rose-500/85 px-1.5 py-[1px]">
-                <Text className="text-[9.5px] font-bold text-white">
-                  {pendingTaskCount}
-                </Text>
+              <View
+                style={[
+                  styles.countBadge,
+                  { backgroundColor: colorScheme.destructive },
+                ]}
+              >
+                <Text style={styles.countBadgeText}>{pendingTaskCount}</Text>
               </View>
             ) : null}
           </Pressable>
 
           <StudyToolsPill
             schedule={schedule}
+            pillStyle={pillSurfaceStyle}
+            textColor={colorScheme.onSurface}
             onPress={() => onOpenStudyModal(null, "focus")}
           />
 
@@ -687,10 +969,16 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
               onOpenPeerCompare();
             }}
             accessibilityRole="button"
-            className={QUICK_TOOL_PILL_CLASS}
+            style={[styles.quickToolPill, pillSurfaceStyle]}
           >
-            <Ionicons name="people-outline" size={12} color="#06B6D4" />
-            <Text className="ml-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <Ionicons
+              name="people-outline"
+              size={13}
+              color={colorScheme.primary}
+            />
+            <Text
+              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
+            >
               空课对比
             </Text>
           </Pressable>
@@ -701,10 +989,16 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
               onOpenSearchStats();
             }}
             accessibilityRole="button"
-            className={QUICK_TOOL_PILL_CLASS}
+            style={[styles.quickToolPill, pillSurfaceStyle]}
           >
-            <Ionicons name="search-outline" size={12} color="#38BDF8" />
-            <Text className="ml-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <Ionicons
+              name="search-outline"
+              size={13}
+              color={colorScheme.primary}
+            />
+            <Text
+              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
+            >
               搜索与统计
             </Text>
           </Pressable>
@@ -715,14 +1009,16 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
               onOpenHolidayShift();
             }}
             accessibilityRole="button"
-            className={QUICK_TOOL_PILL_CLASS}
+            style={[styles.quickToolPill, pillSurfaceStyle]}
           >
             <Ionicons
               name="swap-horizontal-outline"
-              size={12}
-              color="#F59E0B"
+              size={13}
+              color={colorScheme.warning}
             />
-            <Text className="ml-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <Text
+              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
+            >
               节假日调休
             </Text>
           </Pressable>
@@ -733,10 +1029,16 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
               onOpenExport();
             }}
             accessibilityRole="button"
-            className={QUICK_TOOL_PILL_CLASS}
+            style={[styles.quickToolPill, pillSurfaceStyle]}
           >
-            <Ionicons name="share-outline" size={12} color="#8B5CF6" />
-            <Text className="ml-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+            <Ionicons
+              name="share-outline"
+              size={13}
+              color={colorScheme.tertiary}
+            />
+            <Text
+              style={[styles.quickToolLabel, { color: colorScheme.onSurface }]}
+            >
               导出与壁纸
             </Text>
           </Pressable>
@@ -753,105 +1055,363 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
 
       {/* ---------- 考试 / DDL 倒计时条（有未完成任务时显示，可折叠） ---------- */}
       {topTask && topCountdown ? (
-        <View className="mt-2 px-4">
+        <View style={styles.bannerSlot}>
           {taskBannerCollapsed ? (
             <Pressable
               onPress={() => {
                 selectHaptic();
                 setTaskBannerCollapsed(false);
               }}
-              className="h-8 flex-row items-center justify-between self-start rounded-full border border-white/35 bg-white/45 px-3 dark:border-white/12 dark:bg-white/[0.07]"
+              style={[styles.quickToolPill, pillSurfaceStyle]}
             >
-              <Ionicons name="alarm-outline" size={11.5} color="#F43F5E" />
-              <Text className="ml-1 text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
+              <Ionicons
+                name="alarm-outline"
+                size={12}
+                color={colorScheme.destructive}
+              />
+              <Text
+                style={[
+                  styles.collapsedTaskText,
+                  { color: colorScheme.onSurfaceVariant },
+                ]}
+              >
                 倒计时 · {upcomingTasks.length} 项待办
               </Text>
               <Ionicons
                 name="chevron-down"
-                size={11}
-                color="#94A3B8"
+                size={12}
+                color={colorScheme.onSurfaceVariant}
                 style={{ marginLeft: 4 }}
               />
             </Pressable>
-          ) : (
+          ) : useGlassSurface ? (
             <GlassContainer radius={16} intensity={40} borderOpacity={0.22}>
-              <View className="flex-row items-center px-3 py-2">
-                <Pressable
-                  onPress={onOpenTaskSheet}
-                  className="min-w-0 flex-1 flex-row items-center"
-                >
-                  <View
-                    className={`mr-2 rounded-md border px-1.5 py-0.5 ${
-                      topTask.type === "exam"
-                        ? "border-rose-400/45 bg-rose-500/15"
-                        : topTask.type === "review"
-                          ? "border-violet-400/45 bg-violet-500/15"
-                          : "border-sky-400/45 bg-sky-500/15"
-                    }`}
-                  >
-                    <Text
-                      className={`text-[9.5px] font-bold ${
-                        topTask.type === "exam"
-                          ? "text-rose-700 dark:text-rose-300"
-                          : topTask.type === "review"
-                            ? "text-violet-700 dark:text-violet-300"
-                            : "text-sky-700 dark:text-sky-300"
-                      }`}
-                    >
-                      {TASK_TYPES[topTask.type]}
-                    </Text>
-                  </View>
-                  <Text
-                    numberOfLines={1}
-                    className="flex-1 text-[12px] font-bold text-slate-800 dark:text-slate-100"
-                  >
-                    {topTask.title}
-                    {topTask.location ? ` · ${topTask.location}` : ""}
-                  </Text>
-                  <View
-                    className={`ml-2 shrink-0 rounded-full border px-2 py-0.5 ${
-                      topCountdown.overdue
-                        ? "border-rose-500/45 bg-rose-500/20"
-                        : topCountdown.urgent
-                          ? "border-amber-400/45 bg-amber-500/20"
-                          : "border-sky-400/35 bg-sky-500/15"
-                    }`}
-                  >
-                    <Text
-                      className={`text-[10px] font-bold ${
-                        topCountdown.overdue
-                          ? "text-rose-700 dark:text-rose-300"
-                          : topCountdown.urgent
-                            ? "text-amber-700 dark:text-amber-300"
-                            : "text-sky-700 dark:text-sky-300"
-                      }`}
-                    >
-                      {topCountdown.label}
-                    </Text>
-                  </View>
-                  {upcomingTasks.length > 1 ? (
-                    <Text className="ml-1.5 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-                      +{upcomingTasks.length - 1}
-                    </Text>
-                  ) : null}
-                </Pressable>
-                <Pressable
-                  onPress={() => {
-                    selectHaptic();
-                    setTaskBannerCollapsed(true);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="折叠倒计时条"
-                  hitSlop={8}
-                  className="ml-1.5 p-1"
-                >
-                  <Ionicons name="chevron-up" size={13} color="#94A3B8" />
-                </Pressable>
-              </View>
+              {taskBannerContent}
             </GlassContainer>
+          ) : (
+            <PrismCard radius={AppCorner.md}>{taskBannerContent}</PrismCard>
           )}
         </View>
       ) : null}
     </>
   );
+});
+
+const styles = StyleSheet.create({
+  headerRoot: {
+    paddingHorizontal: 16,
+    paddingTop: 4,
+  },
+  noticeBanner: {
+    marginBottom: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  noticeRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 12,
+  },
+  noticeActionBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  noticeActionMuted: {
+    fontSize: 12,
+  },
+  noticeActionPrimary: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  noticeWarnText: {
+    paddingBottom: 4,
+    fontSize: 12,
+  },
+  holidayBanner: {
+    marginBottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  holidayText: {
+    flex: 1,
+    fontSize: 12,
+  },
+  holidayUndoBtn: {
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  holidayUndoText: {
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  iconHitPad: {
+    padding: 4,
+  },
+  topRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    columnGap: 8,
+  },
+  schedulePickWrap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    columnGap: 8,
+  },
+  schedulePickBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    borderRadius: AppCorner.full,
+    paddingVertical: 2,
+    paddingRight: 6,
+    flexShrink: 1,
+  },
+  schedulePickText: {
+    fontSize: 12,
+    fontWeight: "600",
+    letterSpacing: 0.4,
+    flexShrink: 1,
+  },
+  semesterBadge: {
+    flexShrink: 0,
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  semesterBadgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  topActionsRow: {
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    columnGap: 8,
+  },
+  titleRow: {
+    marginTop: 2,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    columnGap: 8,
+  },
+  titleCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  weekTitle: {
+    fontWeight: "800",
+    lineHeight: 29,
+  },
+  dateSub: {
+    marginTop: 2,
+    fontWeight: "500",
+    lineHeight: 16,
+  },
+  rightControls: {
+    flexShrink: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    columnGap: 6,
+  },
+  todayPill: {
+    height: 32,
+    minWidth: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 14,
+    paddingHorizontal: 10,
+  },
+  todayPillText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  switcherRow: {
+    height: 32,
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 2,
+  },
+  switcherBtn: {
+    height: "100%",
+    width: 32,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 11,
+  },
+  clockBtn: {
+    height: 32,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 10,
+  },
+  clockText: {
+    marginLeft: 4,
+    fontSize: 11.5,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  secretDotsRow: {
+    position: "absolute",
+    left: 8,
+    right: 8,
+    bottom: 2,
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 3,
+  },
+  secretDot: {
+    width: 2.5,
+    height: 2.5,
+    borderRadius: 2,
+  },
+  weekBarOuter: {
+    marginTop: 8,
+    flexShrink: 0,
+    paddingHorizontal: 16,
+  },
+  weekScrollContent: {
+    paddingHorizontal: 6,
+    paddingVertical: 5,
+    gap: 6,
+    alignItems: "center",
+  },
+  weekChip: {
+    height: 28,
+    minWidth: 34,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 10,
+    paddingHorizontal: 6,
+  },
+  weekChipText: {
+    fontSize: 12,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  quickToolsRow: {
+    marginTop: 8,
+    height: 34,
+    flexShrink: 0,
+  },
+  quickToolsScroll: {
+    paddingHorizontal: 16,
+    gap: 8,
+    alignItems: "center",
+  },
+  quickToolPill: {
+    height: 34,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 12,
+  },
+  quickToolLabel: {
+    marginLeft: 5,
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  focusDot: {
+    marginLeft: 5,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  countBadge: {
+    marginLeft: 5,
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  countBadgeText: {
+    fontSize: 9.5,
+    fontWeight: "700",
+    color: "#FFFFFF",
+  },
+  bannerSlot: {
+    marginTop: 8,
+    flexShrink: 0,
+    paddingHorizontal: 16,
+  },
+  focusDoneRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  focusDonePress: {
+    marginHorizontal: 8,
+    minWidth: 0,
+    flex: 1,
+  },
+  focusDoneText: {
+    fontSize: 11.5,
+    fontWeight: "700",
+  },
+  collapsedTaskText: {
+    marginLeft: 5,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  taskBannerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  taskBannerPress: {
+    minWidth: 0,
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  taskTypePill: {
+    marginRight: 8,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  taskTypeText: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  taskTitleText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: "700",
+  },
+  taskCountdownPill: {
+    marginLeft: 8,
+    flexShrink: 0,
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  taskCountdownText: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  taskMoreText: {
+    marginLeft: 6,
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  taskCollapseBtn: {
+    marginLeft: 6,
+    padding: 4,
+  },
 });

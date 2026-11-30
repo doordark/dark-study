@@ -1,4 +1,5 @@
 import { isAiProviderId, normalizeBaseUrl } from '../constants/aiProviders';
+import { normalizeHexColor } from '../theme/hct';
 import { isWhaleSticker } from './whaleExpression';
 import { normalizeCourseTasks } from './courseTasks';
 import {
@@ -28,7 +29,7 @@ const object = (value: unknown): value is Obj => !!value && typeof value === 'ob
 const NIGHT_QUOTE_CATEGORIES = new Set(['book', 'film', 'anime', 'essay', 'online']);
 const fields: Partial<Record<BackupKey, string[]>> = {
   'dark-study-storage': ['schedules', 'activeScheduleId', 'grades', 'gradeYears', 'activeGradeYearId', 'gradeTypes', 'gradeRules', 'activeGradeRuleId', 'activeGradeSemester', 'courseTasks'],
-  'dark-study-settings': ['farmWebSearch', 'reminderEnabled', 'reminderMinutes', 'reminderCount', 'appearance', 'material', 'backgroundDim', 'backgroundTint', 'backgroundEffect', 'defaultScheduleView', 'showWeekend', 'showOtherWeeks', 'compactWeekGrid', 'whalePhrase', 'renderQuality', 'gpaScale', 'graduationCreditTargets', 'aiProvider', 'aiBaseUrl', 'aiTextModel', 'aiVisionModel', 'updateMirrorPrefix', 'whaleShareGrades', 'liveClassNotification'],
+  'dark-study-settings': ['farmWebSearch', 'reminderEnabled', 'reminderMinutes', 'reminderCount', 'appearance', 'primaryColor', 'customColors', 'colorStyle', 'pureBlack', 'floatingNavBar', 'tabAnimation', 'liquidGlassMode', 'textScale', 'useLegacyBackdrop', 'material', 'backgroundDim', 'backgroundTint', 'backgroundEffect', 'defaultScheduleView', 'showWeekend', 'showOtherWeeks', 'compactWeekGrid', 'whalePhrase', 'renderQuality', 'gpaScale', 'graduationCreditTargets', 'aiProvider', 'aiBaseUrl', 'aiTextModel', 'aiVisionModel', 'updateMirrorPrefix', 'whaleShareGrades', 'liveClassNotification'],
   'dark-study-whale-memory': [
     'active', 'messages', 'memory', 'petMessages', 'facts', 'episodes', 'openLoops', 'reflections',
     'emotion', 'bond', 'autoMemory', 'autoReflect', 'turnsSinceReflect', 'lastReflectedAt', 'lastInteractionAt',
@@ -251,11 +252,34 @@ function cleanModule(key: BackupKey, value: unknown): unknown {
     if ('petOpacity' in state) check(typeof state.petOpacity === 'number' && Number.isFinite(state.petOpacity) && state.petOpacity >= 0.2 && state.petOpacity <= 1, '桌面桌宠透明度设置无效');
   }
   if (key === 'dark-study-settings') {
-    for (const name of ['farmWebSearch', 'reminderEnabled', 'showWeekend', 'showOtherWeeks', 'compactWeekGrid', 'whaleShareGrades', 'liveClassNotification']) if (name in state) check(typeof state[name] === 'boolean', '偏好设置无效');
+    for (const name of ['farmWebSearch', 'reminderEnabled', 'showWeekend', 'showOtherWeeks', 'compactWeekGrid', 'whaleShareGrades', 'liveClassNotification', 'pureBlack', 'floatingNavBar', 'useLegacyBackdrop']) if (name in state) check(typeof state[name] === 'boolean', '偏好设置无效');
     for (const name of ['reminderMinutes', 'reminderCount']) if (name in state) check(Number.isFinite(state[name]), '提醒设置无效');
     if ('backgroundDim' in state) check(typeof state.backgroundDim === 'number' && Number.isFinite(state.backgroundDim) && state.backgroundDim >= 0 && state.backgroundDim <= 0.7, '背景遮罩设置无效');
     if ('defaultScheduleView' in state) check(['day', 'week'].includes(state.defaultScheduleView), '默认课表视图设置无效');
     if ('appearance' in state) check(['system', 'light', 'dark'].includes(state.appearance), '主题设置无效');
+    if ('colorStyle' in state) check(['vivid', 'tinted', 'soft', 'monochrome'].includes(state.colorStyle), '配色风格设置无效');
+    if ('tabAnimation' in state) check(['slide', 'fade', 'none'].includes(state.tabAnimation), '页面切换动画设置无效');
+    if ('liquidGlassMode' in state) check(['none', 'standard', 'ultra'].includes(state.liquidGlassMode), '液态玻璃设置无效');
+    if ('primaryColor' in state) {
+      const cleanPrimary = normalizeHexColor(state.primaryColor);
+      check(cleanPrimary !== null, '主题主色设置无效');
+      state.primaryColor = cleanPrimary;
+    }
+    if ('customColors' in state) {
+      check(Array.isArray(state.customColors) && state.customColors.length <= 24, '自定义色板设置无效');
+      const seen = new Set<string>();
+      const cleanedColors: string[] = [];
+      for (const item of state.customColors) {
+        const cleanHex = normalizeHexColor(item);
+        check(cleanHex !== null, '自定义色板含无效颜色值');
+        if (!seen.has(cleanHex)) {
+          seen.add(cleanHex);
+          cleanedColors.push(cleanHex);
+        }
+      }
+      state.customColors = cleanedColors;
+    }
+    if ('textScale' in state) check(typeof state.textScale === 'number' && Number.isFinite(state.textScale) && state.textScale >= 0.8 && state.textScale <= 1.4, '字体缩放设置无效');
     if ('material' in state) check(['flat', 'glass', 'frosted', 'clear'].includes(state.material), '材质设置无效');
     if ('whalePhrase' in state) check(typeof state.whalePhrase === 'string' && state.whalePhrase.length >= 2 && state.whalePhrase.length <= 12, '召唤口令无效');
     if ('renderQuality' in state) check(['smooth', 'standard', 'beautiful'].includes(state.renderQuality), '画质设置无效');

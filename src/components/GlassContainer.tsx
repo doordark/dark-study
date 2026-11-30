@@ -1,13 +1,4 @@
-import React, {
-  type ComponentRef,
-  type PropsWithChildren,
-  type RefObject,
-  createContext,
-  useContext,
-  useId,
-  useMemo,
-  useState,
-} from "react";
+import React, { useId, useMemo, useState } from "react";
 import {
   Platform,
   StyleSheet,
@@ -30,41 +21,29 @@ import {
   hasAgslLiquidGlass,
   NativeLiquidGlassView,
 } from "@/components/LiquidGlassNative";
+import {
+  GlassTargetProvider,
+  useGlassTarget,
+  useGlassTargetId,
+  type GlassTargetRef,
+} from "@/components/prism/GlassTargetContext";
+import { PrismLiquidGlass } from "@/components/prism/PrismLiquidGlass";
+import type { PrismGlassPreset } from "@/components/prism/prismGlassStyles";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings, type CardMaterial } from "@/store/useSettings";
+import {
+  usePrismTheme,
+  useRaisedSurfaceLevel,
+} from "@/theme/PrismThemeProvider";
+import { resolveSurfaceColor, type LiquidGlassMode } from "@/theme/prismTokens";
 import { renderQuality } from "@/utils/renderQuality";
 
-export type GlassTargetRef = RefObject<ComponentRef<typeof RNView> | null>;
-interface GlassTargetValue {
-  target: GlassTargetRef | null;
-  targetId?: number;
-}
-const GlassTargetContext = createContext<GlassTargetValue>({ target: null });
-
-/** Only static page backgrounds belong in the Android blur target. */
-export function GlassTargetProvider({
-  target,
-  targetId,
-  children,
-}: PropsWithChildren<{ target?: GlassTargetRef; targetId?: number }>) {
-  const value = useMemo<GlassTargetValue>(
-    () => ({ target: target ?? null, targetId }),
-    [target, targetId],
-  );
-  return (
-    <GlassTargetContext.Provider value={value}>
-      {children}
-    </GlassTargetContext.Provider>
-  );
-}
-
-export function useGlassTarget(): GlassTargetRef | undefined {
-  return useContext(GlassTargetContext).target ?? undefined;
-}
-
-export function useGlassTargetId(): number | undefined {
-  return useContext(GlassTargetContext).targetId;
-}
+export {
+  GlassTargetProvider,
+  useGlassTarget,
+  useGlassTargetId,
+  type GlassTargetRef,
+};
 
 const isAndroid = Platform.OS === "android";
 const androidVersion = isAndroid ? Number(Platform.Version) : 0;
@@ -85,6 +64,10 @@ export interface GlassContainerProps extends ViewProps {
   themeTint?: BackgroundTint;
   /** Explicit refraction strength override for Android 13+ AGSL liquid glass. */
   refraction?: number;
+  /** Optional FlClash prism_ui optical preset delegation. */
+  prismPreset?: PrismGlassPreset;
+  /** Optional override for liquid glass quality tier (none / standard / ultra). */
+  glassMode?: LiquidGlassMode;
   /** @deprecated Use highlight. */
   sheen?: boolean;
   /** @deprecated Floating surfaces include a subtle rim automatically. */
@@ -109,6 +92,8 @@ export function GlassContainer({
   material,
   themeTint,
   refraction,
+  prismPreset,
+  glassMode,
   sheen: _sheen,
   glow: _glow,
   glowColor: _glowColor,
@@ -125,9 +110,19 @@ export function GlassContainer({
   const hasWallpaper = useSettings((s) => !!s.backgroundImage);
   const quality = useSettings((s) => s.renderQuality);
   const reduceTransparency = useReducedTransparency();
+  const {
+    liquidGlassMode,
+    colorScheme: prismScheme,
+    useLegacyBackdrop,
+  } = usePrismTheme();
+  const raisedLevel = useRaisedSurfaceLevel();
+  const effectiveGlassMode = glassMode ?? liquidGlassMode;
   const effectiveMaterial = material ?? selectedMaterial;
   const blurCapable = !reduceTransparency && renderQuality(quality).blur;
-  const glass = effectiveMaterial === "glass" && blurCapable;
+  const glass =
+    effectiveMaterial === "glass" &&
+    blurCapable &&
+    effectiveGlassMode !== "none";
   const frosted = effectiveMaterial === "frosted" && !reduceTransparency;
   const frostedBlur = frosted && blurCapable;
   const clear = effectiveMaterial === "clear" && !reduceTransparency;
@@ -157,9 +152,11 @@ export function GlassContainer({
     ? isDark
       ? "#111928"
       : "#FFFFFF"
-    : isDark
-      ? "rgba(17,25,40,0.78)"
-      : "rgba(255,255,255,0.92)";
+    : effectiveMaterial === "flat" && !useLegacyBackdrop && !overlayClassName
+      ? resolveSurfaceColor(prismScheme, raisedLevel)
+      : isDark
+        ? "rgba(17,25,40,0.78)"
+        : "rgba(255,255,255,0.92)";
 
   const blurRadius =
     intensity == null
@@ -280,7 +277,10 @@ export function GlassContainer({
       accentRgb={profile.accentRgb}
       reflectionRgb={profile.reflectionRgb}
       refractionStrength={frosted ? 0 : (refraction ?? depth.refraction)}
-      dispersion={frosted ? 0 : profile.dispersion}
+      dispersion={
+        frosted || effectiveGlassMode === "standard" ? 0 : profile.dispersion
+      }
+      qualityTier={effectiveGlassMode}
       saturation={profile.saturation}
       rimStrength={rimStrength}
       reflectionStrength={reflectionStrength}
@@ -308,6 +308,20 @@ export function GlassContainer({
     ? Math.min(0.98, Math.max(0.55, edge * 3.8))
     : Math.min(0.95, edge * (darkGlass ? 3.8 : 4.8));
   const innerRadius = Math.max(0, radius - 1);
+
+  if (prismPreset) {
+    return (
+      <PrismLiquidGlass
+        preset={prismPreset}
+        radius={radius}
+        mode={glassMode}
+        style={style}
+        {...rest}
+      >
+        {children}
+      </PrismLiquidGlass>
+    );
+  }
 
   return (
     <RNView

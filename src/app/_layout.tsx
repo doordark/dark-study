@@ -1,7 +1,7 @@
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { colorScheme as appColorScheme, useColorScheme } from "nativewind";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, AppState, Platform, Pressable, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { enableFreeze } from "react-native-screens";
@@ -25,6 +25,7 @@ import { WebdavAutoSync } from "@/components/WebdavAutoSync";
 import { WhalePet } from "@/components/WhalePet";
 import type { WhaleWaveRequest } from "@/components/WhaleSummonFX";
 import { useSettings } from "@/store/useSettings";
+import { PrismThemeProvider, ThemeCrossFade } from "@/theme/PrismThemeProvider";
 import { LazyBoundary, lazyNamed } from "@/utils/lazyModule";
 import "@/global.css";
 
@@ -164,12 +165,32 @@ function WhaleWaveCoordinator() {
 export default function RootLayout() {
   const { colorScheme } = useColorScheme();
   const appearance = useSettings((s) => s.appearance);
+  const pureBlack = useSettings((s) => s.pureBlack);
+  const primaryColor = useSettings((s) => s.primaryColor);
   const isDark = colorScheme !== "light";
   const dataRevision = useDataSession(s => s.revision);
   const restoring = useDataSession(s => s.restoring);
   const [bootReady, setBootReady] = useState(false);
   const [bootError, setBootError] = useState('');
   const [retry, setRetry] = useState(0);
+
+  const navTheme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    const background = isDark
+      ? pureBlack
+        ? "#000000"
+        : "#0F1014"
+      : "#EFEFF4";
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: primaryColor,
+        background,
+        card: isDark ? (pureBlack ? "#121214" : "#222328") : "#FAFAFA",
+      },
+    };
+  }, [isDark, pureBlack, primaryColor]);
   useEffect(() => {
     let mounted = true;
     void withPendingWritesSuspended(async () => {
@@ -208,58 +229,52 @@ export default function RootLayout() {
     appColorScheme.set(appearance);
   }, [appearance]);
 
-  if (!bootReady) return <GestureHandlerRootView style={{ flex: 1 }}><View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: isDark ? '#111928' : '#FFFFFF', gap: 16 }}>
-    {bootError ? <><Text style={{ color: isDark ? '#E2E8F0' : '#334155' }}>{bootError}</Text><Pressable onPress={() => { setBootError(''); setRetry(value => value + 1); }}><Text style={{ color: '#0EA5E9' }}>重试恢复原数据</Text></Pressable></> : <ActivityIndicator color="#38BDF8" />}
+  if (!bootReady) return <GestureHandlerRootView style={{ flex: 1 }}><View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: isDark ? (pureBlack ? '#000000' : '#0F1014') : '#EFEFF4', gap: 16 }}>
+    {bootError ? <><Text style={{ color: isDark ? '#F5F5F7' : '#1C1C1E' }}>{bootError}</Text><Pressable onPress={() => { setBootError(''); setRetry(value => value + 1); }}><Text style={{ color: primaryColor }}>重试恢复原数据</Text></Pressable></> : <ActivityIndicator color={primaryColor} />}
   </View></GestureHandlerRootView>;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider value={isDark ? DarkTheme : DefaultTheme}>
-        <AppErrorBoundary isDark={isDark} onGoHome={() => router.replace("/")}>
-          <Stack
-            key={`navigation-${dataRevision}`}
-            screenOptions={{
-              headerShown: false,
-              animation: "slide_from_bottom",
-              contentStyle: { backgroundColor: "transparent" },
-            }}
-          >
-            <Stack.Screen name="index" />
-            <Stack.Screen name="import" options={{ presentation: "modal" }} />
-            <Stack.Screen
-              name="assistant"
-              options={{
-                animation: "fade",
-                animationDuration: 180,
+      <ThemeProvider value={navTheme}>
+        <PrismThemeProvider>
+          <AppErrorBoundary isDark={isDark} onGoHome={() => router.replace("/")}>
+            <Stack
+              key={`navigation-${dataRevision}`}
+              screenOptions={{
+                headerShown: false,
+                animation: "slide_from_bottom",
+                contentStyle: { backgroundColor: "transparent" },
               }}
-            />
-            <Stack.Screen name="grades" options={{ presentation: "modal" }} />
-            <Stack.Screen name="settings" options={{ presentation: "modal" }} />
-            <Stack.Screen name="settings/[category]" options={{ animation: "slide_from_right" }} />
-            <Stack.Screen name="whale-settings" options={{ presentation: "modal" }} />
-            <Stack.Screen
-              name="farm"
-              options={{
-                presentation: "fullScreenModal",
-                animation: "none",
-                contentStyle: { backgroundColor: "#081224" },
-              }}
-            />
-          </Stack>
-        </AppErrorBoundary>
-        {/* 全局导入任务悬浮层：分析进度弹窗 / 可拖动进度球，退出导入页后任务继续 */}
-        <CourseReminderSync />
-        <CourseWidgetSync />
-        <WebdavAutoSync />
-        <ImportTaskOverlay />
-        {/* 大肥鱼进退场与主题切换径向扩散波纹层（精确锚定底部中央按钮） */}
-        <WhaleWaveCoordinator />
-        {/* 大肥鱼桌宠：从对话里叫出来后常驻在所有页面之上 */}
-        <WhalePet key={`pet-${dataRevision}`} />
-        {restoring ? <View style={{ position: 'absolute', inset: 0, backgroundColor: isDark ? '#111928EE' : '#FFFFFFEE', justifyContent: 'center', alignItems: 'center', gap: 14 }}>
-          <ActivityIndicator color="#38BDF8" /><Text style={{ color: isDark ? '#E2E8F0' : '#334155' }}>正在恢复数据…</Text>
-        </View> : null}
-        <StatusBar style={isDark ? "light" : "dark"} />
+            >
+              <Stack.Screen name="(tabs)" options={{ animation: "none" }} />
+              <Stack.Screen name="import" options={{ presentation: "modal" }} />
+              <Stack.Screen name="settings/[category]" options={{ animation: "slide_from_right" }} />
+              <Stack.Screen name="whale-settings" options={{ presentation: "modal" }} />
+              <Stack.Screen
+                name="farm"
+                options={{
+                  presentation: "fullScreenModal",
+                  animation: "none",
+                  contentStyle: { backgroundColor: "#081224" },
+                }}
+              />
+            </Stack>
+          </AppErrorBoundary>
+          {/* 全局导入任务悬浮层：分析进度弹窗 / 可拖动进度球，退出导入页后任务继续 */}
+          <CourseReminderSync />
+          <CourseWidgetSync />
+          <WebdavAutoSync />
+          <ImportTaskOverlay />
+          {/* 大肥鱼进退场与主题切换径向扩散波纹层（精确锚定底部中央按钮） */}
+          <WhaleWaveCoordinator />
+          {/* 大肥鱼桌宠：从对话里叫出来后常驻在所有页面之上 */}
+          <WhalePet key={`pet-${dataRevision}`} />
+          <ThemeCrossFade />
+          {restoring ? <View style={{ position: 'absolute', inset: 0, backgroundColor: isDark ? (pureBlack ? '#000000EE' : '#0F1014EE') : '#EFEFF4EE', justifyContent: 'center', alignItems: 'center', gap: 14 }}>
+            <ActivityIndicator color={primaryColor} /><Text style={{ color: isDark ? '#F5F5F7' : '#1C1C1E' }}>正在恢复数据…</Text>
+          </View> : null}
+          <StatusBar style={isDark ? "light" : "dark"} />
+        </PrismThemeProvider>
       </ThemeProvider>
     </GestureHandlerRootView>
   );

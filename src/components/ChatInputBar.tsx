@@ -11,11 +11,11 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useColorScheme } from "nativewind";
 
 import { GlassContainer } from "@/components/GlassContainer";
-import { resolveGlassOpticalProfile } from "@/constants/glassThemes";
-import { useSettings } from "@/store/useSettings";
+import { rgba, shiftColorTone } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 
 export interface ChatInputBarProps {
   value: string;
@@ -52,12 +52,10 @@ export function ChatInputBar({
   compact = false,
   onFocusChange,
 }: ChatInputBarProps) {
-  const { colorScheme } = useColorScheme();
-  const isDark = colorScheme !== "light";
+  const { isDark, colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const inputFontSize = useScaledFont(compact ? 12.5 : 14);
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
-  const backgroundTint = useSettings((s) => s.backgroundTint);
-  const hasWallpaper = useSettings((s) => !!s.backgroundImage);
   const [focused, setFocused] = useState(false);
 
   const btnScale = useSharedValue(1);
@@ -86,18 +84,12 @@ export function ChatInputBar({
   const actionDisabled = !canSend && !isStopping;
   const padBottom = bottomInset ?? Math.max(insets.bottom, 10);
 
-  const profile = resolveGlassOpticalProfile(backgroundTint, isDark, hasWallpaper);
-  const accentRgb = profile.accentRgb;
-  const accentRgba = (alpha: number) =>
-    `rgba(${Math.round(accentRgb[0] * 255)},${Math.round(accentRgb[1] * 255)},${Math.round(accentRgb[2] * 255)},${alpha})`;
-
-  const sendGradient: readonly [string, string] = whaleTheme
-    ? isDark
-      ? ["#38BDF8", "#6366F1"]
-      : ["#0EA5E9", "#4F8EF7"]
-    : isDark
-      ? ["#38BDF8", "#0284C7"]
-      : ["#0EA5E9", "#0284C7"];
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const sendGradient: readonly [string, string] = [
+    colorScheme.primary,
+    shiftColorTone(colorScheme.primary, isDark ? -6 : 6),
+  ];
 
   const btnAnimStyle = useAnimatedStyle(() => ({
     transform: [{ scale: btnScale.value }],
@@ -141,34 +133,26 @@ export function ChatInputBar({
         style={{
           width: compact ? 32 : 38,
           height: compact ? 32 : 38,
-          borderRadius: compact ? 16 : 19,
+          borderRadius: AppCorner.full,
           overflow: "hidden",
           alignItems: "center",
           justifyContent: "center",
           backgroundColor: isStopping
-            ? isDark
-              ? "rgba(251,113,133,0.22)"
-              : "rgba(244,63,94,0.14)"
+            ? rgba(colorScheme.destructive, 0.16)
             : canSend
-              ? "transparent"
-              : isDark
-                ? "rgba(255,255,255,0.08)"
-                : "rgba(148,163,184,0.18)",
-          borderWidth: isStopping ? 1 : canSend ? 0.75 : 0,
+              ? colorScheme.primary
+              : rgba(colorScheme.onSurface, 0.08),
+          borderWidth: isStopping ? 1 : canSend && useLegacyBackdrop ? 0.75 : 0,
           borderColor: isStopping
-            ? isDark
-              ? "rgba(251,113,133,0.45)"
-              : "rgba(244,63,94,0.34)"
-            : "rgba(255,255,255,0.32)",
+            ? rgba(colorScheme.destructive, 0.42)
+            : rgba(colorScheme.onPrimary, 0.28),
           boxShadow: canSend
             ? [
                 {
                   offsetX: 0,
                   offsetY: 3,
                   blurRadius: 10,
-                  color: whaleTheme
-                    ? "rgba(56,189,248,0.38)"
-                    : "rgba(14,165,233,0.32)",
+                  color: rgba(colorScheme.primary, 0.34),
                 },
               ]
             : undefined,
@@ -189,15 +173,19 @@ export function ChatInputBar({
           <Ionicons
             name="stop"
             size={compact ? 13 : 15}
-            color={isDark ? "#FDA4AF" : "#E11D48"}
+            color={colorScheme.destructive}
           />
         ) : busy ? (
-          <ActivityIndicator size="small" color={isDark ? "#7DD3FC" : "#0284C7"} />
+          <ActivityIndicator size="small" color={colorScheme.primary} />
         ) : (
           <Ionicons
             name="arrow-up"
             size={compact ? 16 : 18}
-            color={canSend ? "#FFFFFF" : isDark ? "#64748B" : "#94A3B8"}
+            color={
+              canSend
+                ? colorScheme.onPrimary
+                : rgba(colorScheme.onSurfaceVariant, 0.6)
+            }
           />
         )}
       </Pressable>
@@ -211,9 +199,7 @@ export function ChatInputBar({
       onFocus={handleFocus}
       onBlur={handleBlur}
       placeholder={placeholder}
-      placeholderTextColor={
-        isDark ? "rgba(186,214,242,0.46)" : "rgba(71,85,105,0.52)"
-      }
+      placeholderTextColor={rgba(colorScheme.onSurfaceVariant, 0.62)}
       onSubmitEditing={onSend}
       returnKeyType="send"
       editable={!busy}
@@ -221,9 +207,9 @@ export function ChatInputBar({
         flex: 1,
         paddingVertical: compact ? 7 : 10,
         paddingRight: 8,
-        fontSize: compact ? 12.5 : 14,
-        lineHeight: compact ? 17 : 20,
-        color: isDark ? "#F1F5F9" : "#0F172A",
+        fontSize: inputFontSize,
+        lineHeight: Math.round(inputFontSize * 1.42),
+        color: colorScheme.onSurface,
       }}
     />
   );
@@ -243,22 +229,16 @@ export function ChatInputBar({
               flexDirection: "row",
               alignItems: "center",
               minHeight: 42,
-              borderRadius: 21,
+              borderRadius: AppCorner.full,
               borderCurve: "continuous",
               paddingLeft: 13,
               paddingRight: 5,
               overflow: "hidden",
-              backgroundColor: isDark
-                ? "rgba(255,255,255,0.075)"
-                : "rgba(255,255,255,0.82)",
-              borderWidth: 1,
+              backgroundColor: blockSurface,
+              borderWidth: focused ? 1 : useLegacyBackdrop ? 1 : 0,
               borderColor: focused
-                ? whaleTheme
-                  ? "rgba(125,211,252,0.58)"
-                  : accentRgba(0.55)
-                : isDark
-                  ? "rgba(186,230,253,0.18)"
-                  : "rgba(148,163,184,0.28)",
+                ? colorScheme.primary
+                : rgba(colorScheme.outlineVariant, 0.36),
             },
             capsuleAnimStyle,
           ]}
@@ -280,9 +260,9 @@ export function ChatInputBar({
     >
       <Animated.View style={capsuleAnimStyle}>
         <GlassContainer
-          radius={28}
+          radius={AppCorner.xxl}
           variant="floating"
-          borderOpacity={focused ? 0.34 : 0.22}
+          borderOpacity={focused ? 0.34 : useLegacyBackdrop ? 0.22 : 0}
           highlight
           style={{
             flexDirection: "row",
@@ -290,58 +270,52 @@ export function ChatInputBar({
             minHeight: 50,
             paddingLeft: 16,
             paddingRight: 6,
-            borderWidth: focused ? 1.2 : 1,
+            borderWidth: focused ? 1.2 : useLegacyBackdrop ? 1 : 0,
             borderColor: focused
-              ? whaleTheme
-                ? isDark
-                  ? "rgba(125,211,252,0.56)"
-                  : "rgba(56,189,248,0.55)"
-                : accentRgba(0.52)
-              : whaleTheme
-                ? isDark
-                  ? "rgba(147,197,253,0.28)"
-                  : "rgba(125,211,252,0.46)"
-                : isDark
-                  ? "rgba(255,255,255,0.14)"
-                  : "rgba(148,163,184,0.26)",
+              ? colorScheme.primary
+              : rgba(colorScheme.outlineVariant, 0.4),
           }}
         >
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              inset: 0,
-              backgroundColor: whaleTheme
-                ? isDark
-                  ? "rgba(15,32,58,0.34)"
-                  : "rgba(255,255,255,0.48)"
-                : isDark
-                  ? "rgba(15,23,42,0.28)"
-                  : "rgba(255,255,255,0.42)",
-            }}
-          />
+          {useLegacyBackdrop ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                inset: 0,
+                backgroundColor: isDark
+                  ? rgba(colorScheme.surfaceContainer, 0.36)
+                  : rgba(colorScheme.surfaceBright, 0.48),
+              }}
+            />
+          ) : (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                inset: 0,
+                backgroundColor: cardSurface,
+              }}
+            />
+          )}
           {whaleTheme ? (
             <View
               style={{
                 width: 26,
                 height: 26,
-                borderRadius: 13,
+                borderRadius: AppCorner.full,
                 marginRight: 8,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: focused
-                  ? isDark
-                    ? "rgba(56,189,248,0.24)"
-                    : "rgba(14,165,233,0.16)"
-                  : isDark
-                    ? "rgba(125,211,252,0.12)"
-                    : "rgba(14,165,233,0.09)",
+                backgroundColor: rgba(
+                  colorScheme.primary,
+                  focused ? 0.22 : 0.12,
+                ),
               }}
             >
               <Ionicons
                 name="sparkles"
                 size={13}
-                color={focused ? "#38BDF8" : isDark ? "#7DD3FC" : "#0284C7"}
+                color={colorScheme.primary}
               />
             </View>
           ) : null}

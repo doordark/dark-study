@@ -1,27 +1,23 @@
 import { useMemo, useState } from "react";
 import {
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
 
+import { PrismButton, PrismCard, PrismSheet } from "@/components/prism";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule } from "@/store/useStore";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { GradeRecord, GradeRule, GradeType } from "@/types";
 import { projectGrades, type ProjectionCourse } from "@/utils/gradeProjection";
 import { formatGpa, getGpaScaleMeta } from "@/utils/grades";
-
-const field =
-  "min-h-11 rounded-xl bg-slate-400/10 px-3 text-sm text-slate-900 dark:text-white";
-const caption = "text-xs text-slate-600 dark:text-slate-300";
-const button = "rounded-xl bg-sky-400/15 px-3 py-2";
-const action = "text-xs font-semibold text-sky-700 dark:text-sky-300";
 
 export function GradeProjection({
   grades,
@@ -36,6 +32,11 @@ export function GradeProjection({
   scope: string;
   onClose: () => void;
 }) {
+  const { isDark, colorScheme } = usePrismTheme();
+  const captionSize = useScaledFont(12);
+  const inputSize = useScaledFont(14);
+  const summaryTitleSize = useScaledFont(15);
+
   const gpaScale = useSettings((s) => s.gpaScale);
   const scaleMeta = getGpaScaleMeta(gpaScale);
   const activeSchedule = useActiveSchedule();
@@ -106,226 +107,487 @@ export function GradeProjection({
     setSolveFor(null);
   };
 
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const fieldStyle = [
+    styles.fieldInput,
+    {
+      fontSize: inputSize,
+      backgroundColor: blockSurface,
+      color: colorScheme.onSurface,
+    },
+  ];
+
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1 items-center justify-center bg-black/50 px-5"
-      >
-        <View className="max-h-[88%] w-full max-w-[560px] gap-3 rounded-3xl bg-white p-5 dark:bg-slate-900">
-          <View className="flex-row items-center justify-between gap-2">
-            <Text
-              accessibilityRole="header"
-              className="text-lg font-bold text-slate-900 dark:text-white"
-            >
-              绩点目标试算
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={importFromSchedule}
-              className={button}
-            >
-              <Text className={action}>从当前课表带入</Text>
-            </Pressable>
-          </View>
-          <ScrollView
-            style={{ flexShrink: 1, flexGrow: 0 }}
-            keyboardShouldPersistTaps="handled"
+    <PrismSheet
+      visible
+      onClose={onClose}
+      title="绩点目标试算"
+      maxHeightRatio={0.9}
+    >
+      <View style={styles.body}>
+        <View style={styles.subHeaderRow}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.scopeText,
+              { fontSize: captionSize, color: colorScheme.onSurfaceVariant },
+            ]}
           >
-            <View className="gap-3">
-              <Text className={caption}>
-                {scope} · {rule?.name ?? "默认规则"} · {scaleMeta.label}
-              </Text>
-              <View className="gap-1">
-                <Text className={caption}>
-                  目标绩点（可选，0 ~ {scaleMeta.maxGpa}）
-                </Text>
-                <TextInput
-                  accessibilityLabel="目标绩点"
-                  placeholder="例如 3.50"
-                  placeholderTextColor="#64748B"
-                  value={goal}
-                  onChangeText={setGoal}
-                  keyboardType="decimal-pad"
-                  maxLength={5}
-                  className={field}
-                />
-              </View>
-              {courses.map((course, index) => {
-                const details = prepared[index];
-                const isSolvedTarget = solveFor === course.id;
-                const displayName = course.name || `课程 ${index + 1}`;
-                return (
-                  <View
-                    key={course.id}
-                    className="gap-2 rounded-2xl border border-slate-400/20 p-3"
-                  >
-                    <View className="flex-row items-center gap-2">
-                      <Text
-                        numberOfLines={1}
-                        className="flex-1 font-semibold text-slate-800 dark:text-white"
-                      >
-                        {displayName}
-                      </Text>
-                      {!details.excluded ? (
-                        <Pressable
-                          accessibilityRole="radio"
-                          accessibilityState={{ checked: isSolvedTarget }}
-                          onPress={() =>
-                            setSolveFor(isSolvedTarget ? null : course.id)
-                          }
-                          className={button}
-                        >
-                          <Text className={action}>
-                            {isSolvedTarget ? "✓ 反推这门" : "反推这门"}
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                      {courses.length > 1 ? (
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`移除试算课程 ${displayName}`}
-                          onPress={() => {
-                            setCourses((previous) =>
-                              previous.filter((row) => row.id !== course.id),
-                            );
-                            if (isSolvedTarget) setSolveFor(null);
-                          }}
-                          className="rounded-xl px-2 py-2"
-                        >
-                          <Text className={caption}>移除</Text>
-                        </Pressable>
-                      ) : null}
-                    </View>
-                    <View className="flex-row gap-2">
-                      <View className="flex-1 gap-1">
-                        <Text className={caption}>学分</Text>
-                        <TextInput
-                          accessibilityLabel={`${displayName} 学分`}
-                          value={course.credit}
-                          onChangeText={(credit) =>
-                            edit(course.id, { credit })
-                          }
-                          keyboardType="decimal-pad"
-                          maxLength={8}
-                          className={field}
-                        />
-                      </View>
-                      <View className="flex-1 gap-1">
-                        <Text className={caption}>
-                          {isSolvedTarget ? "预计成绩（反推项）" : "预计成绩"}
-                        </Text>
-                        <TextInput
-                          accessibilityLabel={`${displayName} 预计成绩`}
-                          value={course.score}
-                          onChangeText={(score) => edit(course.id, { score })}
-                          placeholder={
-                            isSolvedTarget ? "留空即可反推" : "85 或 A"
-                          }
-                          placeholderTextColor="#64748B"
-                          maxLength={12}
-                          className={`${field} ${isSolvedTarget ? "opacity-60" : ""}`}
-                        />
-                      </View>
-                    </View>
-                    <View className="flex-row flex-wrap gap-2">
-                      {types.map((item) => (
-                        <Pressable
-                          key={item.id}
-                          accessibilityRole="radio"
-                          accessibilityState={{
-                            checked: course.type === item.id,
-                          }}
-                          onPress={() => edit(course.id, { type: item.id })}
-                          className={`rounded-xl px-2.5 py-1.5 ${
-                            course.type === item.id
-                              ? "bg-sky-400/25"
-                              : "bg-slate-400/10"
-                          }`}
-                        >
-                          <Text className={caption}>{item.name}</Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                    {details.excluded ? (
-                      <Text className={caption}>当前规则排除了这类课程。</Text>
-                    ) : !details.validCredit ||
-                      (!isSolvedTarget &&
-                        course.score.trim() &&
-                        details.row.gpa === null) ? (
-                      <Text className="text-xs text-rose-600 dark:text-rose-300">
-                        请填写有效学分和成绩。
-                      </Text>
-                    ) : null}
-                  </View>
-                );
-              })}
-              {courses.length < 20 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() =>
-                    setCourses((previous) => [
-                      ...previous,
-                      {
-                        id: Math.max(...previous.map((row) => row.id)) + 1,
-                        credit: "3",
-                        score: "",
-                        type: defaultType,
-                      },
-                    ])
-                  }
-                  className={`${button} self-start`}
-                >
-                  <Text className={action}>＋ 添加试算课程</Text>
-                </Pressable>
-              ) : null}
-              <View className="gap-2 rounded-2xl bg-sky-400/10 p-3">
-                <Text className="font-bold text-sky-800 dark:text-sky-200">
-                  当前 {formatGpa(actual.value)} → 预计{" "}
-                  {formatGpa(projection?.value)}
-                </Text>
-                {delta !== null ? (
-                  <Text className={caption}>
-                    预计变化 {delta >= 0 ? "+" : ""}
-                    {delta.toFixed(2)}
-                  </Text>
-                ) : null}
-                {validGoal && projection?.value != null ? (
-                  <Text className={caption}>
-                    {targetMet ? "预计达到目标" : "预计未达到目标"}
-                  </Text>
-                ) : null}
-                {selectedIndex >= 0 ? (
-                  <Text className="text-sm font-semibold text-sky-800 dark:text-sky-200">
-                    {requiredScore === null
-                      ? `${courses[selectedIndex].name || `课程 ${selectedIndex + 1}`} 即使拿 100 分也达不到目标。`
-                      : requiredScore !== undefined
-                        ? `${courses[selectedIndex].name || `课程 ${selectedIndex + 1}`} 至少需要 ${requiredScore} 分（${scaleMeta.shortLabel}，百分制整数）。`
-                        : "填写目标、这门课的学分和其他计入课程的预计成绩后，即可反推。"}
-                  </Text>
-                ) : null}
-                {goal.trim() && !validGoal ? (
-                  <Text className="text-xs text-rose-600 dark:text-rose-300">
-                    目标绩点需在 0 到 {scaleMeta.maxGpa} 之间。
-                  </Text>
-                ) : null}
-                {actual.missingCredit || actual.missing ? (
-                  <Text className={caption}>
-                    缺学分或绩点的正式成绩沿用当前统计规则处理。
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-          </ScrollView>
-          <Pressable
-            accessibilityRole="button"
-            onPress={onClose}
-            className="self-end rounded-xl bg-sky-600 px-4 py-2"
-          >
-            <Text className="font-bold text-white">关闭试算</Text>
-          </Pressable>
+            {scope} · {rule?.name ?? "默认规则"} · {scaleMeta.label}
+          </Text>
+          <PrismButton
+            label="从当前课表带入"
+            variant="tonal"
+            size="compact"
+            tintColor={colorScheme.primary}
+            onPress={importFromSchedule}
+          />
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+
+        <ScrollView
+          style={styles.scrollArea}
+          contentContainerStyle={styles.scrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.goalBlock}>
+            <Text
+              style={[
+                styles.captionText,
+                { fontSize: captionSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              目标绩点（可选，0 ~ {scaleMeta.maxGpa}）
+            </Text>
+            <TextInput
+              accessibilityLabel="目标绩点"
+              placeholder="例如 3.50"
+              placeholderTextColor={colorScheme.onSurfaceVariant}
+              value={goal}
+              onChangeText={setGoal}
+              keyboardType="decimal-pad"
+              maxLength={5}
+              style={[
+                styles.fieldInput,
+                {
+                  fontSize: inputSize,
+                  backgroundColor: cardSurface,
+                  color: colorScheme.onSurface,
+                },
+              ]}
+            />
+          </View>
+
+          {courses.map((course, index) => {
+            const details = prepared[index];
+            const isSolvedTarget = solveFor === course.id;
+            const displayName = course.name || `课程 ${index + 1}`;
+            return (
+              <PrismCard
+                key={course.id}
+                radius={AppCorner.md}
+                padding={12}
+                contentStyle={styles.courseCardInner}
+              >
+                <View style={styles.courseHeaderRow}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.courseTitle,
+                      { color: colorScheme.onSurface },
+                    ]}
+                  >
+                    {displayName}
+                  </Text>
+                  {!details.excluded ? (
+                    <Pressable
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: isSolvedTarget }}
+                      onPress={() =>
+                        setSolveFor(isSolvedTarget ? null : course.id)
+                      }
+                      style={[
+                        styles.solveBtn,
+                        {
+                          backgroundColor: isSolvedTarget
+                            ? colorScheme.primary
+                            : rgba(colorScheme.primary, isDark ? 0.2 : 0.12),
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.solveBtnText,
+                          {
+                            color: isSolvedTarget
+                              ? colorScheme.onPrimary
+                              : colorScheme.primary,
+                          },
+                        ]}
+                      >
+                        {isSolvedTarget ? "✓ 反推这门" : "反推这门"}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  {courses.length > 1 ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`移除试算课程 ${displayName}`}
+                      onPress={() => {
+                        setCourses((previous) =>
+                          previous.filter((row) => row.id !== course.id),
+                        );
+                        if (isSolvedTarget) setSolveFor(null);
+                      }}
+                      style={styles.removeBtn}
+                    >
+                      <Text
+                        style={[
+                          styles.removeBtnText,
+                          { color: colorScheme.onSurfaceVariant },
+                        ]}
+                      >
+                        移除
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+
+                <View style={styles.inputsRow}>
+                  <View style={styles.flexOneGap}>
+                    <Text
+                      style={[
+                        styles.captionText,
+                        {
+                          fontSize: captionSize,
+                          color: colorScheme.onSurfaceVariant,
+                        },
+                      ]}
+                    >
+                      学分
+                    </Text>
+                    <TextInput
+                      accessibilityLabel={`${displayName} 学分`}
+                      value={course.credit}
+                      onChangeText={(credit) => edit(course.id, { credit })}
+                      keyboardType="decimal-pad"
+                      maxLength={8}
+                      style={fieldStyle}
+                    />
+                  </View>
+                  <View style={styles.flexOneGap}>
+                    <Text
+                      style={[
+                        styles.captionText,
+                        {
+                          fontSize: captionSize,
+                          color: colorScheme.onSurfaceVariant,
+                        },
+                      ]}
+                    >
+                      {isSolvedTarget ? "预计成绩（反推项）" : "预计成绩"}
+                    </Text>
+                    <TextInput
+                      accessibilityLabel={`${displayName} 预计成绩`}
+                      value={course.score}
+                      onChangeText={(score) => edit(course.id, { score })}
+                      placeholder={isSolvedTarget ? "留空即可反推" : "85 或 A"}
+                      placeholderTextColor={colorScheme.onSurfaceVariant}
+                      maxLength={12}
+                      style={[
+                        ...fieldStyle,
+                        isSolvedTarget ? styles.solvedDim : null,
+                      ]}
+                    />
+                  </View>
+                </View>
+
+                <View style={styles.typesRow}>
+                  {types.map((item) => {
+                    const on = course.type === item.id;
+                    return (
+                      <Pressable
+                        key={item.id}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: on }}
+                        onPress={() => edit(course.id, { type: item.id })}
+                        style={[
+                          styles.typePill,
+                          {
+                            backgroundColor: on
+                              ? colorScheme.primary
+                              : blockSurface,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.typePillText,
+                            {
+                              color: on
+                                ? colorScheme.onPrimary
+                                : colorScheme.onSurfaceVariant,
+                            },
+                          ]}
+                        >
+                          {item.name}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+
+                {details.excluded ? (
+                  <Text
+                    style={[
+                      styles.captionText,
+                      {
+                        fontSize: captionSize,
+                        color: colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    当前规则排除了这类课程。
+                  </Text>
+                ) : !details.validCredit ||
+                  (!isSolvedTarget &&
+                    course.score.trim() &&
+                    details.row.gpa === null) ? (
+                  <Text
+                    style={[
+                      styles.errorText,
+                      { color: colorScheme.destructive },
+                    ]}
+                  >
+                    请填写有效学分和成绩。
+                  </Text>
+                ) : null}
+              </PrismCard>
+            );
+          })}
+
+          {courses.length < 20 ? (
+            <PrismButton
+              label="＋ 添加试算课程"
+              variant="tonal"
+              size="section"
+              tintColor={colorScheme.primary}
+              onPress={() =>
+                setCourses((previous) => [
+                  ...previous,
+                  {
+                    id: Math.max(...previous.map((row) => row.id)) + 1,
+                    credit: "3",
+                    score: "",
+                    type: defaultType,
+                  },
+                ])
+              }
+            />
+          ) : null}
+
+          <PrismCard
+            radius={AppCorner.md}
+            padding={14}
+            fill={rgba(colorScheme.primary, isDark ? 0.16 : 0.1)}
+            contentStyle={styles.summaryInner}
+          >
+            <Text
+              style={[
+                styles.summaryHeadline,
+                { fontSize: summaryTitleSize, color: colorScheme.onSurface },
+              ]}
+            >
+              当前 {formatGpa(actual.value)} → 预计{" "}
+              {formatGpa(projection?.value)}
+            </Text>
+            {delta !== null ? (
+              <Text
+                style={[
+                  styles.captionText,
+                  {
+                    fontSize: captionSize,
+                    color:
+                      delta >= 0
+                        ? colorScheme.success
+                        : colorScheme.warning,
+                  },
+                ]}
+              >
+                预计变化 {delta >= 0 ? "+" : ""}
+                {delta.toFixed(2)}
+              </Text>
+            ) : null}
+            {validGoal && projection?.value != null ? (
+              <Text
+                style={[
+                  styles.captionText,
+                  {
+                    fontSize: captionSize,
+                    color: targetMet
+                      ? colorScheme.success
+                      : colorScheme.onSurfaceVariant,
+                  },
+                ]}
+              >
+                {targetMet ? "预计达到目标" : "预计未达到目标"}
+              </Text>
+            ) : null}
+            {selectedIndex >= 0 ? (
+              <Text
+                style={[
+                  styles.requiredScoreText,
+                  { color: colorScheme.primary },
+                ]}
+              >
+                {requiredScore === null
+                  ? `${courses[selectedIndex].name || `课程 ${selectedIndex + 1}`} 即使拿 100 分也达不到目标。`
+                  : requiredScore !== undefined
+                    ? `${courses[selectedIndex].name || `课程 ${selectedIndex + 1}`} 至少需要 ${requiredScore} 分（${scaleMeta.shortLabel}，百分制整数）。`
+                    : "填写目标、这门课的学分和其他计入课程的预计成绩后，即可反推。"}
+              </Text>
+            ) : null}
+            {goal.trim() && !validGoal ? (
+              <Text
+                style={[styles.errorText, { color: colorScheme.destructive }]}
+              >
+                目标绩点需在 0 到 {scaleMeta.maxGpa} 之间。
+              </Text>
+            ) : null}
+            {actual.missingCredit || actual.missing ? (
+              <Text
+                style={[
+                  styles.captionText,
+                  {
+                    fontSize: captionSize,
+                    color: colorScheme.onSurfaceVariant,
+                  },
+                ]}
+              >
+                缺学分或绩点的正式成绩沿用当前统计规则处理。
+              </Text>
+            ) : null}
+          </PrismCard>
+        </ScrollView>
+
+        <View style={styles.footer}>
+          <PrismButton
+            label="关闭试算"
+            variant="filled"
+            size="md"
+            fullWidth
+            onPress={onClose}
+          />
+        </View>
+      </View>
+    </PrismSheet>
   );
 }
+
+const styles = StyleSheet.create({
+  body: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  subHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    marginBottom: 10,
+  },
+  scopeText: {
+    flex: 1,
+  },
+  scrollArea: {
+    maxHeight: 440,
+  },
+  scrollContent: {
+    gap: 12,
+    paddingBottom: 8,
+  },
+  goalBlock: {
+    gap: 6,
+  },
+  captionText: {
+    fontWeight: "500",
+  },
+  fieldInput: {
+    minHeight: 44,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  courseCardInner: {
+    gap: 8,
+  },
+  courseHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  courseTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  solveBtn: {
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  solveBtnText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  removeBtn: {
+    paddingHorizontal: 6,
+    paddingVertical: 6,
+  },
+  removeBtnText: {
+    fontSize: 12,
+  },
+  inputsRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  flexOneGap: {
+    flex: 1,
+    gap: 4,
+  },
+  solvedDim: {
+    opacity: 0.6,
+  },
+  typesRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  typePill: {
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  typePillText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  errorText: {
+    fontSize: 12,
+  },
+  summaryInner: {
+    gap: 6,
+  },
+  summaryHeadline: {
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  requiredScoreText: {
+    fontSize: 13.5,
+    fontWeight: "600",
+  },
+  footer: {
+    marginTop: 12,
+  },
+});

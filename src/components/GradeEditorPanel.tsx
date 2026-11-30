@@ -1,27 +1,22 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Alert,
-  Keyboard,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
   type ScrollViewInstance,
 } from "react-native";
-import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
 
-import {
-  GlassContainer,
-  GlassTargetProvider,
-} from "@/components/GlassContainer";
+import { PrismButton, PrismCard, PrismSheet } from "@/components/prism";
 import { useSettings } from "@/store/useSettings";
 import { useStore } from "@/store/useStore";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type {
   GradeRecord,
   GradeRetakePolicy,
@@ -64,41 +59,36 @@ function Field({
   onChange: (v: string) => void;
   keyboardType?: "default" | "decimal-pad" | "number-pad";
 }) {
+  const { colorScheme } = usePrismTheme();
+  const labelSize = useScaledFont(11.5);
+  const inputSize = useScaledFont(14);
+
   return (
-    <View className="mb-3">
-      <Text className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+    <View style={styles.fieldWrap}>
+      <Text
+        style={[
+          styles.fieldLabel,
+          { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+        ]}
+      >
         {label}
       </Text>
       <TextInput
         value={value}
         onChangeText={onChange}
         placeholder={placeholder}
-        placeholderTextColor="rgba(148,163,184,0.7)"
+        placeholderTextColor={colorScheme.onSurfaceVariant}
         keyboardType={keyboardType}
-        className="rounded-2xl border border-white/30 bg-white/50 px-3.5 py-2.5 text-[14px] text-slate-800 dark:border-white/10 dark:bg-white/[0.07] dark:text-slate-100"
+        style={[
+          styles.textInput,
+          {
+            fontSize: inputSize,
+            backgroundColor: resolveSurfaceColor(colorScheme, "block"),
+            color: colorScheme.onSurface,
+          },
+        ]}
       />
     </View>
-  );
-}
-
-function useSheetHeight(ratio: number) {
-  const { height: winH } = useWindowDimensions();
-  const [kbH, setKbH] = useState(0);
-  useEffect(() => {
-    const show = Keyboard.addListener("keyboardDidShow", (e) =>
-      setKbH(e.endCoordinates.height),
-    );
-    const hide = Keyboard.addListener("keyboardDidHide", () => setKbH(0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
-  // Android 开启了 softwareKeyboardLayoutMode: "resize"，窗口高度已收缩，避免二次扣减
-  const effectiveKb = Platform.OS === "ios" ? kbH : 0;
-  return Math.max(
-    300,
-    Math.min(Math.round(winH * ratio), winH - effectiveKb - 16),
   );
 }
 
@@ -124,13 +114,17 @@ export function GradeEditorPanel({
   onSave,
   onDelete,
 }: GradeEditorPanelProps) {
+  const { colorScheme } = usePrismTheme();
+  const labelSize = useScaledFont(11.5);
+  const inputSize = useScaledFont(14);
+  const hintSize = useScaledFont(10.5);
+
   const types = useStore((s) => s.gradeTypes);
   const years = useStore((s) => s.gradeYears);
   const addGradeType = useStore((s) => s.addGradeType);
   const removeGradeType = useStore((s) => s.removeGradeType);
   const gpaScale = useSettings((s) => s.gpaScale);
   const scaleMeta = getGpaScaleMeta(gpaScale);
-  const sheetH = useSheetHeight(0.84);
   const scrollRef = useRef<ScrollViewInstance>(null);
 
   const initialDerived = grade
@@ -286,315 +280,354 @@ export function GradeEditorPanel({
     });
   };
 
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+
   return (
-    <Modal
+    <PrismSheet
       visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
+      onClose={onClose}
+      title={grade ? "编辑成绩" : "添加成绩"}
+      maxHeightRatio={0.88}
     >
-      <GlassTargetProvider>
-        <View className="flex-1 justify-end bg-black/45">
-          <Pressable className="flex-1" onPress={onClose} />
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-          >
-            <Animated.View
-              entering={FadeInDown.springify()}
-              exiting={FadeOutDown}
-            >
-              <GlassContainer
-                variant="sheet"
-                radius={32}
-                borderOpacity={0.3}
-                style={{ height: sheetH, paddingBottom: 16 }}
-              >
-                <ScrollView
-                  ref={scrollRef}
-                  style={{ flex: 1 }}
-                  contentContainerStyle={{ paddingBottom: 12 }}
-                  className="px-5 pt-5"
-                  keyboardShouldPersistTaps="handled"
+      <ScrollView
+        ref={scrollRef}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <Field
+          label="课程名称"
+          value={name}
+          placeholder="如 高等数学"
+          onChange={setName}
+        />
+        <Field
+          label="学分（可留空）"
+          value={credit}
+          placeholder="如 3 或 1.5，识别不到可稍后补填"
+          onChange={setCredit}
+          keyboardType="decimal-pad"
+        />
+
+        <Text
+          style={[
+            styles.fieldLabel,
+            { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+          ]}
+        >
+          分数类型
+        </Text>
+        <PrismCard radius={AppCorner.md} padding={4} style={styles.segmentOuter}>
+          <View style={styles.segmentRow}>
+            {(["numeric", "letter", "text"] as GradeScoreType[]).map((key) => {
+              const on = scoreType === key;
+              return (
+                <Pressable
+                  key={key}
+                  onPress={() => changeScoreType(key)}
+                  style={[
+                    styles.segmentBtn,
+                    on ? { backgroundColor: colorScheme.primary } : null,
+                  ]}
                 >
-                  <View className="mb-4 flex-row items-center justify-between">
-                    <Text className="text-[17px] font-bold text-slate-800 dark:text-white">
-                      {grade ? "编辑成绩" : "添加成绩"}
-                    </Text>
-                    <Pressable
-                      onPress={onClose}
-                      className="h-8 w-8 items-center justify-center rounded-full bg-white/25 dark:bg-white/[0.08]"
-                    >
-                      <Ionicons name="close" size={16} color="#94A3B8" />
-                    </Pressable>
-                  </View>
-
-                  <Field
-                    label="课程名称"
-                    value={name}
-                    placeholder="如 高等数学"
-                    onChange={setName}
-                  />
-                  <Field
-                    label="学分（可留空）"
-                    value={credit}
-                    placeholder="如 3 或 1.5，识别不到可稍后补填"
-                    onChange={setCredit}
-                    keyboardType="decimal-pad"
-                  />
-
-                  <Text className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    分数类型
-                  </Text>
-                  <View className="mb-3 flex-row gap-x-2">
-                    {(["numeric", "letter", "text"] as GradeScoreType[]).map(
-                      (key) => {
-                        const on = scoreType === key;
-                        return (
-                          <Pressable
-                            key={key}
-                            onPress={() => changeScoreType(key)}
-                            className={`flex-1 items-center rounded-xl border py-2 ${
-                              on
-                                ? "border-sky-400/70 bg-sky-400/80"
-                                : "border-white/30 bg-white/25 dark:border-white/10 dark:bg-white/[0.05]"
-                            }`}
-                          >
-                            <Text
-                              className={`text-[12px] font-semibold ${
-                                on
-                                  ? "text-white"
-                                  : "text-slate-600 dark:text-slate-300"
-                              }`}
-                            >
-                              {SCORE_TYPE_LABEL[key]}
-                            </Text>
-                          </Pressable>
-                        );
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      {
+                        color: on
+                          ? colorScheme.onPrimary
+                          : colorScheme.onSurfaceVariant,
                       },
-                    )}
-                  </View>
-
-                  <Field
-                    label="分数"
-                    value={score}
-                    placeholder={SCORE_PLACEHOLDER[scoreType]}
-                    onChange={changeScore}
-                    keyboardType={
-                      scoreType === "numeric" ? "decimal-pad" : "default"
-                    }
-                  />
-
-                  <View className="mb-3">
-                    <View className="mb-1.5 flex-row items-center justify-between">
-                      <Text className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                        绩点（{scaleMeta.shortLabel}，留空可不计绩点）
-                      </Text>
-                      <Pressable
-                        onPress={() => fillGpa(scoreType, score)}
-                        className="flex-row items-center"
-                      >
-                        <Ionicons
-                          name="calculator-outline"
-                          size={12}
-                          color="#38BDF8"
-                        />
-                        <Text className="ml-1 text-[10.5px] font-semibold text-sky-500 dark:text-sky-300">
-                          按分数换算
-                        </Text>
-                      </Pressable>
-                    </View>
-                    <TextInput
-                      value={gpa}
-                      onChangeText={(v) => {
-                        setGpa(v);
-                        setGpaAuto(false);
-                        setGpaExplicitEmpty(v.trim() === "");
-                      }}
-                      placeholder="可手动修改，清空即不计绩点"
-                      placeholderTextColor="rgba(148,163,184,0.7)"
-                      keyboardType="decimal-pad"
-                      className="rounded-2xl border border-white/30 bg-white/50 px-3.5 py-2.5 text-[14px] text-slate-800 dark:border-white/10 dark:bg-white/[0.07] dark:text-slate-100"
-                    />
-                    <Text className="mt-1 text-[10px] text-slate-400 dark:text-slate-500">
-                      当前制式：{scaleMeta.label}（{scaleMeta.summary}）
-                    </Text>
-                  </View>
-
-                  <View className="mb-1.5 flex-row items-center justify-between">
-                    <Text className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      课程类型
-                    </Text>
-                    <Pressable onPress={() => setManageTypes((v) => !v)}>
-                      <Text
-                        className={`text-[10px] font-semibold ${
-                          manageTypes
-                            ? "text-sky-500 dark:text-sky-300"
-                            : "text-slate-400 dark:text-slate-500"
-                        }`}
-                      >
-                        {manageTypes ? "完成" : "长按类型可删除"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                  <View className="mb-1 flex-row flex-wrap gap-2">
-                    {types.map((t) => {
-                      const on = type === t.id;
-                      return (
-                        <View key={t.id} className="relative">
-                          <Pressable
-                            onPress={() => setType(t.id)}
-                            onLongPress={() => setManageTypes(true)}
-                            delayLongPress={320}
-                            className={`rounded-full border py-1.5 ${
-                              manageTypes ? "pr-6 pl-3" : "px-3"
-                            } ${
-                              on
-                                ? "border-sky-400/70 bg-sky-400/80"
-                                : "border-white/30 bg-white/25 dark:border-white/10 dark:bg-white/[0.05]"
-                            }`}
-                          >
-                            <Text
-                              className={`text-[11px] font-semibold ${
-                                on
-                                  ? "text-white"
-                                  : "text-slate-600 dark:text-slate-300"
-                              }`}
-                            >
-                              {t.name}
-                            </Text>
-                          </Pressable>
-                          {manageTypes ? (
-                            <Pressable
-                              onPress={() => deleteType(t.id)}
-                              hitSlop={8}
-                              className="absolute right-0.5 top-0.5 h-[15px] w-[15px] items-center justify-center rounded-full bg-rose-500"
-                            >
-                              <Ionicons name="close" size={10} color="#fff" />
-                            </Pressable>
-                          ) : null}
-                        </View>
-                      );
-                    })}
-                    <Pressable
-                      onPress={() => setAddingType((v) => !v)}
-                      className="rounded-full border border-dashed border-sky-400/60 px-3 py-1.5"
-                    >
-                      <Text className="text-[11px] font-semibold text-sky-500 dark:text-sky-300">
-                        + 类型
-                      </Text>
-                    </Pressable>
-                  </View>
-                  {manageTypes ? (
-                    <Text className="mb-1 text-[10px] text-rose-400 dark:text-rose-300">
-                      点击类型右上角 × 删除；相关成绩会自动归入其他类型
-                    </Text>
-                  ) : null}
-                  {addingType ? (
-                    <View className="mb-2 mt-2 flex-row items-center gap-x-2">
-                      <TextInput
-                        value={newTypeName}
-                        onChangeText={setNewTypeName}
-                        placeholder="新类型名称，如 专业选修课"
-                        placeholderTextColor="rgba(148,163,184,0.7)"
-                        className="flex-1 rounded-xl border border-white/30 bg-white/50 px-3 py-2 text-[12.5px] text-slate-800 dark:border-white/10 dark:bg-white/[0.07] dark:text-slate-100"
-                      />
-                      <Pressable
-                        onPress={addType}
-                        className="rounded-xl bg-sky-500/85 px-3 py-2"
-                      >
-                        <Text className="text-[12px] font-bold text-white">
-                          添加
-                        </Text>
-                      </Pressable>
-                    </View>
-                  ) : null}
-
-                  <Text className="mb-1.5 mt-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    学年
-                  </Text>
-                  <View className="mb-3 flex-row flex-wrap gap-2">
-                    {years.map((y) => {
-                      const on = yearId === y.id;
-                      return (
-                        <Pressable
-                          key={y.id}
-                          onPress={() => setYearId(y.id)}
-                          className={`rounded-full border px-3 py-1.5 ${
-                            on
-                              ? "border-sky-400/70 bg-sky-400/80"
-                              : "border-white/30 bg-white/25 dark:border-white/10 dark:bg-white/[0.05]"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[11px] font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-600 dark:text-slate-300"
-                            }`}
-                          >
-                            {y.name}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  <Text className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    学期
-                  </Text>
-                  <View className="mb-4 flex-row gap-x-2">
-                    {GRADE_SEMESTERS.map((s) => {
-                      const on = semester === s.kind;
-                      return (
-                        <Pressable
-                          key={s.kind}
-                          onPress={() => setSemester(s.kind)}
-                          className={`flex-1 items-center rounded-xl border py-2 ${
-                            on
-                              ? "border-sky-400/70 bg-sky-400/80"
-                              : "border-white/30 bg-white/25 dark:border-white/10 dark:bg-white/[0.05]"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[12px] font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-600 dark:text-slate-300"
-                            }`}
-                          >
-                            {s.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  <Pressable
-                    onPress={submit}
-                    className="items-center rounded-2xl bg-sky-500/85 py-3"
+                    ]}
                   >
-                    <Text className="text-[13px] font-bold text-white">
-                      保存成绩
-                    </Text>
-                  </Pressable>
+                    {SCORE_TYPE_LABEL[key]}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </PrismCard>
 
-                  {grade && onDelete ? (
-                    <Pressable
-                      onPress={confirmDeleteGrade}
-                      className="mt-2.5 items-center rounded-2xl border border-rose-400/40 bg-rose-400/10 py-2.5"
-                    >
-                      <Text className="text-[12px] font-semibold text-rose-500 dark:text-rose-300">
-                        删除这门成绩
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </ScrollView>
-              </GlassContainer>
-            </Animated.View>
-          </KeyboardAvoidingView>
+        <Field
+          label="分数"
+          value={score}
+          placeholder={SCORE_PLACEHOLDER[scoreType]}
+          onChange={changeScore}
+          keyboardType={scoreType === "numeric" ? "decimal-pad" : "default"}
+        />
+
+        <View style={styles.fieldWrap}>
+          <View style={styles.sectionHeaderRow}>
+            <Text
+              style={[
+                styles.sectionLabelNoMargin,
+                { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              绩点（{scaleMeta.shortLabel}，留空可不计绩点）
+            </Text>
+            <Pressable
+              onPress={() => fillGpa(scoreType, score)}
+              style={styles.inlineLink}
+            >
+              <Ionicons
+                name="calculator-outline"
+                size={13}
+                color={colorScheme.primary}
+              />
+              <Text
+                style={[styles.inlineLinkText, { color: colorScheme.primary }]}
+              >
+                按分数换算
+              </Text>
+            </Pressable>
+          </View>
+          <TextInput
+            value={gpa}
+            onChangeText={(v) => {
+              setGpa(v);
+              setGpaAuto(false);
+              setGpaExplicitEmpty(v.trim() === "");
+            }}
+            placeholder="可手动修改，清空即不计绩点"
+            placeholderTextColor={colorScheme.onSurfaceVariant}
+            keyboardType="decimal-pad"
+            style={[
+              styles.textInput,
+              {
+                fontSize: inputSize,
+                backgroundColor: blockSurface,
+                color: colorScheme.onSurface,
+              },
+            ]}
+          />
+          <Text
+            style={[
+              styles.scaleHint,
+              { fontSize: hintSize, color: colorScheme.onSurfaceVariant },
+            ]}
+          >
+            当前制式：{scaleMeta.label}（{scaleMeta.summary}）
+          </Text>
         </View>
-      </GlassTargetProvider>
-    </Modal>
+
+        <View style={styles.sectionHeaderRow}>
+          <Text
+            style={[
+              styles.sectionLabelNoMargin,
+              { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+            ]}
+          >
+            课程类型
+          </Text>
+          <Pressable onPress={() => setManageTypes((v) => !v)}>
+            <Text
+              style={[
+                styles.manageLinkText,
+                {
+                  color: manageTypes
+                    ? colorScheme.primary
+                    : colorScheme.onSurfaceVariant,
+                },
+              ]}
+            >
+              {manageTypes ? "完成" : "长按类型可删除"}
+            </Text>
+          </Pressable>
+        </View>
+        <View style={styles.chipsWrap}>
+          {types.map((t) => {
+            const on = type === t.id;
+            return (
+              <View key={t.id} style={styles.chipRel}>
+                <Pressable
+                  onPress={() => setType(t.id)}
+                  onLongPress={() => setManageTypes(true)}
+                  delayLongPress={320}
+                  style={[
+                    styles.pillChip,
+                    {
+                      paddingRight: manageTypes ? 24 : 12,
+                      backgroundColor: on ? colorScheme.primary : cardSurface,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.pillChipText,
+                      {
+                        color: on
+                          ? colorScheme.onPrimary
+                          : colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    {t.name}
+                  </Text>
+                </Pressable>
+                {manageTypes ? (
+                  <Pressable
+                    onPress={() => deleteType(t.id)}
+                    hitSlop={8}
+                    style={[
+                      styles.deleteBadge,
+                      { backgroundColor: colorScheme.destructive },
+                    ]}
+                  >
+                    <Ionicons name="close" size={10} color="#fff" />
+                  </Pressable>
+                ) : null}
+              </View>
+            );
+          })}
+          <Pressable
+            onPress={() => setAddingType((v) => !v)}
+            style={[
+              styles.addChip,
+              { borderColor: rgba(colorScheme.primary, 0.55) },
+            ]}
+          >
+            <Text style={[styles.pillChipText, { color: colorScheme.primary }]}>
+              + 类型
+            </Text>
+          </Pressable>
+        </View>
+        {manageTypes ? (
+          <Text
+            style={[styles.manageWarn, { color: colorScheme.destructive }]}
+          >
+            点击类型右上角 × 删除；相关成绩会自动归入其他类型
+          </Text>
+        ) : null}
+        {addingType ? (
+          <View style={styles.addTypeRow}>
+            <TextInput
+              value={newTypeName}
+              onChangeText={setNewTypeName}
+              placeholder="新类型名称，如 专业选修课"
+              placeholderTextColor={colorScheme.onSurfaceVariant}
+              style={[
+                styles.addTypeInput,
+                {
+                  backgroundColor: blockSurface,
+                  color: colorScheme.onSurface,
+                },
+              ]}
+            />
+            <PrismButton
+              label="添加"
+              variant="filled"
+              size="section"
+              onPress={addType}
+            />
+          </View>
+        ) : null}
+
+        <Text
+          style={[
+            styles.fieldLabel,
+            {
+              marginTop: 10,
+              fontSize: labelSize,
+              color: colorScheme.onSurfaceVariant,
+            },
+          ]}
+        >
+          学年
+        </Text>
+        <View style={styles.chipsWrap}>
+          {years.map((y) => {
+            const on = yearId === y.id;
+            return (
+              <Pressable
+                key={y.id}
+                onPress={() => setYearId(y.id)}
+                style={[
+                  styles.pillChip,
+                  { backgroundColor: on ? colorScheme.primary : cardSurface },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.pillChipText,
+                    {
+                      color: on
+                        ? colorScheme.onPrimary
+                        : colorScheme.onSurfaceVariant,
+                    },
+                  ]}
+                >
+                  {y.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <Text
+          style={[
+            styles.fieldLabel,
+            {
+              marginTop: 8,
+              fontSize: labelSize,
+              color: colorScheme.onSurfaceVariant,
+            },
+          ]}
+        >
+          学期
+        </Text>
+        <PrismCard radius={AppCorner.md} padding={4} style={styles.segmentOuter}>
+          <View style={styles.segmentRow}>
+            {GRADE_SEMESTERS.map((s) => {
+              const on = semester === s.kind;
+              return (
+                <Pressable
+                  key={s.kind}
+                  onPress={() => setSemester(s.kind)}
+                  style={[
+                    styles.segmentBtn,
+                    on ? { backgroundColor: colorScheme.primary } : null,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      {
+                        color: on
+                          ? colorScheme.onPrimary
+                          : colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    {s.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </PrismCard>
+
+        <View style={styles.footerBtns}>
+          <PrismButton
+            label="保存成绩"
+            variant="filled"
+            size="md"
+            fullWidth
+            onPress={submit}
+          />
+          {grade && onDelete ? (
+            <PrismButton
+              label="删除这门成绩"
+              variant="destructive"
+              size="md"
+              fullWidth
+              onPress={confirmDeleteGrade}
+            />
+          ) : null}
+        </View>
+      </ScrollView>
+    </PrismSheet>
   );
 }
 
@@ -621,7 +654,8 @@ export function GradeYearEditor({
   onSave,
   onDelete,
 }: GradeYearEditorProps) {
-  const sheetH = useSheetHeight(0.44);
+  const { colorScheme } = usePrismTheme();
+  const hintSize = useScaledFont(11);
   const [name, setName] = useState(year?.name ?? "");
 
   const submit = () => {
@@ -655,82 +689,52 @@ export function GradeYearEditor({
   };
 
   return (
-    <Modal
+    <PrismSheet
       visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
+      onClose={onClose}
+      title={year ? "编辑学年" : "新建学年"}
     >
-      <GlassTargetProvider>
-        <View className="flex-1 justify-end bg-black/45">
-          <Pressable className="flex-1" onPress={onClose} />
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
-          >
-            <Animated.View
-              entering={FadeInDown.springify()}
-              exiting={FadeOutDown}
-            >
-              <GlassContainer
-                variant="sheet"
-                radius={32}
-                borderOpacity={0.3}
-                style={{ height: sheetH, paddingBottom: 16 }}
-              >
-                <ScrollView
-                  className="px-5 pt-5"
-                  style={{ flex: 1 }}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  <View className="mb-4 flex-row items-center justify-between">
-                    <Text className="text-[17px] font-bold text-slate-800 dark:text-white">
-                      {year ? "编辑学年" : "新建学年"}
-                    </Text>
-                    <Pressable
-                      onPress={onClose}
-                      className="h-8 w-8 items-center justify-center rounded-full bg-white/25 dark:bg-white/[0.08]"
-                    >
-                      <Ionicons name="close" size={16} color="#94A3B8" />
-                    </Pressable>
-                  </View>
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <Field
+          label="学年名称"
+          value={name}
+          placeholder="如 大一 / 大二 / 2024-2025学年"
+          onChange={setName}
+        />
 
-                  <Field
-                    label="学年名称"
-                    value={name}
-                    placeholder="如 大一 / 大二 / 2024-2025学年"
-                    onChange={setName}
-                  />
+        <Text
+          style={[
+            styles.helperParagraph,
+            { fontSize: hintSize, color: colorScheme.onSurfaceVariant },
+          ]}
+        >
+          每个学年内部再分为上学期、下学期与短学期，可分别统计，也可统计学年总绩点
+        </Text>
 
-                  <Text className="mb-3 mt-1 text-[10px] leading-4 text-slate-400 dark:text-slate-500">
-                    每个学年内部再分为上学期、下学期与短学期，可分别统计，也可统计学年总绩点
-                  </Text>
-
-                  <Pressable
-                    onPress={submit}
-                    className="items-center rounded-2xl bg-sky-500/85 py-3"
-                  >
-                    <Text className="text-[13px] font-bold text-white">
-                      {year ? "保存名称" : "创建学年"}
-                    </Text>
-                  </Pressable>
-
-                  {year && canDelete && onDelete ? (
-                    <Pressable
-                      onPress={confirmDelete}
-                      className="mt-2.5 items-center rounded-2xl border border-rose-400/40 bg-rose-400/10 py-2.5"
-                    >
-                      <Text className="text-[12px] font-semibold text-rose-500 dark:text-rose-300">
-                        删除这个学年
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </ScrollView>
-              </GlassContainer>
-            </Animated.View>
-          </KeyboardAvoidingView>
+        <View style={styles.footerBtns}>
+          <PrismButton
+            label={year ? "保存名称" : "创建学年"}
+            variant="filled"
+            size="md"
+            fullWidth
+            onPress={submit}
+          />
+          {year && canDelete && onDelete ? (
+            <PrismButton
+              label="删除这个学年"
+              variant="destructive"
+              size="md"
+              fullWidth
+              onPress={confirmDelete}
+            />
+          ) : null}
         </View>
-      </GlassTargetProvider>
-    </Modal>
+      </ScrollView>
+    </PrismSheet>
   );
 }
 
@@ -760,8 +764,11 @@ export function GradeRuleEditor({
   onSave,
   onDelete,
 }: GradeRuleEditorProps) {
+  const { colorScheme } = usePrismTheme();
+  const labelSize = useScaledFont(11.5);
+  const hintSize = useScaledFont(10.5);
   const types = useStore((s) => s.gradeTypes);
-  const sheetH = useSheetHeight(0.76);
+
   const [name, setName] = useState(rule?.name ?? "");
   const [excludedTypes, setExcludedTypes] = useState<string[]>(
     rule?.excludedTypes ?? [],
@@ -804,187 +811,350 @@ export function GradeRuleEditor({
     );
   };
 
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+
   return (
-    <Modal
+    <PrismSheet
       visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
+      onClose={onClose}
+      title={rule ? "编辑计算规则" : "新建计算规则"}
+      maxHeightRatio={0.85}
     >
-      <GlassTargetProvider>
-        <View className="flex-1 justify-end bg-black/45">
-          <Pressable className="flex-1" onPress={onClose} />
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : undefined}
+      <ScrollView
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <Field
+          label="规则名称"
+          value={name}
+          placeholder="如 保研绩点"
+          onChange={setName}
+        />
+
+        <View style={styles.sectionHeaderRow}>
+          <Text
+            style={[
+              styles.sectionLabelNoMargin,
+              { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+            ]}
           >
-            <Animated.View
-              entering={FadeInDown.springify()}
-              exiting={FadeOutDown}
-            >
-              <GlassContainer
-                variant="sheet"
-                radius={32}
-                borderOpacity={0.3}
-                style={{ height: sheetH, paddingBottom: 16 }}
-              >
-                <ScrollView
-                  className="px-5 pt-5"
-                  style={{ flex: 1 }}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  <View className="mb-4 flex-row items-center justify-between">
-                    <Text className="text-[17px] font-bold text-slate-800 dark:text-white">
-                      {rule ? "编辑计算规则" : "新建计算规则"}
-                    </Text>
-                    <Pressable
-                      onPress={onClose}
-                      className="h-8 w-8 items-center justify-center rounded-full bg-white/25 dark:bg-white/[0.08]"
-                    >
-                      <Ionicons name="close" size={16} color="#94A3B8" />
-                    </Pressable>
-                  </View>
-
-                  <Field
-                    label="规则名称"
-                    value={name}
-                    placeholder="如 保研绩点"
-                    onChange={setName}
-                  />
-
-                  <View className="mb-1.5 flex-row items-center justify-between">
-                    <Text className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      一键排除课程类型
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        setExcludedTypes([]);
-                        setClearManual(true);
-                      }}
-                    >
-                      <Text className="text-[10.5px] font-semibold text-sky-500 dark:text-sky-300">
-                        全部计入
-                      </Text>
-                    </Pressable>
-                  </View>
-                  <Text className="mb-2 text-[10px] leading-4 text-slate-400 dark:text-slate-500">
-                    点按类型即可从统计中排除，例如一键去掉「通识选修课」
-                  </Text>
-                  <View className="mb-3 flex-row flex-wrap gap-2">
-                    {types.map((t) => {
-                      const excluded = excludedTypes.includes(t.id);
-                      return (
-                        <Pressable
-                          key={t.id}
-                          onPress={() => toggleType(t.id)}
-                          className={`flex-row items-center rounded-full border px-3 py-1.5 ${
-                            excluded
-                              ? "border-rose-400/40 bg-rose-400/15"
-                              : "border-emerald-400/50 bg-emerald-400/15"
-                          }`}
-                        >
-                          <Ionicons
-                            name={
-                              excluded ? "close-circle" : "checkmark-circle"
-                            }
-                            size={12}
-                            color={excluded ? "#FB7185" : "#34D399"}
-                          />
-                          <Text
-                            className={`ml-1 text-[11px] font-semibold ${
-                              excluded
-                                ? "text-rose-500 dark:text-rose-300"
-                                : "text-emerald-600 dark:text-emerald-300"
-                            }`}
-                          >
-                            {t.name}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-
-                  {rule && rule.excludedCourseIds.length ? (
-                    <Pressable
-                      onPress={() => setClearManual((v) => !v)}
-                      className="mb-3 flex-row items-center rounded-2xl border border-white/30 bg-white/25 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                    >
-                      <Ionicons
-                        name={clearManual ? "checkbox" : "square-outline"}
-                        size={16}
-                        color="#38BDF8"
-                      />
-                      <Text className="ml-2 flex-1 text-[11px] text-slate-600 dark:text-slate-300">
-                        恢复手动勾除的 {rule.excludedCourseIds.length} 门课程
-                      </Text>
-                    </Pressable>
-                  ) : null}
-
-                  <Text className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                    重修计分策略
-                  </Text>
-                  <View className="mb-1.5 flex-row gap-x-2">
-                    {GRADE_RETAKE_POLICIES.map((item) => {
-                      const on = retakePolicy === item.id;
-                      return (
-                        <Pressable
-                          key={item.id}
-                          accessibilityRole="radio"
-                          accessibilityState={{ checked: on }}
-                          onPress={() => setRetakePolicy(item.id)}
-                          className={`flex-1 items-center rounded-xl border py-2 ${
-                            on
-                              ? "border-sky-400/70 bg-sky-400/80"
-                              : "border-white/30 bg-white/25 dark:border-white/10 dark:bg-white/[0.05]"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[11.5px] font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-600 dark:text-slate-300"
-                            }`}
-                          >
-                            {item.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                  <Text className="mb-3 text-[10px] leading-4 text-slate-400 dark:text-slate-500">
-                    {getRetakePolicyMeta(retakePolicy).description}
-                  </Text>
-
-                  <View className="mt-1 rounded-2xl bg-white/20 px-3.5 py-2.5 dark:bg-white/[0.05]">
-                    <Text className="text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
-                      统计方式：Σ(课程绩点 × 学分) ÷ Σ学分，只统计勾选且绩点有效的课程
-                    </Text>
-                  </View>
-
-                  <Pressable
-                    onPress={submit}
-                    className="mt-4 items-center rounded-2xl bg-sky-500/85 py-3"
-                  >
-                    <Text className="text-[13px] font-bold text-white">
-                      保存规则
-                    </Text>
-                  </Pressable>
-
-                  {rule && canDelete && onDelete ? (
-                    <Pressable
-                      onPress={confirmDeleteRule}
-                      className="mt-2.5 items-center rounded-2xl border border-rose-400/40 bg-rose-400/10 py-2.5"
-                    >
-                      <Text className="text-[12px] font-semibold text-rose-500 dark:text-rose-300">
-                        删除这条规则
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </ScrollView>
-              </GlassContainer>
-            </Animated.View>
-          </KeyboardAvoidingView>
+            一键排除课程类型
+          </Text>
+          <Pressable
+            onPress={() => {
+              setExcludedTypes([]);
+              setClearManual(true);
+            }}
+          >
+            <Text style={[styles.inlineLinkText, { color: colorScheme.primary }]}>
+              全部计入
+            </Text>
+          </Pressable>
         </View>
-      </GlassTargetProvider>
-    </Modal>
+        <Text
+          style={[
+            styles.helperParagraph,
+            { fontSize: hintSize, color: colorScheme.onSurfaceVariant },
+          ]}
+        >
+          点按类型即可从统计中排除，例如一键去掉「通识选修课」
+        </Text>
+
+        <View style={styles.chipsWrap}>
+          {types.map((t) => {
+            const excluded = excludedTypes.includes(t.id);
+            return (
+              <Pressable
+                key={t.id}
+                onPress={() => toggleType(t.id)}
+                style={[
+                  styles.excludeChip,
+                  {
+                    backgroundColor: excluded
+                      ? colorScheme.errorContainer
+                      : colorScheme.successContainer,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name={excluded ? "close-circle" : "checkmark-circle"}
+                  size={13}
+                  color={
+                    excluded ? colorScheme.error : colorScheme.success
+                  }
+                />
+                <Text
+                  style={[
+                    styles.excludeChipText,
+                    {
+                      color: excluded
+                        ? colorScheme.onErrorContainer
+                        : colorScheme.onSuccessContainer,
+                    },
+                  ]}
+                >
+                  {t.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {rule && rule.excludedCourseIds.length ? (
+          <Pressable
+            onPress={() => setClearManual((v) => !v)}
+            style={[styles.restoreCard, { backgroundColor: cardSurface }]}
+          >
+            <Ionicons
+              name={clearManual ? "checkbox" : "square-outline"}
+              size={18}
+              color={colorScheme.primary}
+            />
+            <Text
+              style={[styles.restoreText, { color: colorScheme.onSurface }]}
+            >
+              恢复手动勾除的 {rule.excludedCourseIds.length} 门课程
+            </Text>
+          </Pressable>
+        ) : null}
+
+        <Text
+          style={[
+            styles.fieldLabel,
+            {
+              marginTop: 8,
+              fontSize: labelSize,
+              color: colorScheme.onSurfaceVariant,
+            },
+          ]}
+        >
+          重修计分策略
+        </Text>
+        <PrismCard radius={AppCorner.md} padding={4} style={styles.segmentOuter}>
+          <View style={styles.segmentRow}>
+            {GRADE_RETAKE_POLICIES.map((item) => {
+              const on = retakePolicy === item.id;
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: on }}
+                  onPress={() => setRetakePolicy(item.id)}
+                  style={[
+                    styles.segmentBtn,
+                    on ? { backgroundColor: colorScheme.primary } : null,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.segmentText,
+                      {
+                        color: on
+                          ? colorScheme.onPrimary
+                          : colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </PrismCard>
+        <Text
+          style={[
+            styles.helperParagraph,
+            { fontSize: hintSize, color: colorScheme.onSurfaceVariant },
+          ]}
+        >
+          {getRetakePolicyMeta(retakePolicy).description}
+        </Text>
+
+        <PrismCard radius={AppCorner.md} padding={12} style={styles.formulaCard}>
+          <Text
+            style={[
+              styles.formulaText,
+              { fontSize: hintSize, color: colorScheme.onSurfaceVariant },
+            ]}
+          >
+            统计方式：Σ(课程绩点 × 学分) ÷ Σ学分，只统计勾选且绩点有效的课程
+          </Text>
+        </PrismCard>
+
+        <View style={styles.footerBtns}>
+          <PrismButton
+            label="保存规则"
+            variant="filled"
+            size="md"
+            fullWidth
+            onPress={submit}
+          />
+          {rule && canDelete && onDelete ? (
+            <PrismButton
+              label="删除这条规则"
+              variant="destructive"
+              size="md"
+              fullWidth
+              onPress={confirmDeleteRule}
+            />
+          ) : null}
+        </View>
+      </ScrollView>
+    </PrismSheet>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  fieldWrap: {
+    marginBottom: 12,
+  },
+  fieldLabel: {
+    marginBottom: 6,
+    fontWeight: "600",
+  },
+  textInput: {
+    borderRadius: AppCorner.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  segmentOuter: {
+    marginBottom: 12,
+  },
+  segmentRow: {
+    flexDirection: "row",
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    alignItems: "center",
+    borderRadius: 12,
+    paddingVertical: 8,
+  },
+  segmentText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  sectionHeaderRow: {
+    marginBottom: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  sectionLabelNoMargin: {
+    fontWeight: "600",
+  },
+  inlineLink: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  inlineLinkText: {
+    marginLeft: 4,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  scaleHint: {
+    marginTop: 5,
+  },
+  manageLinkText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  chipsWrap: {
+    marginBottom: 8,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  chipRel: {
+    position: "relative",
+  },
+  pillChip: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  pillChipText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  addChip: {
+    borderRadius: AppCorner.full,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  deleteBadge: {
+    position: "absolute",
+    right: 2,
+    top: 2,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  manageWarn: {
+    marginBottom: 6,
+    fontSize: 10.5,
+  },
+  addTypeRow: {
+    marginTop: 4,
+    marginBottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  addTypeInput: {
+    flex: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+  },
+  footerBtns: {
+    marginTop: 14,
+    gap: 10,
+  },
+  helperParagraph: {
+    marginBottom: 10,
+    lineHeight: 16,
+  },
+  excludeChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  excludeChipText: {
+    marginLeft: 5,
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  restoreCard: {
+    marginBottom: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: AppCorner.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  restoreText: {
+    marginLeft: 8,
+    flex: 1,
+    fontSize: 12,
+  },
+  formulaCard: {
+    marginTop: 4,
+  },
+  formulaText: {
+    lineHeight: 16,
+  },
+});

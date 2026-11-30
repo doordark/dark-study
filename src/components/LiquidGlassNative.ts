@@ -2,6 +2,16 @@ import type { ComponentRef, ComponentType, RefAttributes } from "react";
 import { Platform, type View, type ViewProps } from "react-native";
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 
+export type PrismGlassPreset =
+  | "regular"
+  | "pill"
+  | "lens"
+  | "alert"
+  | "menu"
+  | "tinted";
+
+export type NativeGlassPreset = "legacy" | PrismGlassPreset;
+
 export interface NativeLiquidGlassViewProps extends ViewProps {
   blurTargetId?: number;
   allowTargetLookup?: boolean;
@@ -17,6 +27,29 @@ export interface NativeLiquidGlassViewProps extends ViewProps {
   rimStrength: number;
   reflectionStrength: number;
   luminanceLift: number;
+  // FlClash prism_ui optical props
+  preset?: NativeGlassPreset;
+  qualityTier?: "none" | "standard" | "ultra";
+  haze?: number;
+  hazeBlur?: number;
+  bevel?: number;
+  refractionDepth?: number;
+  brightness?: number;
+  contrast?: number;
+  rimWidth?: number;
+  rimTail?: number;
+  rimFocus?: number;
+  rimAdded?: number;
+  endShade?: number;
+  rimBlur?: number;
+  hairline?: number;
+  hairlineSide?: number;
+  alertShine?: number;
+  glowX?: number;
+  glowY?: number;
+  glowStrength?: number;
+  glowReach?: number;
+  glowWash?: number;
 }
 
 const MODULE_NAME = "DarkStudyLiquidGlass";

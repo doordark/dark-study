@@ -4,7 +4,6 @@ import { useMemo, useState, type ReactNode } from "react";
 import {
   Alert,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -12,19 +11,37 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Backdrop } from "@/components/Backdrop";
-import { GlassContainer } from "@/components/GlassContainer";
 import { PersonaSlider } from "@/components/PersonaSlider";
 import { WhaleAvatar } from "@/components/WhaleAvatar";
 import { DesktopPetSettings } from "@/components/DesktopPetSettings";
 import { WhaleVoiceSettings } from "@/components/WhaleVoiceSettings";
+import {
+  PrismButton,
+  PrismCard,
+  PrismDialog,
+  SelectionCheck,
+} from "@/components/prism";
 import { buildWhaleAgentPromptPreview } from "@/services/whaleAgent";
 import { consolidateWhaleMemory } from "@/services/whaleReflection";
 import { useSettings } from "@/store/useSettings";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePet } from "@/store/useWhalePet";
+import { rgba } from "@/theme/hct";
+import {
+  SurfaceScope,
+  usePrismTheme,
+  useScaledFont,
+} from "@/theme/PrismThemeProvider";
+import {
+  AppCorner,
+  getListInsets,
+  resolveSurfaceColor,
+} from "@/theme/prismTokens";
 import {
   COMMUNITY_WHALE_SKILL_PROMPT,
   COMMUNITY_WHALE_TEMPLATES,
@@ -41,9 +58,6 @@ import {
 } from "@/utils/whalePersona";
 import { MAX_WHALE_FACTS, inferFactCategory, type WhaleFactCategory } from "@/utils/whaleMemory";
 import { decayWhaleEmotion, describeWhaleEmotion, resolveBondStage } from "@/utils/whaleEmotion";
-
-const inputClass =
-  "mt-2 rounded-2xl border border-sky-300/25 bg-white/35 px-3.5 py-3 text-[13px] leading-5 text-slate-800 dark:bg-white/[0.05] dark:text-slate-100";
 
 const CATEGORY_LABELS: Record<WhaleFactCategory, string> = {
   identity: "身份称呼",
@@ -107,12 +121,33 @@ const THINKING_OPTIONS: readonly {
 
 function Card({ children }: { children: ReactNode }) {
   return (
-    <View className="mb-4">
-      <GlassContainer radius={24}>
-        <View className="p-4">{children}</View>
-      </GlassContainer>
-    </View>
+    <PrismCard
+      radius={AppCorner.listGroup}
+      padding={16}
+      style={{ marginBottom: 16 }}
+    >
+      {children}
+    </PrismCard>
   );
+}
+
+function usePrismInputStyle() {
+  const { colorScheme } = usePrismTheme();
+  const fontSize = useScaledFont(13);
+  return {
+    style: {
+      marginTop: 8,
+      borderRadius: AppCorner.md,
+      borderCurve: "continuous" as const,
+      backgroundColor: resolveSurfaceColor(colorScheme, "block"),
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontSize,
+      lineHeight: Math.round(fontSize * 1.45),
+      color: colorScheme.onSurface,
+    },
+    placeholderTextColor: rgba(colorScheme.onSurfaceVariant, 0.58),
+  };
 }
 
 function Field({
@@ -132,9 +167,20 @@ function Field({
   minHeight?: number;
   placeholder?: string;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const labelSize = useScaledFont(12);
+  const inputProps = usePrismInputStyle();
   return (
-    <View className="mt-4">
-      <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">{label}</Text>
+    <View style={{ marginTop: 16 }}>
+      <Text
+        style={{
+          fontSize: labelSize,
+          fontWeight: "600",
+          color: colorScheme.onSurfaceVariant,
+        }}
+      >
+        {label}
+      </Text>
       <TextInput
         accessibilityLabel={label}
         value={value}
@@ -143,12 +189,18 @@ function Field({
         multiline={multiline}
         textAlignVertical={multiline ? "top" : "center"}
         placeholder={placeholder}
-        placeholderTextColor="#94A3B8"
-        className={inputClass}
-        style={multiline ? { minHeight } : undefined}
+        placeholderTextColor={inputProps.placeholderTextColor}
+        style={[inputProps.style, multiline ? { minHeight } : undefined]}
       />
       {multiline ? (
-        <Text className="mt-1 text-right text-[10px] text-slate-400">
+        <Text
+          style={{
+            marginTop: 4,
+            textAlign: "right",
+            fontSize: 10,
+            color: colorScheme.onSurfaceVariant,
+          }}
+        >
           {value.length}/{maxLength}
         </Text>
       ) : null}
@@ -157,6 +209,11 @@ function Field({
 }
 
 function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
+  const { isDark, colorScheme } = usePrismTheme();
+  const titleSize = useScaledFont(15);
+  const subSize = useScaledFont(11.5);
+  const inputProps = usePrismInputStyle();
+
   const [draft, setDraft] = useState(() => normalizeWhalePersona(persona));
   const [saved, setSaved] = useState(false);
   const [showSliders, setShowSliders] = useState(false);
@@ -205,19 +262,24 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
     setSaved(true);
   };
 
+  const switchTrack = {
+    true: colorScheme.primary,
+    false: rgba(colorScheme.onSurfaceVariant, 0.35),
+  };
+
   return (
     <>
       {/* 1. 临时指令便签：随时临时调整修改，不动核心人设 */}
       <Card>
-        <View className="flex-row items-center justify-between">
-          <View className="flex-1 pr-3">
-            <View className="flex-row items-center gap-1.5">
-              <Ionicons name="flash" size={15} color="#38BDF8" />
-              <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Ionicons name="flash" size={15} color={colorScheme.primary} />
+              <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
                 临时指令便签
               </Text>
             </View>
-            <Text className="mt-1 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
               想临时改口风或加任务要求直接写这里，立即注入 Agent，不破坏下方主体人设。
             </Text>
           </View>
@@ -225,22 +287,20 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
             accessibilityLabel="启用临时补充指令"
             value={liveAgent.quickDirectiveEnabled}
             onValueChange={(v) => updateAgent({ quickDirectiveEnabled: v })}
-            trackColor={{ true: "#38BDF8", false: "#64748B" }}
+            trackColor={switchTrack}
           />
         </View>
 
-        <View className="mt-3 flex-row flex-wrap gap-1.5">
+        <View style={{ marginTop: 12, flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
           {QUICK_DIRECTIVE_CHIPS.map((chip) => (
-            <Pressable
+            <PrismButton
               key={chip.label}
-              accessibilityRole="button"
+              label={`+ ${chip.label}`}
+              variant="tonal"
+              size="compact"
+              tintColor={colorScheme.primary}
               onPress={() => applyQuickDirective(chip.text, true)}
-              className="rounded-full border border-sky-400/35 bg-sky-400/12 px-2.5 py-1"
-            >
-              <Text className="text-[11px] font-semibold text-sky-700 dark:text-sky-300">
-                + {chip.label}
-              </Text>
-            </Pressable>
+            />
           ))}
         </View>
 
@@ -255,13 +315,12 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
           multiline
           textAlignVertical="top"
           placeholder="例如：今天帮我查资料时尽量给时间线和原始结论，少废话但保留大肥鱼语气…"
-          placeholderTextColor="#94A3B8"
-          className={inputClass}
-          style={{ minHeight: 74 }}
+          placeholderTextColor={inputProps.placeholderTextColor}
+          style={[inputProps.style, { minHeight: 74 }]}
         />
 
-        <View className="mt-2.5 flex-row items-center justify-between gap-2">
-          <Text className="flex-1 text-[10.5px] text-slate-500 dark:text-slate-400">
+        <View style={{ marginTop: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+          <Text style={{ flex: 1, fontSize: 10.5, color: colorScheme.onSurfaceVariant }}>
             {quickSaved
               ? "已实时同步到 Agent"
               : quickDraft.trim() !== liveAgent.quickDirective
@@ -273,80 +332,85 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
                   : "留空则按下方大肥鱼主设定运行"}
           </Text>
           {quickDraft.trim() ? (
-            <Pressable
-              accessibilityRole="button"
+            <PrismButton
+              label="清空"
+              variant="tonal"
+              size="section"
               onPress={() => applyQuickDirective("", liveAgent.quickDirectiveEnabled)}
-              className="min-h-9 justify-center rounded-xl border border-slate-300/35 px-3"
-            >
-              <Text className="text-[11.5px] font-semibold text-slate-500 dark:text-slate-300">
-                清空
-              </Text>
-            </Pressable>
+            />
           ) : null}
-          <Pressable
-            accessibilityRole="button"
+          <PrismButton
+            label="立即生效"
+            variant="filled"
+            size="section"
             onPress={() => applyQuickDirective(quickDraft, true)}
-            className="min-h-9 justify-center rounded-xl bg-sky-500 px-3.5"
-          >
-            <Text className="text-[11.5px] font-bold text-white">立即生效</Text>
-          </Pressable>
+          />
         </View>
       </Card>
 
       {/* 2. 核心身份 + 中国社区大肥鱼 Skill / SOUL 提示词 */}
       <Card>
-        <View className="flex-row items-center">
-          <View className="mr-3 rounded-2xl bg-sky-400/15 p-1">
+        <View style={{ flexDirection: "row", alignItems: "center" }}>
+          <View
+            style={{
+              marginRight: 12,
+              borderRadius: AppCorner.md,
+              backgroundColor: rgba(colorScheme.primary, isDark ? 0.18 : 0.12),
+              padding: 4,
+            }}
+          >
             <WhaleAvatar size={50} />
           </View>
-          <View className="flex-1">
-            <Text className="text-[16px] font-bold text-slate-800 dark:text-white">
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: titleSize + 1, fontWeight: "700", color: colorScheme.onSurface }}>
               大肥鱼 Agent 灵魂与 Skill 提示词
             </Text>
-            <Text className="mt-1 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
               默认搭载社区经典“蓝色大肥鱼” SOUL + Skill 设定；保存后主聊天、桌宠与农场访客同步生效。
             </Text>
           </View>
         </View>
 
-        <View className="mt-4">
-          <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+        <View style={{ marginTop: 16 }}>
+          <Text style={{ fontSize: 12, fontWeight: "600", color: colorScheme.onSurfaceVariant }}>
             一键套用社区风味模板（保留你的名字与称呼）
           </Text>
-          <View className="mt-2 flex-row flex-wrap gap-2">
+          <View style={{ marginTop: 8, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {COMMUNITY_WHALE_TEMPLATES.map((tpl) => {
               const active = draft.description.trim() === tpl.description.trim();
               return (
-                <Pressable
+                <PrismCard
                   key={tpl.id}
+                  radius={AppCorner.md}
+                  padding={10}
+                  isSelected={active}
+                  fill={active ? rgba(colorScheme.primary, isDark ? 0.2 : 0.12) : undefined}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
                   onPress={() =>
                     update({
                       description: tpl.description,
                       traits: { ...tpl.traits },
                     })
                   }
-                  className={`min-w-[46%] flex-1 rounded-2xl border p-2.5 ${
-                    active
-                      ? "border-sky-400/65 bg-sky-400/15"
-                      : "border-slate-300/25 bg-white/15 dark:bg-white/[0.03]"
-                  }`}
+                  style={{ minWidth: "46%", flex: 1 }}
                 >
-                  <Text
-                    className={`text-[12.5px] font-bold ${
-                      active
-                        ? "text-sky-600 dark:text-sky-300"
-                        : "text-slate-700 dark:text-slate-200"
-                    }`}
-                  >
-                    {tpl.label}
-                    {active ? " ✓" : ""}
-                  </Text>
-                  <Text className="mt-0.5 text-[10px] leading-4 text-slate-500 dark:text-slate-400">
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                    <Text
+                      style={{
+                        flex: 1,
+                        fontSize: 12.5,
+                        fontWeight: "700",
+                        color: active ? colorScheme.primary : colorScheme.onSurface,
+                      }}
+                    >
+                      {tpl.label}
+                    </Text>
+                    {active ? <SelectionCheck size={16} /> : null}
+                  </View>
+                  <Text style={{ marginTop: 2, fontSize: 10, lineHeight: 15, color: colorScheme.onSurfaceVariant }}>
                     {tpl.subtitle}
                   </Text>
-                </Pressable>
+                </PrismCard>
               );
             })}
           </View>
@@ -365,22 +429,20 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
           maxLength={20}
         />
 
-        <View className="mt-4 flex-row items-center justify-between">
-          <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+        <View style={{ marginTop: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <Text style={{ fontSize: 12, fontWeight: "600", color: colorScheme.onSurfaceVariant }}>
             角色灵魂与 Skill Agent 提示词
           </Text>
           {!isCommunityPrompt ? (
-            <Pressable
-              accessibilityRole="button"
+            <PrismButton
+              label="载入社区默认大肥鱼 Skill"
+              variant="tonal"
+              size="compact"
+              tintColor={colorScheme.primary}
               onPress={() => update({ description: COMMUNITY_WHALE_SKILL_PROMPT })}
-              className="rounded-lg bg-sky-400/15 px-2.5 py-1"
-            >
-              <Text className="text-[10.5px] font-bold text-sky-600 dark:text-sky-300">
-                载入社区默认大肥鱼 Skill
-              </Text>
-            </Pressable>
+            />
           ) : (
-            <Text className="text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-300">
+            <Text style={{ fontSize: 10.5, fontWeight: "600", color: colorScheme.success }}>
               已使用社区原味 Skill
             </Text>
           )}
@@ -393,72 +455,81 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
           multiline
           textAlignVertical="top"
           placeholder="填写大肥鱼核心身份、世界观、玩梗分寸与 Agent 工作准则…"
-          placeholderTextColor="#94A3B8"
-          className={inputClass}
-          style={{ minHeight: 220 }}
+          placeholderTextColor={inputProps.placeholderTextColor}
+          style={[inputProps.style, { minHeight: 220 }]}
         />
-        <Text className="mt-1 text-right text-[10px] text-slate-400">
+        <Text style={{ marginTop: 4, textAlign: "right", fontSize: 10, color: colorScheme.onSurfaceVariant }}>
           {draft.description.length}/{WHALE_DESCRIPTION_MAX}
         </Text>
 
         {/* 性格微调滑条（折叠收纳，避免淹没主提示词） */}
-        <Pressable
-          accessibilityRole="button"
+        <PrismCard
+          radius={AppCorner.md}
+          padding={12}
           onPress={() => setShowSliders((v) => !v)}
-          className="mt-3 flex-row items-center justify-between rounded-2xl border border-slate-300/25 bg-white/20 px-3.5 py-3 dark:bg-white/[0.04]"
+          accessibilityRole="button"
+          style={{ marginTop: 12 }}
+          contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
         >
-          <View className="flex-1 pr-2">
-            <Text className="text-[12.5px] font-bold text-slate-700 dark:text-slate-100">
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={{ fontSize: 12.5, fontWeight: "700", color: colorScheme.onSurface }}>
               性格维度微调（5 项滑条与话风预览）
             </Text>
-            <Text className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 2, fontSize: 10.5, color: colorScheme.onSurfaceVariant }}>
               {WHALE_TRAITS.map((t) => `${t.label} ${draft.traits[t.key]}`).join(" · ")}
             </Text>
           </View>
           <Ionicons
             name={showSliders ? "chevron-up" : "chevron-down"}
             size={18}
-            color="#64748B"
+            color={colorScheme.onSurfaceVariant}
           />
-        </Pressable>
+        </PrismCard>
 
         {showSliders ? (
-          <View className="mt-3 rounded-2xl bg-sky-400/10 p-3">
-            <View className="flex-row flex-wrap gap-2">
+          <PrismCard
+            radius={AppCorner.md}
+            padding={12}
+            fill={rgba(colorScheme.primary, isDark ? 0.1 : 0.07)}
+            style={{ marginTop: 12 }}
+          >
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {WHALE_PRESETS.map((preset) => {
                 const selected = WHALE_TRAITS.every(
                   ({ key }) => draft.traits[key] === preset.traits[key],
                 );
                 return (
-                  <Pressable
+                  <PrismCard
                     key={preset.label}
+                    radius={12}
+                    padding={10}
+                    isSelected={selected}
+                    fill={selected ? rgba(colorScheme.primary, isDark ? 0.2 : 0.12) : undefined}
                     accessibilityRole="button"
-                    accessibilityState={{ selected }}
                     onPress={() => update({ traits: { ...preset.traits } })}
-                    className={`min-w-[45%] flex-1 rounded-xl border p-2.5 ${
-                      selected
-                        ? "border-sky-400/65 bg-sky-400/15"
-                        : "border-slate-300/25 bg-white/20 dark:bg-white/[0.03]"
-                    }`}
+                    style={{ minWidth: "45%", flex: 1 }}
                   >
-                    <Text
-                      className={`text-[12px] font-bold ${
-                        selected
-                          ? "text-sky-600 dark:text-sky-300"
-                          : "text-slate-700 dark:text-slate-200"
-                      }`}
-                    >
-                      {preset.label}
-                      {selected ? " ✓" : ""}
-                    </Text>
-                    <Text className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                      <Text
+                        style={{
+                          flex: 1,
+                          fontSize: 12,
+                          fontWeight: "700",
+                          color: selected ? colorScheme.primary : colorScheme.onSurface,
+                        }}
+                      >
+                        {preset.label}
+                      </Text>
+                      {selected ? <SelectionCheck size={15} /> : null}
+                    </View>
+                    <Text style={{ marginTop: 2, fontSize: 10, color: colorScheme.onSurfaceVariant }}>
                       {preset.description}
                     </Text>
-                  </Pressable>
+                  </PrismCard>
                 );
               })}
             </View>
-            <Text className="mt-2 text-[10px] leading-4 text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 8, fontSize: 10, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
               预设仅微调下方 5 项滑条，你写的角色提示词全文会完整保留。
             </Text>
             {WHALE_TRAITS.map((trait) => (
@@ -474,37 +545,43 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
                 }
               />
             ))}
-            <View className="mt-3 rounded-2xl bg-white/30 p-3 dark:bg-white/[0.04]">
-              <Text className="text-[11px] font-bold text-sky-600 dark:text-sky-300">
+            <PrismCard radius={AppCorner.md} padding={12} style={{ marginTop: 12 }}>
+              <Text style={{ fontSize: 11, fontWeight: "700", color: colorScheme.primary }}>
                 话风参考预览
               </Text>
               {getWhaleStylePreview(draft).map((item) => (
-                <View key={item.key} className="mt-2.5">
-                  <Text className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <View key={item.key} style={{ marginTop: 10 }}>
+                  <Text style={{ fontSize: 11, fontWeight: "600", color: colorScheme.onSurfaceVariant }}>
                     {item.label} · {item.behavior}
                   </Text>
-                  <Text className="mt-0.5 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+                  <Text style={{ marginTop: 2, fontSize: 11, lineHeight: 18, color: colorScheme.onSurfaceVariant }}>
                     你：{item.user}
                   </Text>
-                  <Text className="text-[12px] leading-5 text-slate-700 dark:text-slate-200">
+                  <Text style={{ fontSize: 12, lineHeight: 19, color: colorScheme.onSurface }}>
                     {draft.name.trim() || DEFAULT_WHALE_PERSONA.name}：{item.reply}
                   </Text>
                 </View>
               ))}
-            </View>
-          </View>
+            </PrismCard>
+          </PrismCard>
         ) : null}
 
-        <Pressable
-          accessibilityRole="button"
+        <PrismButton
+          label="保存 Agent 人设"
+          variant="filled"
+          size="md"
+          fullWidth
           onPress={handleSavePersona}
-          className="mt-4 min-h-12 items-center justify-center rounded-2xl bg-sky-500"
-        >
-          <Text className="text-[14px] font-bold text-white">保存 Agent 人设</Text>
-        </Pressable>
+          style={{ marginTop: 16 }}
+        />
         <Text
           accessibilityLiveRegion="polite"
-          className="mt-2 text-center text-[11px] text-slate-500 dark:text-slate-400"
+          style={{
+            marginTop: 8,
+            textAlign: "center",
+            fontSize: 11,
+            color: colorScheme.onSurfaceVariant,
+          }}
         >
           {saved
             ? "已保存 · 主聊天、桌宠与农场访客大肥鱼实时共用"
@@ -512,15 +589,15 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
               ? "有未保存的人设改动，请点击上方按钮保存"
               : "人设保存在本机，与桌宠和农场彩蛋访客自动同步"}
         </Text>
-        <Pressable
-          accessibilityRole="button"
+        <PrismButton
+          label="恢复社区默认大肥鱼人设"
+          variant="text"
+          size="section"
+          fullWidth
+          tintColor={colorScheme.onSurfaceVariant}
           onPress={() => setConfirmReset(true)}
-          className="mt-2 min-h-11 items-center justify-center"
-        >
-          <Text className="text-[12px] text-slate-500 dark:text-slate-400">
-            恢复社区默认大肥鱼人设
-          </Text>
-        </Pressable>
+          style={{ marginTop: 4 }}
+        />
       </Card>
 
       <Confirm
@@ -539,6 +616,11 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
 }
 
 function AgentSkillsEditor() {
+  const { isDark, colorScheme } = usePrismTheme();
+  const titleSize = useScaledFont(15);
+  const subSize = useScaledFont(11.5);
+  const inputProps = usePrismInputStyle();
+
   const persona = useWhalePersona((s) => s.persona);
   const updateAgent = useWhalePersona((s) => s.updateAgent);
   const apiKey = useSettings((s) => s.apiKey);
@@ -558,6 +640,10 @@ function AgentSkillsEditor() {
   );
 
   const currentPhrase = phraseDraft ?? whalePhrase;
+  const switchTrack = {
+    true: colorScheme.primary,
+    false: rgba(colorScheme.onSurfaceVariant, 0.35),
+  };
 
   const skillItems: readonly {
     key: keyof typeof agent.skills;
@@ -595,15 +681,15 @@ function AgentSkillsEditor() {
     <>
       {/* 1. DeepSeek 官方联网搜索 & 读网页 */}
       <Card>
-        <View className="flex-row items-center justify-between">
-          <View className="flex-1 pr-3">
-            <View className="flex-row items-center gap-1.5">
-              <Ionicons name="globe-outline" size={16} color="#38BDF8" />
-              <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Ionicons name="globe-outline" size={16} color={colorScheme.primary} />
+              <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
                 DeepSeek 官方联网搜索
               </Text>
             </View>
-            <Text className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 18, color: colorScheme.onSurfaceVariant }}>
               直连 DeepSeek 官方内置工具（deepseek_web_search + deepseek_read_url）与官方搜索接口，自动多词检索、精读网页正文并附可点击参考来源，复用你已填的 DeepSeek API Key。
             </Text>
           </View>
@@ -611,80 +697,92 @@ function AgentSkillsEditor() {
             accessibilityLabel="开启 DeepSeek 官方联网搜索"
             value={agent.webSearchEnabled}
             onValueChange={(webSearchEnabled) => updateAgent({ webSearchEnabled })}
-            trackColor={{ true: "#38BDF8", false: "#64748B" }}
+            trackColor={switchTrack}
           />
         </View>
         {!apiKey ? (
-          <Pressable
+          <PrismCard
+            radius={AppCorner.md}
+            padding={12}
+            fill={colorScheme.warningContainer}
             accessibilityRole="button"
             onPress={() => router.push("/settings/ai")}
-            className="mt-3 flex-row items-center justify-between rounded-2xl border border-amber-400/40 bg-amber-400/12 px-3.5 py-2.5"
+            style={{ marginTop: 12 }}
+            contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}
           >
-            <Text className="flex-1 text-[11.5px] font-semibold text-amber-700 dark:text-amber-300">
+            <Text style={{ flex: 1, fontSize: 11.5, fontWeight: "600", color: colorScheme.onWarningContainer }}>
               尚未填写 DeepSeek API Key，点此前往配置后即可使用官方联网搜索
             </Text>
-            <Ionicons name="chevron-forward" size={15} color="#D97706" />
-          </Pressable>
+            <Ionicons name="chevron-forward" size={15} color={colorScheme.warning} />
+          </PrismCard>
         ) : (
-          <View className="mt-3 rounded-2xl bg-emerald-400/12 px-3 py-2">
-            <Text className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+          <PrismCard
+            radius={AppCorner.md}
+            padding={10}
+            fill={colorScheme.successContainer}
+            style={{ marginTop: 12 }}
+          >
+            <Text style={{ fontSize: 11, fontWeight: "500", color: colorScheme.onSuccessContainer }}>
               ✓ 已绑定 DeepSeek API Key · 遇到不支持内置工具的第三方代理会自动无缝回退备用检索
             </Text>
-          </View>
+          </PrismCard>
         )}
       </Card>
 
       {/* 2. 深度思考策略 */}
       <Card>
-        <View className="flex-row items-center gap-1.5">
-          <Ionicons name="bulb-outline" size={16} color="#A78BFA" />
-          <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          <Ionicons name="bulb-outline" size={16} color={colorScheme.tertiary} />
+          <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
             思考深度模式
           </Text>
         </View>
-        <Text className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+        <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 18, color: colorScheme.onSurfaceVariant }}>
           控制大肥鱼回答前是否开启 DeepSeek 深度思考链，让查资料、排课和复杂推理更聪明。
         </Text>
-        <View className="mt-3 gap-2">
+        <View style={{ marginTop: 12, gap: 8 }}>
           {THINKING_OPTIONS.map((opt) => {
             const active = agent.thinkingMode === opt.mode;
             return (
-              <Pressable
+              <PrismCard
                 key={opt.mode}
+                radius={AppCorner.md}
+                padding={12}
+                isSelected={active}
+                fill={active ? rgba(colorScheme.primary, isDark ? 0.2 : 0.12) : undefined}
                 accessibilityRole="radio"
-                accessibilityState={{ checked: active }}
                 onPress={() => updateAgent({ thinkingMode: opt.mode })}
-                className={`rounded-2xl border p-3 ${
-                  active
-                    ? "border-sky-400/65 bg-sky-400/15"
-                    : "border-slate-300/25 bg-white/15 dark:bg-white/[0.03]"
-                }`}
               >
-                <View className="flex-row items-center justify-between">
-                  <View className="flex-row items-center gap-2">
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
                     <Text
-                      className={`text-[13px] font-bold ${
-                        active
-                          ? "text-sky-600 dark:text-sky-300"
-                          : "text-slate-700 dark:text-slate-200"
-                      }`}
+                      style={{
+                        fontSize: 13,
+                        fontWeight: "700",
+                        color: active ? colorScheme.primary : colorScheme.onSurface,
+                      }}
                     >
                       {opt.label}
                     </Text>
-                    <View className="rounded-full bg-sky-400/15 px-2 py-0.5">
-                      <Text className="text-[10px] font-bold text-sky-600 dark:text-sky-300">
+                    <View
+                      style={{
+                        borderRadius: AppCorner.full,
+                        backgroundColor: colorScheme.primaryContainer,
+                        paddingHorizontal: 8,
+                        paddingVertical: 2,
+                      }}
+                    >
+                      <Text style={{ fontSize: 10, fontWeight: "700", color: colorScheme.onPrimaryContainer }}>
                         {opt.badge}
                       </Text>
                     </View>
                   </View>
-                  {active ? (
-                    <Ionicons name="checkmark-circle" size={18} color="#38BDF8" />
-                  ) : null}
+                  {active ? <SelectionCheck size={18} /> : null}
                 </View>
-                <Text className="mt-1 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+                <Text style={{ marginTop: 4, fontSize: 11, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
                   {opt.desc}
                 </Text>
-              </Pressable>
+              </PrismCard>
             );
           })}
         </View>
@@ -692,26 +790,38 @@ function AgentSkillsEditor() {
 
       {/* 3. 本地 App 技能开关 */}
       <Card>
-        <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+        <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
           Agent 本地技能权限
         </Text>
-        <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+        <Text style={{ marginTop: 4, fontSize: subSize, color: colorScheme.onSurfaceVariant }}>
           按需启停大肥鱼能主动触发的应用能力，实时作用于下一轮对话。
         </Text>
-        <View className="mt-3 gap-2.5">
+        <View style={{ marginTop: 12, gap: 10 }}>
           {skillItems.map((item) => (
-            <View
+            <PrismCard
               key={item.key}
-              className="flex-row items-center justify-between rounded-2xl bg-white/25 px-3 py-2.5 dark:bg-white/[0.04]"
+              radius={AppCorner.md}
+              padding={11}
+              contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
             >
-              <View className="mr-3 h-9 w-9 items-center justify-center rounded-xl bg-sky-400/15">
-                <Ionicons name={item.icon} size={18} color="#38BDF8" />
+              <View
+                style={{
+                  marginRight: 12,
+                  width: 36,
+                  height: 36,
+                  borderRadius: 12,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  backgroundColor: rgba(colorScheme.primary, isDark ? 0.2 : 0.12),
+                }}
+              >
+                <Ionicons name={item.icon} size={18} color={colorScheme.primary} />
               </View>
-              <View className="flex-1 pr-2">
-                <Text className="text-[12.5px] font-bold text-slate-800 dark:text-slate-100">
+              <View style={{ flex: 1, paddingRight: 8 }}>
+                <Text style={{ fontSize: 12.5, fontWeight: "700", color: colorScheme.onSurface }}>
                   {item.title}
                 </Text>
-                <Text className="mt-0.5 text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
+                <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 15, color: colorScheme.onSurfaceVariant }}>
                   {item.desc}
                 </Text>
               </View>
@@ -721,24 +831,24 @@ function AgentSkillsEditor() {
                 onValueChange={(v) =>
                   updateAgent({ skills: { ...agent.skills, [item.key]: v } })
                 }
-                trackColor={{ true: "#38BDF8", false: "#64748B" }}
+                trackColor={switchTrack}
               />
-            </View>
+            </PrismCard>
           ))}
         </View>
       </Card>
 
       {/* 4. 成绩与空课感知开关 */}
       <Card>
-        <View className="flex-row items-center justify-between">
-          <View className="flex-1 pr-3">
-            <View className="flex-row items-center gap-1.5">
-              <Ionicons name="school-outline" size={16} color="#38BDF8" />
-              <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+              <Ionicons name="school-outline" size={16} color={colorScheme.primary} />
+              <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
                 允许大肥鱼参考成绩与空课
               </Text>
             </View>
-            <Text className="mt-1 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 17, color: colorScheme.onSurfaceVariant }}>
               开启后大肥鱼可结合成绩绩点与空课表给出复习规划建议，关闭后不再向 AI 传入成绩数据
             </Text>
           </View>
@@ -746,20 +856,20 @@ function AgentSkillsEditor() {
             accessibilityLabel="允许大肥鱼参考成绩与空课"
             value={whaleShareGrades}
             onValueChange={setWhaleShareGrades}
-            trackColor={{ true: "#38BDF8", false: "#64748B" }}
+            trackColor={switchTrack}
           />
         </View>
       </Card>
 
       {/* 5. 召唤口令 */}
       <Card>
-        <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+        <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
           召唤口令
         </Text>
-        <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+        <Text style={{ marginTop: 4, fontSize: subSize, color: colorScheme.onSurfaceVariant }}>
           在普通助手对话中发送该口令可快速唤出 {persona.name}（2～12 个字）
         </Text>
-        <View className="mt-3 flex-row items-center gap-2">
+        <View style={{ marginTop: 12, flexDirection: "row", alignItems: "center", gap: 8 }}>
           <TextInput
             accessibilityLabel="召唤口令"
             value={currentPhrase}
@@ -769,11 +879,13 @@ function AgentSkillsEditor() {
             }}
             maxLength={12}
             placeholder="2～12 个字"
-            placeholderTextColor="#94A3B8"
-            className="flex-1 rounded-xl border border-slate-300/35 bg-white/40 px-3 py-2 text-[13px] text-slate-800 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100"
+            placeholderTextColor={inputProps.placeholderTextColor}
+            style={[inputProps.style, { flex: 1, marginTop: 0, paddingVertical: 10 }]}
           />
-          <Pressable
-            accessibilityRole="button"
+          <PrismButton
+            label="保存"
+            variant="filled"
+            size="section"
             onPress={() => {
               const cleaned = currentPhrase.replace(/[\s「」"“”'']/g, "").slice(0, 12);
               if (cleaned.length < 2) {
@@ -784,13 +896,10 @@ function AgentSkillsEditor() {
               setPhraseDraft(null);
               setPhraseSaved(true);
             }}
-            className="rounded-xl bg-sky-500 px-3.5 py-2.5"
-          >
-            <Text className="text-xs font-bold text-white">保存</Text>
-          </Pressable>
+          />
         </View>
         {phraseSaved ? (
-          <Text className="mt-1.5 text-[11px] text-emerald-600 dark:text-emerald-300">
+          <Text style={{ marginTop: 6, fontSize: 11, color: colorScheme.success }}>
             已更新召唤口令为「{whalePhrase}」
           </Text>
         ) : null}
@@ -801,31 +910,31 @@ function AgentSkillsEditor() {
         <Pressable
           accessibilityRole="button"
           onPress={() => setShowPromptPreview((v) => !v)}
-          className="flex-row items-center justify-between"
+          style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
         >
-          <View className="flex-1 pr-2">
-            <Text className="text-[14px] font-bold text-slate-800 dark:text-white">
+          <View style={{ flex: 1, paddingRight: 8 }}>
+            <Text style={{ fontSize: 14, fontWeight: "700", color: colorScheme.onSurface }}>
               预览当前实际 Agent 系统提示词
             </Text>
-            <Text className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 2, fontSize: 10.5, color: colorScheme.onSurfaceVariant }}>
               查看人设、临时指令、滑条与技能协议拼装后的真实上下文
             </Text>
           </View>
           <Ionicons
             name={showPromptPreview ? "chevron-up" : "chevron-down"}
             size={18}
-            color="#64748B"
+            color={colorScheme.onSurfaceVariant}
           />
         </Pressable>
         {showPromptPreview ? (
-          <View className="mt-3 rounded-2xl bg-slate-900/5 p-3 dark:bg-black/25">
+          <PrismCard radius={AppCorner.md} padding={12} style={{ marginTop: 12 }}>
             <Text
               selectable
-              className="text-[11px] leading-5 text-slate-600 dark:text-slate-300"
+              style={{ fontSize: 11, lineHeight: 19, color: colorScheme.onSurfaceVariant }}
             >
               {promptPreview}
             </Text>
-          </View>
+          </PrismCard>
         ) : null}
       </Card>
     </>
@@ -837,6 +946,7 @@ function Confirm({
   title,
   body,
   confirm,
+  destructive = false,
   onConfirm,
   onCancel,
 }: {
@@ -844,43 +954,34 @@ function Confirm({
   title: string;
   body: string;
   confirm: string;
+  destructive?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
-      <View className="flex-1 items-center justify-center bg-black/60 px-6">
-        <View
-          accessibilityViewIsModal
-          className="w-full max-w-md rounded-3xl bg-slate-100 p-5 dark:bg-slate-900"
-        >
-          <Text className="text-[17px] font-bold text-slate-900 dark:text-white">{title}</Text>
-          <Text className="mt-3 text-[13px] leading-6 text-slate-600 dark:text-slate-300">
-            {body}
-          </Text>
-          <View className="mt-4 flex-row justify-end gap-3">
-            <Pressable
-              accessibilityRole="button"
-              onPress={onCancel}
-              className="min-h-11 justify-center px-4"
-            >
-              <Text className="text-slate-500">取消</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={onConfirm}
-              className="min-h-11 justify-center rounded-xl bg-sky-500 px-4"
-            >
-              <Text className="font-bold text-white">{confirm}</Text>
-            </Pressable>
-          </View>
-        </View>
-      </View>
-    </Modal>
+    <PrismDialog
+      visible={visible}
+      onClose={onCancel}
+      title={title}
+      message={body}
+      actions={[
+        { label: "取消", role: "cancel", onPress: onCancel },
+        {
+          label: confirm,
+          role: destructive ? "destructive" : "default",
+          onPress: onConfirm,
+        },
+      ]}
+    />
   );
 }
 
 function MemoryEditor() {
+  const { colorScheme } = usePrismTheme();
+  const titleSize = useScaledFont(15);
+  const subSize = useScaledFont(11.5);
+  const inputProps = usePrismInputStyle();
+
   const persona = useWhalePersona((s) => s.persona);
   const apiKey = useSettings((s) => s.apiKey);
   const careBond = useWhalePet((s) => s.care.bond);
@@ -940,41 +1041,62 @@ function MemoryEditor() {
     }
   };
 
+  const switchTrack = {
+    true: colorScheme.primary,
+    false: rgba(colorScheme.onSurfaceVariant, 0.35),
+  };
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+
   return (
     <>
       {/* 动态情绪温度 & 羁绊成长卡片 */}
       <Card>
-        <View className="flex-row items-center justify-between">
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
           <View>
-            <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+            <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
               她的心境与默契
             </Text>
-            <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 2, fontSize: 11, color: colorScheme.onSurfaceVariant }}>
               陪伴 {bond.daysActive} 天 · {bond.chatTurns} 轮对话 · {bond.interactions} 次互动
             </Text>
           </View>
-          <View className="rounded-full bg-sky-400/15 px-3 py-1">
-            <Text className="text-[11px] font-bold text-sky-600 dark:text-sky-300">
+          <View
+            style={{
+              borderRadius: AppCorner.full,
+              backgroundColor: colorScheme.primaryContainer,
+              paddingHorizontal: 12,
+              paddingVertical: 4,
+            }}
+          >
+            <Text style={{ fontSize: 11, fontWeight: "700", color: colorScheme.onPrimaryContainer }}>
               Lv.{stage.level} {stage.title}
             </Text>
           </View>
         </View>
-        <View className="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-300/40 dark:bg-white/10">
+        <View
+          style={{
+            marginTop: 12,
+            height: 6,
+            overflow: "hidden",
+            borderRadius: AppCorner.full,
+            backgroundColor: rgba(colorScheme.onSurface, 0.12),
+          }}
+        >
           <View
             style={{
               width: `${Math.max(6, Math.round(stage.progress * 100))}%`,
               height: "100%",
-              backgroundColor: "#38BDF8",
+              backgroundColor: colorScheme.primary,
             }}
           />
         </View>
-        <View className="mt-3 rounded-2xl bg-white/25 px-3 py-2.5 dark:bg-white/[0.04]">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1 pr-2">
-              <Text className="text-[12px] font-bold text-slate-700 dark:text-slate-100">
+        <PrismCard radius={AppCorner.md} padding={12} style={{ marginTop: 12 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+            <View style={{ flex: 1, paddingRight: 8 }}>
+              <Text style={{ fontSize: 12, fontWeight: "700", color: colorScheme.onSurface }}>
                 此刻心境：{emotionDesc.label}
               </Text>
-              <Text className="mt-0.5 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+              <Text style={{ marginTop: 2, fontSize: 11, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
                 {emotion.reason ? `因为「${emotion.reason}」· ` : ""}
                 {emotionDesc.hint}
               </Text>
@@ -988,22 +1110,30 @@ function MemoryEditor() {
               }}
             />
           </View>
-          <View className="mt-2.5 flex-row gap-2">
+          <View style={{ marginTop: 10, flexDirection: "row", gap: 8 }}>
             {[
-              { label: "愉悦", val: Math.round((emotion.pleasure + 100) / 2), color: "#38BDF8" },
-              { label: "活力", val: Math.round((emotion.arousal + 100) / 2), color: "#34D399" },
-              { label: "小傲娇", val: Math.round((emotion.dominance + 100) / 2), color: "#A78BFA" },
+              { label: "愉悦", val: Math.round((emotion.pleasure + 100) / 2), color: colorScheme.primary },
+              { label: "活力", val: Math.round((emotion.arousal + 100) / 2), color: colorScheme.success },
+              { label: "小傲娇", val: Math.round((emotion.dominance + 100) / 2), color: colorScheme.tertiary },
             ].map((m) => (
-              <View key={m.label} className="flex-1">
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+              <View key={m.label} style={{ flex: 1 }}>
+                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                  <Text style={{ fontSize: 10, fontWeight: "600", color: colorScheme.onSurfaceVariant }}>
                     {m.label}
                   </Text>
-                  <Text style={{ color: m.color }} className="text-[10px] font-bold">
+                  <Text style={{ fontSize: 10, fontWeight: "700", color: m.color }}>
                     {m.val}
                   </Text>
                 </View>
-                <View className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-300/40 dark:bg-white/10">
+                <View
+                  style={{
+                    marginTop: 4,
+                    height: 6,
+                    overflow: "hidden",
+                    borderRadius: AppCorner.full,
+                    backgroundColor: rgba(colorScheme.onSurface, 0.12),
+                  }}
+                >
                   <View
                     style={{
                       width: `${Math.max(5, Math.min(100, m.val))}%`,
@@ -1015,16 +1145,16 @@ function MemoryEditor() {
               </View>
             ))}
           </View>
-        </View>
+        </PrismCard>
       </Card>
 
       <Card>
-        <View className="flex-row items-center justify-between">
-          <View className="flex-1 pr-3">
-            <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
               记忆小本本
             </Text>
-            <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 4, fontSize: 11, color: colorScheme.onSurfaceVariant }}>
               {facts.length}/{MAX_WHALE_FACTS} 事实 · {activeLoops.length} 牵挂 · {episodes.length} 回忆 · {reflections.length} 洞察
             </Text>
           </View>
@@ -1032,16 +1162,21 @@ function MemoryEditor() {
             accessibilityLabel="自动记住长期偏好"
             value={autoMemory}
             onValueChange={setAutoMemory}
-            trackColor={{ true: "#38BDF8", false: "#64748B" }}
+            trackColor={switchTrack}
           />
         </View>
 
-        <View className="mt-3 flex-row items-center justify-between rounded-2xl bg-white/20 px-3 py-2.5 dark:bg-white/[0.04]">
-          <View className="flex-1 pr-3">
-            <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+        <PrismCard
+          radius={AppCorner.md}
+          padding={12}
+          style={{ marginTop: 12 }}
+          contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+        >
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={{ fontSize: 12, fontWeight: "600", color: colorScheme.onSurface }}>
               自动反思与整理记忆
             </Text>
-            <Text className="mt-0.5 text-[10px] leading-4 text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 2, fontSize: 10, lineHeight: 15, color: colorScheme.onSurfaceVariant }}>
               每积累 14 轮对话静默整理一次重复事实、沉淀相处洞察与共同梗
             </Text>
           </View>
@@ -1049,71 +1184,87 @@ function MemoryEditor() {
             accessibilityLabel="自动反思与整理记忆"
             value={autoReflect}
             onValueChange={setAutoReflect}
-            trackColor={{ true: "#38BDF8", false: "#64748B" }}
+            trackColor={switchTrack}
           />
-        </View>
+        </PrismCard>
 
-        <Pressable
-          accessibilityRole="button"
-          disabled={reflecting || !apiKey}
-          onPress={() => void runReflectNow()}
-          className={`mt-3 min-h-10 items-center justify-center rounded-xl border ${
-            reflecting || !apiKey
-              ? "border-slate-300/30 bg-slate-400/20"
-              : "border-sky-400/45 bg-sky-400/15"
-          }`}
-        >
-          <Text className="text-[12px] font-bold text-sky-700 dark:text-sky-200">
-            {reflecting
+        <PrismButton
+          label={
+            reflecting
               ? "正在整理回忆与默契…"
               : apiKey
                 ? "立即帮她整理一次回忆"
-                : "填写 API Key 后可手动整理回忆"}
-          </Text>
-        </Pressable>
+                : "填写 API Key 后可手动整理回忆"
+          }
+          variant="tonal"
+          size="md"
+          fullWidth
+          loading={reflecting}
+          disabled={reflecting || !apiKey}
+          tintColor={colorScheme.primary}
+          onPress={() => void runReflectNow()}
+          style={{ marginTop: 12 }}
+        />
         {reflectHint ? (
           <Text
             accessibilityLiveRegion="polite"
-            className="mt-2 text-[11px] leading-5 text-sky-700 dark:text-sky-300"
+            style={{ marginTop: 8, fontSize: 11, lineHeight: 18, color: colorScheme.primary }}
           >
             {reflectHint}
           </Text>
         ) : null}
 
         {/* 记忆分层子标签 */}
-        <View className="mt-4 flex-row rounded-xl bg-white/20 p-1 dark:bg-white/[0.05]">
-          {(
-            [
-              { key: "facts", label: `核心事实 (${facts.length})` },
-              { key: "loops", label: `牵挂回忆 (${activeLoops.length + episodes.length})` },
-              { key: "reflections", label: `洞察默契 (${reflections.length})` },
-            ] as const
-          ).map((item) => (
-            <Pressable
-              key={item.key}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: section === item.key }}
-              onPress={() => setSection(item.key)}
-              className={`min-h-9 flex-1 items-center justify-center rounded-lg ${
-                section === item.key ? "bg-sky-400/25" : ""
-              }`}
-            >
-              <Text
-                className={`text-[11px] font-bold ${
-                  section === item.key
-                    ? "text-sky-600 dark:text-sky-300"
-                    : "text-slate-500 dark:text-slate-400"
-                }`}
-              >
-                {item.label}
-              </Text>
-            </Pressable>
-          ))}
+        <View
+          style={{
+            marginTop: 16,
+            flexDirection: "row",
+            borderRadius: AppCorner.md,
+            backgroundColor: blockSurface,
+            padding: 4,
+            gap: 4,
+          }}
+        >
+          <SurfaceScope level="block">
+            {(
+              [
+                { key: "facts", label: `核心事实 (${facts.length})` },
+                { key: "loops", label: `牵挂回忆 (${activeLoops.length + episodes.length})` },
+                { key: "reflections", label: `洞察默契 (${reflections.length})` },
+              ] as const
+            ).map((item) => {
+              const active = section === item.key;
+              return (
+                <PrismCard
+                  key={item.key}
+                  radius={AppCorner.sm}
+                  isSelected={active}
+                  fillsSelection
+                  haptic
+                  accessibilityRole="tab"
+                  onPress={() => setSection(item.key)}
+                  style={{ flex: 1 }}
+                  contentStyle={{ minHeight: 36, alignItems: "center", justifyContent: "center" }}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: "700",
+                      color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant,
+                    }}
+                  >
+                    {item.label}
+                  </Text>
+                </PrismCard>
+              );
+            })}
+          </SurfaceScope>
         </View>
 
         {section === "facts" ? (
           <>
-            <Text className="mt-3 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
+            <Text style={{ marginTop: 12, fontSize: subSize, lineHeight: 18, color: colorScheme.onSurfaceVariant }}>
               {autoMemory
                 ? "自动按相关度、时间与重要度三维召回，并支持冲突自动更新；手动编辑的记忆永不被覆盖。"
                 : "自动记忆已暂停，已有记忆仍会用于回答。"}
@@ -1125,38 +1276,34 @@ function MemoryEditor() {
               maxLength={180}
               placeholder="例如：我喜欢被叫阿顾，不喜欢香菜。"
             />
-            <View className="mt-3 flex-row items-center gap-3">
-              <Pressable
-                accessibilityRole="button"
+            <View style={{ marginTop: 12, flexDirection: "row", alignItems: "center", gap: 10 }}>
+              <PrismButton
+                label={editingId ? "保存记忆" : "添加记忆"}
+                variant="filled"
+                size="md"
                 disabled={!text.trim() || (full && !editingId)}
                 onPress={() => {
                   saveFact(text, editingId);
                   setText("");
                   setEditingId(undefined);
                 }}
-                className={`min-h-11 flex-1 items-center justify-center rounded-xl ${
-                  text.trim() && (!full || editingId) ? "bg-sky-500" : "bg-slate-400/50"
-                }`}
-              >
-                <Text className="text-[12px] font-bold text-white">
-                  {editingId ? "保存记忆" : "添加记忆"}
-                </Text>
-              </Pressable>
+                style={{ flex: 1 }}
+              />
               {editingId ? (
-                <Pressable
-                  accessibilityRole="button"
+                <PrismButton
+                  label="取消"
+                  variant="text"
+                  size="md"
+                  tintColor={colorScheme.onSurfaceVariant}
                   onPress={() => {
                     setEditingId(undefined);
                     setText("");
                   }}
-                  className="min-h-11 justify-center px-3"
-                >
-                  <Text className="text-slate-500">取消</Text>
-                </Pressable>
+                />
               ) : null}
             </View>
             {full ? (
-              <Text className="mt-2 text-[11px] text-amber-600 dark:text-amber-300">
+              <Text style={{ marginTop: 8, fontSize: 11, color: colorScheme.warning }}>
                 核心事实已满额，新增高重要度自动事实会自动替换最久未用的低权重条目。
               </Text>
             ) : null}
@@ -1165,11 +1312,11 @@ function MemoryEditor() {
               value={query}
               onChangeText={setQuery}
               placeholder="找一条记忆…"
-              placeholderTextColor="#94A3B8"
-              className={inputClass}
+              placeholderTextColor={inputProps.placeholderTextColor}
+              style={inputProps.style}
             />
             {!visibleFacts.length ? (
-              <Text className="py-6 text-center text-[12px] text-slate-500 dark:text-slate-400">
+              <Text style={{ paddingVertical: 24, textAlign: "center", fontSize: 12, color: colorScheme.onSurfaceVariant }}>
                 {query ? "没找到匹配的记忆" : "还没有长期记忆，聊聊你喜欢什么吧。"}
               </Text>
             ) : null}
@@ -1178,180 +1325,206 @@ function MemoryEditor() {
               .map((f) => {
                 const cat = f.category ?? inferFactCategory(f.key, f.text);
                 return (
-                  <View
+                  <PrismCard
                     key={f.id}
-                    className="mt-3 rounded-2xl bg-white/25 p-3 dark:bg-white/[0.04]"
+                    radius={AppCorner.md}
+                    padding={12}
+                    style={{ marginTop: 12 }}
                   >
-                    <View className="flex-row items-center justify-between">
-                      <Text className="rounded-md bg-sky-400/15 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                        {CATEGORY_LABELS[cat]}
-                      </Text>
-                      <Text className="text-[10px] text-slate-400">
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                      <View
+                        style={{
+                          borderRadius: AppCorner.xs + 2,
+                          backgroundColor: colorScheme.primaryContainer,
+                          paddingHorizontal: 8,
+                          paddingVertical: 2,
+                        }}
+                      >
+                        <Text style={{ fontSize: 10, fontWeight: "600", color: colorScheme.onPrimaryContainer }}>
+                          {CATEGORY_LABELS[cat]}
+                        </Text>
+                      </View>
+                      <Text style={{ fontSize: 10, color: colorScheme.onSurfaceVariant }}>
                         {new Date(f.updatedAt).toLocaleDateString()}
                       </Text>
                     </View>
                     <Text
                       selectable
-                      className="mt-1.5 text-[13px] leading-6 text-slate-700 dark:text-slate-100"
+                      style={{ marginTop: 6, fontSize: 13, lineHeight: 21, color: colorScheme.onSurface }}
                     >
                       {f.text}
                     </Text>
-                    <Text className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                    <Text style={{ marginTop: 4, fontSize: 10, color: colorScheme.onSurfaceVariant }}>
                       {f.source === "manual" ? "你亲手写的 · 不会被自动覆盖" : "从聊天中记住"}
                     </Text>
                     {f.evidence ? (
-                      <Text className="mt-1 text-[10px] leading-4 text-slate-500 dark:text-slate-400">
+                      <Text style={{ marginTop: 4, fontSize: 10, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
                         原话：「{f.evidence}」
                       </Text>
                     ) : null}
-                    <View className="mt-1 flex-row justify-end gap-4">
-                      <Pressable
-                        accessibilityRole="button"
+                    <View style={{ marginTop: 4, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                      <PrismButton
+                        label="编辑"
+                        variant="text"
+                        size="compact"
                         accessibilityLabel={`编辑记忆：${f.text}`}
                         onPress={() => {
                           setEditingId(f.id);
                           setText(f.text);
                         }}
-                        className="min-h-11 justify-center"
-                      >
-                        <Text className="text-[12px] text-sky-600 dark:text-sky-300">编辑</Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
+                      />
+                      <PrismButton
+                        label="删除"
+                        variant="text"
+                        size="compact"
+                        tintColor={colorScheme.destructive}
                         accessibilityLabel={`删除记忆：${f.text}`}
                         onPress={() => setConfirm(f.id)}
-                        className="min-h-11 justify-center"
-                      >
-                        <Text className="text-[12px] text-rose-500 dark:text-rose-300">删除</Text>
-                      </Pressable>
+                      />
                     </View>
-                  </View>
+                  </PrismCard>
                 );
               })}
           </>
         ) : null}
 
         {section === "loops" ? (
-          <View className="mt-3">
-            <Text className="text-[12px] font-bold text-slate-700 dark:text-slate-200">
+          <View style={{ marginTop: 12 }}>
+            <Text style={{ fontSize: 12, fontWeight: "700", color: colorScheme.onSurface }}>
               近期牵挂与约定
             </Text>
             {!activeLoops.length ? (
-              <Text className="py-3 text-[11px] text-slate-500 dark:text-slate-400">
+              <Text style={{ paddingVertical: 12, fontSize: 11, color: colorScheme.onSurfaceVariant }}>
                 聊到考试、DDL、出行或约定，她会自动记在这里并在临近时主动关心你。
               </Text>
             ) : (
               activeLoops.map((loop) => (
-                <View
+                <PrismCard
                   key={loop.id}
-                  className="mt-2 rounded-2xl bg-white/25 p-3 dark:bg-white/[0.04]"
+                  radius={AppCorner.md}
+                  padding={12}
+                  style={{ marginTop: 8 }}
                 >
-                  <Text className="text-[13px] font-medium text-slate-700 dark:text-slate-100">
+                  <Text style={{ fontSize: 13, fontWeight: "500", color: colorScheme.onSurface }}>
                     {loop.topic}
                   </Text>
                   {loop.dueHint ? (
-                    <Text className="mt-1 text-[10px] text-sky-600 dark:text-sky-300">
+                    <Text style={{ marginTop: 4, fontSize: 10, color: colorScheme.primary }}>
                       时间线索：{loop.dueHint}
                     </Text>
                   ) : null}
-                  <View className="mt-1.5 flex-row justify-end gap-4">
-                    <Pressable
+                  <View style={{ marginTop: 6, flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                    <PrismButton
+                      label="标记已完成"
+                      variant="text"
+                      size="compact"
+                      tintColor={colorScheme.success}
                       onPress={() => resolveOpenLoop(loop.id)}
-                      className="min-h-9 justify-center"
-                    >
-                      <Text className="text-[11px] text-emerald-600 dark:text-emerald-300">
-                        标记已完成
-                      </Text>
-                    </Pressable>
-                    <Pressable
+                    />
+                    <PrismButton
+                      label="移除"
+                      variant="text"
+                      size="compact"
+                      tintColor={colorScheme.destructive}
                       onPress={() => removeOpenLoop(loop.id)}
-                      className="min-h-9 justify-center"
-                    >
-                      <Text className="text-[11px] text-rose-500 dark:text-rose-300">移除</Text>
-                    </Pressable>
+                    />
                   </View>
-                </View>
+                </PrismCard>
               ))
             )}
-            <Text className="mt-4 text-[12px] font-bold text-slate-700 dark:text-slate-200">
+            <Text style={{ marginTop: 16, fontSize: 12, fontWeight: "700", color: colorScheme.onSurface }}>
               重要情景回忆
             </Text>
             {!episodes.length ? (
-              <Text className="py-3 text-[11px] text-slate-500 dark:text-slate-400">
+              <Text style={{ paddingVertical: 12, fontSize: 11, color: colorScheme.onSurfaceVariant }}>
                 聊到有情绪起伏或值得记住的事情时，她会悄悄记下那段回忆。
               </Text>
             ) : (
               [...episodes]
                 .sort((a, b) => b.at - a.at)
                 .map((ep) => (
-                  <View
+                  <PrismCard
                     key={ep.id}
-                    className="mt-2 rounded-2xl bg-white/25 p-3 dark:bg-white/[0.04]"
+                    radius={AppCorner.md}
+                    padding={12}
+                    style={{ marginTop: 8 }}
                   >
-                    <Text className="text-[12.5px] leading-5 text-slate-700 dark:text-slate-100">
+                    <Text style={{ fontSize: 12.5, lineHeight: 19, color: colorScheme.onSurface }}>
                       {ep.summary}
                     </Text>
-                    <View className="mt-1 flex-row items-center justify-between">
-                      <Text className="text-[10px] text-slate-500 dark:text-slate-400">
+                    <View style={{ marginTop: 4, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                      <Text style={{ fontSize: 10, color: colorScheme.onSurfaceVariant }}>
                         {ep.emotion ? `当时情绪：${ep.emotion} · ` : ""}
                         {new Date(ep.at).toLocaleDateString()}
                       </Text>
-                      <Pressable
+                      <PrismButton
+                        label="删除"
+                        variant="text"
+                        size="compact"
+                        tintColor={colorScheme.destructive}
                         onPress={() => removeEpisode(ep.id)}
-                        className="min-h-8 justify-center"
-                      >
-                        <Text className="text-[11px] text-rose-500 dark:text-rose-300">删除</Text>
-                      </Pressable>
+                      />
                     </View>
-                  </View>
+                  </PrismCard>
                 ))
             )}
           </View>
         ) : null}
 
         {section === "reflections" ? (
-          <View className="mt-3">
+          <View style={{ marginTop: 12 }}>
             {!reflections.length ? (
-              <Text className="py-5 text-center text-[11.5px] leading-5 text-slate-500 dark:text-slate-400">
+              <Text style={{ paddingVertical: 20, textAlign: "center", fontSize: 11.5, lineHeight: 19, color: colorScheme.onSurfaceVariant }}>
                 相处一阵子后，她会把对你的理解、你们的共同梗和相处里程碑沉淀在这里，也可以点上方按钮手动整理。
               </Text>
             ) : (
               [...reflections]
                 .sort((a, b) => b.updatedAt - a.updatedAt)
                 .map((item) => (
-                  <View
+                  <PrismCard
                     key={item.id}
-                    className="mt-2 rounded-2xl bg-white/25 p-3 dark:bg-white/[0.04]"
+                    radius={AppCorner.md}
+                    padding={12}
+                    style={{ marginTop: 8 }}
                   >
-                    <View className="flex-row items-center justify-between">
-                      <Text className="rounded-md bg-violet-400/15 px-2 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-300">
-                        {REFLECTION_LABELS[item.kind]}
-                      </Text>
-                      <Pressable
-                        onPress={() => removeReflection(item.id)}
-                        className="min-h-8 justify-center"
+                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                      <View
+                        style={{
+                          borderRadius: AppCorner.xs + 2,
+                          backgroundColor: colorScheme.tertiaryContainer,
+                          paddingHorizontal: 8,
+                          paddingVertical: 2,
+                        }}
                       >
-                        <Text className="text-[11px] text-rose-500 dark:text-rose-300">删除</Text>
-                      </Pressable>
+                        <Text style={{ fontSize: 10, fontWeight: "600", color: colorScheme.onTertiaryContainer }}>
+                          {REFLECTION_LABELS[item.kind]}
+                        </Text>
+                      </View>
+                      <PrismButton
+                        label="删除"
+                        variant="text"
+                        size="compact"
+                        tintColor={colorScheme.destructive}
+                        onPress={() => removeReflection(item.id)}
+                      />
                     </View>
-                    <Text className="mt-1.5 text-[12.5px] leading-5 text-slate-700 dark:text-slate-100">
+                    <Text style={{ marginTop: 6, fontSize: 12.5, lineHeight: 19, color: colorScheme.onSurface }}>
                       {item.text}
                     </Text>
-                  </View>
+                  </PrismCard>
                 ))
             )}
           </View>
         ) : null}
 
-        <Pressable
-          accessibilityRole="button"
+        <PrismButton
+          label="清空全部对话与记忆"
+          variant="destructive"
+          size="md"
+          fullWidth
           onPress={() => setConfirm("all")}
-          className="mt-4 min-h-12 items-center justify-center rounded-2xl border border-rose-400/30"
-        >
-          <Text className="text-[12px] text-rose-500 dark:text-rose-300">
-            清空全部对话与记忆
-          </Text>
-        </Pressable>
+          style={{ marginTop: 16 }}
+        />
       </Card>
       <Confirm
         visible={confirm !== null}
@@ -1362,6 +1535,7 @@ function MemoryEditor() {
             : "这条长期记忆会删除；自动记忆对应的来源消息也会移除，避免再次被旧对话找回。"
         }
         confirm="删除"
+        destructive
         onCancel={() => setConfirm(null)}
         onConfirm={() => {
           if (confirm === "all") clearMemory();
@@ -1376,36 +1550,54 @@ function MemoryEditor() {
 }
 
 function CompanionSettingsPanel() {
+  const { colorScheme } = usePrismTheme();
   const [sub, setSub] = useState<"voice" | "pet">("voice");
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
   return (
     <>
-      <View className="mb-4 flex-row rounded-2xl bg-white/25 p-1 dark:bg-white/[0.05]">
-        {(
-          [
-            { key: "voice", label: "声音与音效" },
-            { key: "pet", label: "屏幕桌宠" },
-          ] as const
-        ).map((item) => (
-          <Pressable
-            key={item.key}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: sub === item.key }}
-            onPress={() => setSub(item.key)}
-            className={`min-h-10 flex-1 items-center justify-center rounded-xl ${
-              sub === item.key ? "bg-sky-400/25" : ""
-            }`}
-          >
-            <Text
-              className={`text-[12px] font-bold ${
-                sub === item.key
-                  ? "text-sky-600 dark:text-sky-300"
-                  : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              {item.label}
-            </Text>
-          </Pressable>
-        ))}
+      <View
+        style={{
+          marginBottom: 16,
+          flexDirection: "row",
+          borderRadius: AppCorner.md,
+          backgroundColor: cardSurface,
+          padding: 4,
+          gap: 4,
+        }}
+      >
+        <SurfaceScope level="card">
+          {(
+            [
+              { key: "voice", label: "声音与音效" },
+              { key: "pet", label: "屏幕桌宠" },
+            ] as const
+          ).map((item) => {
+            const active = sub === item.key;
+            return (
+              <PrismCard
+                key={item.key}
+                radius={AppCorner.sm}
+                isSelected={active}
+                fillsSelection
+                haptic
+                accessibilityRole="tab"
+                onPress={() => setSub(item.key)}
+                style={{ flex: 1 }}
+                contentStyle={{ minHeight: 40, alignItems: "center", justifyContent: "center" }}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: "700",
+                    color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant,
+                  }}
+                >
+                  {item.label}
+                </Text>
+              </PrismCard>
+            );
+          })}
+        </SurfaceScope>
       </View>
       {sub === "voice" ? <WhaleVoiceSettings /> : <DesktopPetSettings />}
     </>
@@ -1413,73 +1605,118 @@ function CompanionSettingsPanel() {
 }
 
 export function WhaleSettingsScreen() {
+  const { colorScheme } = usePrismTheme();
+  const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const listInsets = getListInsets(width);
+  const headerTitleSize = useScaledFont(22);
+  const headerSubSize = useScaledFont(11.5);
+
   const persona = useWhalePersona((s) => s.persona);
   const personaHydrated = useWhalePersona((s) => s.hydrated);
   const memoryHydrated = useWhaleMemory((s) => s.hydrated);
   const [tab, setTab] = useState<"soul" | "skills" | "memory" | "companion">("soul");
 
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+
   return (
-    <View className="flex-1">
+    <View style={{ flex: 1 }}>
       <Backdrop>
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={{ flex: 1 }}
         >
-          <View className="flex-row items-center px-5 pb-3 pt-3">
-            <Pressable
-              accessibilityRole="button"
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              paddingHorizontal: listInsets.margin,
+              paddingBottom: 12,
+              paddingTop: 10,
+              gap: 12,
+            }}
+          >
+            <PrismButton
+              icon="chevron-back"
+              variant="tonal"
+              size="bar"
               accessibilityLabel="返回"
-              onPress={() => router.back()}
-              className="mr-3 h-11 w-11 items-center justify-center rounded-full bg-white/20 dark:bg-white/[0.07]"
-            >
-              <Ionicons name="chevron-back" size={20} color="#94A3B8" />
-            </Pressable>
-            <View>
-              <Text className="text-[22px] font-extrabold text-slate-800 dark:text-white">
+              onPress={() =>
+                router.canGoBack() ? router.back() : router.replace("/")
+              }
+            />
+            <View style={{ flex: 1 }}>
+              <Text
+                numberOfLines={1}
+                style={{ fontSize: headerTitleSize, fontWeight: "800", color: colorScheme.onSurface }}
+              >
                 {persona.name} Agent
               </Text>
-              <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <Text
+                numberOfLines={1}
+                style={{ marginTop: 2, fontSize: headerSubSize, color: colorScheme.onSurfaceVariant }}
+              >
                 人设灵魂 · 官方搜索技能 · 记忆与桌宠一站调整
               </Text>
             </View>
           </View>
 
-          <View className="mx-5 mb-4 flex-row rounded-2xl bg-white/20 p-1 dark:bg-white/[0.05]">
-            {(
-              [
-                { key: "soul", label: "灵魂人设" },
-                { key: "skills", label: "技能大脑" },
-                { key: "memory", label: "记忆大脑" },
-                { key: "companion", label: "声音桌宠" },
-              ] as const
-            ).map((t) => (
-              <Pressable
-                key={t.key}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: tab === t.key }}
-                aria-selected={tab === t.key}
-                onPress={() => setTab(t.key)}
-                className={`min-h-11 flex-1 items-center justify-center rounded-xl ${
-                  tab === t.key ? "bg-sky-400/25" : ""
-                }`}
-              >
-                <Text
-                  className={`text-[12px] font-bold ${
-                    tab === t.key
-                      ? "text-sky-600 dark:text-sky-300"
-                      : "text-slate-500 dark:text-slate-400"
-                  }`}
-                >
-                  {t.label}
-                </Text>
-              </Pressable>
-            ))}
+          <View
+            style={{
+              marginHorizontal: listInsets.margin,
+              marginBottom: 16,
+              flexDirection: "row",
+              borderRadius: AppCorner.md,
+              backgroundColor: cardSurface,
+              padding: 4,
+              gap: 4,
+            }}
+          >
+            <SurfaceScope level="card">
+              {(
+                [
+                  { key: "soul", label: "灵魂人设" },
+                  { key: "skills", label: "技能大脑" },
+                  { key: "memory", label: "记忆大脑" },
+                  { key: "companion", label: "声音桌宠" },
+                ] as const
+              ).map((t) => {
+                const active = tab === t.key;
+                return (
+                  <PrismCard
+                    key={t.key}
+                    radius={AppCorner.sm}
+                    isSelected={active}
+                    fillsSelection
+                    haptic
+                    accessibilityRole="tab"
+                    onPress={() => setTab(t.key)}
+                    style={{ flex: 1 }}
+                    contentStyle={{ minHeight: 42, alignItems: "center", justifyContent: "center" }}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        fontSize: 12,
+                        fontWeight: "700",
+                        color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant,
+                      }}
+                    >
+                      {t.label}
+                    </Text>
+                  </PrismCard>
+                );
+              })}
+            </SurfaceScope>
           </View>
 
           <ScrollView
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
-            contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 40 }}
+            contentContainerStyle={{
+              paddingHorizontal: listInsets.margin,
+              paddingBottom: Math.max(insets.bottom, 24) + 16,
+            }}
           >
             {personaHydrated && memoryHydrated ? (
               <>
@@ -1495,7 +1732,9 @@ export function WhaleSettingsScreen() {
                 {tab === "companion" ? <CompanionSettingsPanel /> : null}
               </>
             ) : (
-              <Text className="py-6 text-center text-slate-500">正在翻开小本本…</Text>
+              <Text style={{ paddingVertical: 24, textAlign: "center", color: colorScheme.onSurfaceVariant }}>
+                正在翻开小本本…
+              </Text>
             )}
           </ScrollView>
         </KeyboardAvoidingView>

@@ -10,7 +10,6 @@ import React, {
 } from "react";
 import { Alert, View, type StyleProp, type ViewStyle } from "react-native";
 
-import { ActionBar, type ActionItem } from "@/components/ActionBar";
 import type { AfterHoursKind } from "@/components/AfterHours";
 import { Backdrop } from "@/components/Backdrop";
 import {
@@ -36,7 +35,6 @@ import {
 import { ScheduleQuickCourseModal } from "@/components/schedule/ScheduleQuickCourseModal";
 import { ScheduleSwitcherModal } from "@/components/schedule/ScheduleSwitcherModal";
 import { WeekGrid } from "@/components/WeekGrid";
-import { WhaleAvatar } from "@/components/WhaleAvatar";
 import { GravityBadge } from "@/components/ZeroG";
 import { WEEKDAY_LABELS } from "@/constants/palette";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
@@ -45,8 +43,6 @@ import { useDataSession } from "@/store/useDataSession";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { useStudyProgress } from "@/store/useStudyProgress";
-import { useWhaleMemory } from "@/store/useWhaleMemory";
-import { useWhalePet } from "@/store/useWhalePet";
 import type { Course } from "@/types";
 import { selectHaptic, thumpHaptic } from "@/utils/haptics";
 import {
@@ -62,12 +58,12 @@ import {
 export interface CourseScheduleScreenProps {
   /** 打开 AI 识图导入 */
   onImport: () => void;
-  /** 打开课程表助手 */
-  onAssistant: () => void;
-  /** 打开成绩 */
-  onGrades: () => void;
-  /** 打开设置 */
-  onSettings: () => void;
+  /** 打开课程表助手（可选，主 Tab 架构下由 PrismNavigationDock 接管） */
+  onAssistant?: () => void;
+  /** 打开成绩（可选，主 Tab 架构下由 PrismNavigationDock 接管） */
+  onGrades?: () => void;
+  /** 打开设置（可选，主 Tab 架构下由 PrismNavigationDock 接管） */
+  onSettings?: () => void;
   /** 通往doordoor农场的小径（隐藏） */
   onFarm?: () => void;
   /** 外部控制的主题层容器样式 */
@@ -76,9 +72,6 @@ export interface CourseScheduleScreenProps {
 
 export function CourseScheduleScreen({
   onImport,
-  onAssistant,
-  onGrades,
-  onSettings,
   onFarm,
   style,
 }: CourseScheduleScreenProps) {
@@ -514,30 +507,6 @@ export function CourseScheduleScreen({
     [addCourse, updateCourse],
   );
 
-  const whaleActive = useWhaleMemory((s) => s.active);
-  const petVisible = useWhalePet((s) => s.visible);
-  const whaleMode = whaleActive || petVisible;
-
-  const actions: ActionItem[] = [
-    {
-      key: "add",
-      icon: "add-circle-outline",
-      label: "添加",
-      onPress: () => openCreate(),
-    },
-    { key: "import", icon: "sparkles", label: "导入", onPress: onImport },
-    {
-      key: "assistant",
-      icon: "chatbubble-ellipses",
-      label: "助手",
-      primary: true,
-      onPress: onAssistant,
-      iconNode: whaleMode ? <WhaleAvatar size={44} variant="dock" /> : undefined,
-    },
-    { key: "grades", icon: "school", label: "成绩", onPress: onGrades },
-    { key: "settings", icon: "options", label: "设置", onPress: onSettings },
-  ];
-
   const semesterBadge =
     semesterStatus.phase === "before"
       ? semesterStatus.daysUntilStart > 0
@@ -583,6 +552,8 @@ export function CourseScheduleScreen({
           onOpenSearchStats={() => setSearchStatsOpen(true)}
           onOpenHolidayShift={() => setHolidayOpen(true)}
           onOpenExport={() => setExportOpen(true)}
+          onAddCourse={() => openCreate()}
+          onImport={onImport}
         />
 
         {mode === "day" ? (
@@ -643,10 +614,6 @@ export function CourseScheduleScreen({
             />
           </View>
         )}
-
-        <View className="absolute bottom-0 left-0 right-0">
-          <ActionBar items={actions} />
-        </View>
       </Backdrop>
 
       {gravityOff ? <GravityBadge key={gravityToken} /> : null}

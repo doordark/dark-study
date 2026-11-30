@@ -2,20 +2,25 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo, useState } from "react";
 import {
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
-import Animated, { FadeInDown } from "react-native-reanimated";
 
-import { GlassContainer } from "@/components/GlassContainer";
+import {
+  PrismButton,
+  PrismCard,
+  PrismSheet,
+  SelectionBadge,
+} from "@/components/prism";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { GradeRecord, SemesterKind } from "@/types";
 import {
   buildScheduleGradeCandidates,
@@ -38,6 +43,10 @@ export function ScheduleGradeImportModal({
   defaultSemester,
   onClose,
 }: ScheduleGradeImportModalProps) {
+  const { isDark, colorScheme } = usePrismTheme();
+  const subSize = useScaledFont(12);
+  const labelSize = useScaledFont(11);
+
   const activeSchedule = useActiveSchedule();
   const grades = useStore((s) => s.grades);
   const gradeYears = useStore((s) => s.gradeYears);
@@ -224,345 +233,582 @@ export function ScheduleGradeImportModal({
     );
   };
 
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1 justify-end bg-black/45"
-      >
-        <Pressable className="flex-1" onPress={onClose} />
-        <Animated.View entering={FadeInDown.springify()}>
-          <GlassContainer
-            variant="sheet"
-            radius={32}
-            intensity={62}
-            borderOpacity={0.3}
-            style={{ maxHeight: "88%", paddingBottom: 20 }}
-          >
-            <View className="px-5 pt-5">
-              <View className="flex-row items-center justify-between">
-                <View className="flex-1 pr-2">
-                  <Text className="text-[17px] font-bold text-slate-800 dark:text-white">
-                    从课表一键结课导入
-                  </Text>
-                  <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                    来源课表：{activeSchedule.name} · 自动合并多时段同名课程
-                  </Text>
-                </View>
+    <PrismSheet
+      visible
+      onClose={onClose}
+      title="从课表一键结课导入"
+      maxHeightRatio={0.9}
+    >
+      <View style={styles.body}>
+        <Text
+          style={[
+            styles.subtitle,
+            { fontSize: subSize, color: colorScheme.onSurfaceVariant },
+          ]}
+        >
+          来源课表：{activeSchedule.name} · 自动合并多时段同名课程
+        </Text>
+
+        {/* 目标学年 / 学期 / 默认类型 */}
+        <View style={styles.filtersCol}>
+          <View style={styles.filterRow}>
+            <Text
+              style={[
+                styles.filterLabel,
+                { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              归入学年
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipsScroll}
+              style={styles.flexOne}
+            >
+              {gradeYears.map((y) => {
+                const on = y.id === effectiveScheduleYearId;
+                return (
+                  <Pressable
+                    key={y.id}
+                    onPress={() => setScheduleYearId(y.id)}
+                    style={[
+                      styles.pillChip,
+                      {
+                        backgroundColor: on ? colorScheme.primary : cardSurface,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        {
+                          color: on
+                            ? colorScheme.onPrimary
+                            : colorScheme.onSurfaceVariant,
+                        },
+                      ]}
+                    >
+                      {y.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+
+          <View style={styles.filterRow}>
+            <Text
+              style={[
+                styles.filterLabel,
+                { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              归入学期
+            </Text>
+            <View style={styles.semRow}>
+              {GRADE_SEMESTERS.map((s) => {
+                const on = s.kind === scheduleSemester;
+                return (
+                  <Pressable
+                    key={s.kind}
+                    onPress={() => setScheduleSemester(s.kind)}
+                    style={[
+                      styles.semBtn,
+                      {
+                        backgroundColor: on ? colorScheme.primary : cardSurface,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        {
+                          color: on
+                            ? colorScheme.onPrimary
+                            : colorScheme.onSurfaceVariant,
+                        },
+                      ]}
+                    >
+                      {s.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={styles.filterRow}>
+            <Text
+              style={[
+                styles.filterLabel,
+                { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              默认类型
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipsScroll}
+              style={styles.flexOne}
+            >
+              {gradeTypes.map((t) => {
+                const on = t.id === effectiveScheduleTypeId;
+                return (
+                  <Pressable
+                    key={t.id}
+                    onPress={() => setScheduleTypeId(t.id)}
+                    style={[
+                      styles.pillChip,
+                      {
+                        backgroundColor: on
+                          ? colorScheme.tertiary
+                          : cardSurface,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        {
+                          color: on
+                            ? colorScheme.onTertiary
+                            : colorScheme.onSurfaceVariant,
+                        },
+                      ]}
+                    >
+                      {t.name}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          </View>
+        </View>
+
+        {/* 全选 / 去重模式栏 */}
+        {scheduleCandidates.length > 0 ? (
+          <View style={styles.toolbarRow}>
+            <Text
+              style={[styles.countText, { color: colorScheme.onSurfaceVariant }]}
+            >
+              共 {scheduleCandidates.length} 门课 · 已选{" "}
+              {selectedScheduleCandidates.length} 门
+            </Text>
+            <View style={styles.toolbarRight}>
+              {selectedExistingCount > 0 ? (
                 <Pressable
-                  onPress={onClose}
-                  className="h-8 w-8 items-center justify-center rounded-full bg-white/25 dark:bg-white/[0.08]"
+                  onPress={() => setScheduleOverwrite((v) => !v)}
+                  style={[
+                    styles.modePill,
+                    {
+                      backgroundColor: scheduleOverwrite
+                        ? colorScheme.warningContainer
+                        : cardSurface,
+                    },
+                  ]}
                 >
-                  <Ionicons name="close" size={16} color="#94A3B8" />
+                  <Text
+                    style={[
+                      styles.modePillText,
+                      {
+                        color: scheduleOverwrite
+                          ? colorScheme.onWarningContainer
+                          : colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    已有：{scheduleOverwrite ? "覆盖更新" : "自动跳过"}
+                  </Text>
                 </Pressable>
-              </View>
+              ) : null}
+              <Pressable onPress={toggleAllScheduleCandidates} hitSlop={6}>
+                <Text
+                  style={[styles.selectAllText, { color: colorScheme.primary }]}
+                >
+                  {allCandidatesSelected ? "取消全选" : "全选"}
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
 
-              {/* 目标学年 / 学期 / 默认类型 */}
-              <View className="mt-3 gap-2">
-                <View className="flex-row items-center">
-                  <Text className="mr-2 text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                    归入学年
-                  </Text>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ gap: 6 }}
-                    className="flex-1"
-                  >
-                    {gradeYears.map((y) => {
-                      const on = y.id === effectiveScheduleYearId;
-                      return (
-                        <Pressable
-                          key={y.id}
-                          onPress={() => setScheduleYearId(y.id)}
-                          className={`rounded-full px-3 py-1 ${
-                            on
-                              ? "bg-sky-500/85"
-                              : "bg-white/25 dark:bg-white/[0.08]"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[10.5px] font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-600 dark:text-slate-300"
-                            }`}
-                          >
-                            {y.name}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
+        {/* 候选课程列表 */}
+        {scheduleCandidates.length === 0 ? (
+          <View
+            style={[
+              styles.emptyBox,
+              {
+                borderColor: colorScheme.outlineVariant,
+                backgroundColor: cardSurface,
+              },
+            ]}
+          >
+            <Ionicons
+              name="calendar-clear-outline"
+              size={24}
+              color={colorScheme.onSurfaceVariant}
+            />
+            <Text
+              style={[
+                styles.emptyText,
+                { color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              当前课表「{activeSchedule.name}」暂无课程，先在首页导入或添加课程即可一键结课
+            </Text>
+          </View>
+        ) : (
+          <ScrollView
+            style={styles.candidateList}
+            contentContainerStyle={styles.candidateListContent}
+            keyboardShouldPersistTaps="handled"
+          >
+            {scheduleCandidates.map((candidate) => {
+              const key = normalizeGradeCourseName(candidate.name);
+              const checked = isCandidateSelected(
+                candidate.name,
+                candidate.alreadyExists,
+              );
+              const scoreVal = scheduleScores[key] ?? "";
+              const rowTypeId =
+                scheduleRowTypes[key] ?? effectiveScheduleTypeId;
 
-                <View className="flex-row items-center">
-                  <Text className="mr-2 text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                    归入学期
-                  </Text>
-                  <View className="flex-1 flex-row gap-1.5">
-                    {GRADE_SEMESTERS.map((s) => {
-                      const on = s.kind === scheduleSemester;
-                      return (
-                        <Pressable
-                          key={s.kind}
-                          onPress={() => setScheduleSemester(s.kind)}
-                          className={`flex-1 items-center rounded-xl py-1.5 ${
-                            on
-                              ? "bg-sky-500/85"
-                              : "bg-white/25 dark:bg-white/[0.08]"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[10.5px] font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-600 dark:text-slate-300"
-                            }`}
-                          >
-                            {s.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                </View>
-
-                <View className="flex-row items-center">
-                  <Text className="mr-2 text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
-                    默认类型
-                  </Text>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ gap: 6 }}
-                    className="flex-1"
-                  >
-                    {gradeTypes.map((t) => {
-                      const on = t.id === effectiveScheduleTypeId;
-                      return (
-                        <Pressable
-                          key={t.id}
-                          onPress={() => setScheduleTypeId(t.id)}
-                          className={`rounded-full px-3 py-1 ${
-                            on
-                              ? "bg-violet-500/85"
-                              : "bg-white/25 dark:bg-white/[0.08]"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[10.5px] font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-600 dark:text-slate-300"
-                            }`}
-                          >
-                            {t.name}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-              </View>
-
-              {/* 全选 / 去重模式栏 */}
-              {scheduleCandidates.length > 0 ? (
-                <View className="mt-3 flex-row items-center justify-between">
-                  <Text className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                    共 {scheduleCandidates.length} 门课 · 已选{" "}
-                    {selectedScheduleCandidates.length} 门
-                  </Text>
-                  <View className="flex-row items-center gap-2">
-                    {selectedExistingCount > 0 ? (
+              return (
+                <PrismCard
+                  key={key}
+                  radius={AppCorner.md}
+                  padding={12}
+                  fill={
+                    checked
+                      ? rgba(colorScheme.primary, isDark ? 0.16 : 0.1)
+                      : undefined
+                  }
+                >
+                  <View style={styles.candidateRow}>
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked }}
+                      accessibilityLabel={`勾选 ${candidate.name}`}
+                      onPress={() =>
+                        toggleScheduleCandidate(
+                          candidate.name,
+                          candidate.alreadyExists,
+                        )
+                      }
+                      hitSlop={6}
+                      style={styles.checkBtn}
+                    >
+                      {checked ? (
+                        <SelectionBadge size={20} />
+                      ) : (
+                        <View
+                          style={[
+                            styles.uncheckedBox,
+                            { borderColor: colorScheme.outlineVariant },
+                          ]}
+                        />
+                      )}
+                    </Pressable>
+                    <View style={styles.flexOne}>
                       <Pressable
-                        onPress={() => setScheduleOverwrite((v) => !v)}
-                        className={`rounded-full px-2.5 py-1 ${
-                          scheduleOverwrite
-                            ? "bg-amber-500/20"
-                            : "bg-white/25 dark:bg-white/[0.08]"
-                        }`}
+                        onPress={() =>
+                          toggleScheduleCandidate(
+                            candidate.name,
+                            candidate.alreadyExists,
+                          )
+                        }
+                        style={styles.candidateTitleRow}
                       >
                         <Text
-                          className={`text-[10px] font-semibold ${
-                            scheduleOverwrite
-                              ? "text-amber-600 dark:text-amber-300"
-                              : "text-slate-500 dark:text-slate-400"
-                          }`}
+                          numberOfLines={1}
+                          style={[
+                            styles.candidateTitle,
+                            { color: colorScheme.onSurface },
+                          ]}
                         >
-                          已有：{scheduleOverwrite ? "覆盖更新" : "自动跳过"}
+                          {candidate.name}
                         </Text>
-                      </Pressable>
-                    ) : null}
-                    <Pressable
-                      onPress={toggleAllScheduleCandidates}
-                      hitSlop={6}
-                    >
-                      <Text className="text-[10.5px] font-semibold text-sky-600 dark:text-sky-300">
-                        {allCandidatesSelected ? "取消全选" : "全选"}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-              ) : null}
-
-              {/* 候选课程列表 */}
-              {scheduleCandidates.length === 0 ? (
-                <View className="my-6 items-center rounded-2xl border border-dashed border-slate-400/25 px-4 py-6">
-                  <Ionicons
-                    name="calendar-clear-outline"
-                    size={24}
-                    color="#94A3B8"
-                  />
-                  <Text className="mt-2 text-center text-[11.5px] text-slate-400 dark:text-slate-500">
-                    当前课表「{activeSchedule.name}」暂无课程，先在首页导入或添加课程即可一键结课
-                  </Text>
-                </View>
-              ) : (
-                <ScrollView
-                  style={{ maxHeight: 300 }}
-                  className="mt-2"
-                  contentContainerStyle={{ gap: 8, paddingBottom: 4 }}
-                  keyboardShouldPersistTaps="handled"
-                >
-                  {scheduleCandidates.map((candidate) => {
-                    const key = normalizeGradeCourseName(candidate.name);
-                    const checked = isCandidateSelected(
-                      candidate.name,
-                      candidate.alreadyExists,
-                    );
-                    const scoreVal = scheduleScores[key] ?? "";
-                    const rowTypeId =
-                      scheduleRowTypes[key] ?? effectiveScheduleTypeId;
-                    return (
-                      <View
-                        key={key}
-                        className={`rounded-2xl border px-3 py-2.5 ${
-                          checked
-                            ? "border-sky-400/45 bg-sky-400/10"
-                            : "border-white/25 bg-white/20 dark:border-white/[0.08] dark:bg-white/[0.04]"
-                        }`}
-                      >
-                        <View className="flex-row items-center gap-2">
-                          <Pressable
-                            accessibilityRole="checkbox"
-                            accessibilityState={{ checked }}
-                            accessibilityLabel={`勾选 ${candidate.name}`}
-                            onPress={() =>
-                              toggleScheduleCandidate(
-                                candidate.name,
-                                candidate.alreadyExists,
-                              )
-                            }
-                            hitSlop={6}
-                            className="py-1 pr-0.5"
+                        {candidate.alreadyExists ? (
+                          <View
+                            style={[
+                              styles.existsBadge,
+                              { backgroundColor: colorScheme.warningContainer },
+                            ]}
                           >
-                            <Ionicons
-                              name={checked ? "checkbox" : "square-outline"}
-                              size={18}
-                              color={checked ? "#38BDF8" : "#94A3B8"}
-                            />
-                          </Pressable>
-                          <View className="flex-1">
-                            <Pressable
-                              onPress={() =>
-                                toggleScheduleCandidate(
-                                  candidate.name,
-                                  candidate.alreadyExists,
-                                )
-                              }
-                              className="flex-row items-center gap-1.5"
+                            <Text
+                              style={[
+                                styles.existsText,
+                                { color: colorScheme.onWarningContainer },
+                              ]}
                             >
-                              <Text
-                                numberOfLines={1}
-                                className="flex-shrink text-[12.5px] font-semibold text-slate-800 dark:text-white"
-                              >
-                                {candidate.name}
-                              </Text>
-                              {candidate.alreadyExists ? (
-                                <View className="rounded-full bg-amber-400/20 px-1.5 py-0.5">
-                                  <Text className="text-[9px] font-bold text-amber-600 dark:text-amber-300">
-                                    本学期已有
-                                  </Text>
-                                </View>
-                              ) : null}
-                            </Pressable>
-                            <View className="mt-0.5 flex-row items-center gap-2">
-                              <Text className="text-[10px] text-slate-500 dark:text-slate-400">
-                                {candidate.credit != null
-                                  ? `${candidate.credit} 学分`
-                                  : "学分待补"}
-                              </Text>
-                              <Pressable
-                                accessibilityRole="button"
-                                accessibilityLabel={`切换 ${candidate.name} 课程类型`}
-                                onPress={() =>
-                                  cycleCandidateType(candidate.name)
-                                }
-                                hitSlop={6}
-                                className="rounded-md bg-white/30 px-1.5 py-0.5 dark:bg-white/[0.08]"
-                              >
-                                <Text className="text-[9.5px] font-semibold text-violet-600 dark:text-violet-300">
-                                  {typeName(rowTypeId)}
-                                </Text>
-                              </Pressable>
-                            </View>
+                              本学期已有
+                            </Text>
                           </View>
-
-                          <TextInput
-                            accessibilityLabel={`${candidate.name} 快捷分数`}
-                            value={scoreVal}
-                            onChangeText={(text) =>
-                              setScheduleScores((prev) => ({
-                                ...prev,
-                                [key]: text,
-                              }))
-                            }
-                            placeholder="待填/85/A"
-                            placeholderTextColor="#94A3B8"
-                            maxLength={12}
-                            className="w-24 rounded-xl border border-white/30 bg-white/55 px-2.5 py-1.5 text-right text-[12px] font-semibold text-slate-800 dark:border-white/10 dark:bg-white/[0.08] dark:text-white"
-                          />
-                        </View>
+                        ) : null}
+                      </Pressable>
+                      <View style={styles.candidateMetaRow}>
+                        <Text
+                          style={[
+                            styles.creditText,
+                            { color: colorScheme.onSurfaceVariant },
+                          ]}
+                        >
+                          {candidate.credit != null
+                            ? `${candidate.credit} 学分`
+                            : "学分待补"}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`切换 ${candidate.name} 课程类型`}
+                          onPress={() => cycleCandidateType(candidate.name)}
+                          hitSlop={6}
+                          style={[
+                            styles.typePill,
+                            { backgroundColor: colorScheme.tertiaryContainer },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.typePillText,
+                              { color: colorScheme.onTertiaryContainer },
+                            ]}
+                          >
+                            {typeName(rowTypeId)}
+                          </Text>
+                        </Pressable>
                       </View>
-                    );
-                  })}
-                </ScrollView>
-              )}
+                    </View>
 
-              <Text className="mt-2 text-[10px] text-slate-400 dark:text-slate-500">
-                留空分数会以「待填」导入，不计入绩点与已获学分；点击紫色标签可切换单科类型
-              </Text>
+                    <TextInput
+                      accessibilityLabel={`${candidate.name} 快捷分数`}
+                      value={scoreVal}
+                      onChangeText={(text) =>
+                        setScheduleScores((prev) => ({
+                          ...prev,
+                          [key]: text,
+                        }))
+                      }
+                      placeholder="待填/85/A"
+                      placeholderTextColor={colorScheme.onSurfaceVariant}
+                      maxLength={12}
+                      style={[
+                        styles.scoreInput,
+                        {
+                          backgroundColor: blockSurface,
+                          color: colorScheme.onSurface,
+                        },
+                      ]}
+                    />
+                  </View>
+                </PrismCard>
+              );
+            })}
+          </ScrollView>
+        )}
 
-              <View className="mt-3 flex-row gap-2">
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={onClose}
-                  className="flex-1 items-center rounded-2xl border border-white/30 bg-white/20 py-2.5 dark:border-white/10 dark:bg-white/[0.06]"
-                >
-                  <Text className="text-[12.5px] font-semibold text-slate-600 dark:text-slate-300">
-                    取消
-                  </Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  disabled={!selectedScheduleCandidates.length}
-                  onPress={submitScheduleImport}
-                  className={`flex-[2] items-center rounded-2xl bg-sky-500/90 py-2.5 ${
-                    !selectedScheduleCandidates.length ? "opacity-45" : ""
-                  }`}
-                >
-                  <Text className="text-[12.5px] font-bold text-white">
-                    导入 {selectedScheduleCandidates.length} 门课程
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          </GlassContainer>
-        </Animated.View>
-      </KeyboardAvoidingView>
-    </Modal>
+        <Text style={[styles.hintText, { color: colorScheme.onSurfaceVariant }]}>
+          留空分数会以「待填」导入，不计入绩点与已获学分；点击类型标签可切换单科类型
+        </Text>
+
+        <View style={styles.actionsRow}>
+          <PrismButton
+            label="取消"
+            variant="tonal"
+            size="md"
+            onPress={onClose}
+            style={styles.cancelBtn}
+          />
+          <PrismButton
+            label={`导入 ${selectedScheduleCandidates.length} 门课程`}
+            variant="filled"
+            size="md"
+            disabled={!selectedScheduleCandidates.length}
+            onPress={submitScheduleImport}
+            style={styles.submitBtn}
+          />
+        </View>
+      </View>
+    </PrismSheet>
   );
 }
+
+const styles = StyleSheet.create({
+  body: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  subtitle: {
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+  filtersCol: {
+    gap: 8,
+  },
+  filterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  filterLabel: {
+    marginRight: 10,
+    fontWeight: "600",
+  },
+  flexOne: {
+    flex: 1,
+  },
+  chipsScroll: {
+    gap: 6,
+  },
+  pillChip: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  semRow: {
+    flex: 1,
+    flexDirection: "row",
+    gap: 6,
+  },
+  semBtn: {
+    flex: 1,
+    alignItems: "center",
+    borderRadius: 12,
+    paddingVertical: 6,
+  },
+  chipText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  toolbarRow: {
+    marginTop: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  countText: {
+    fontSize: 11,
+  },
+  toolbarRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  modePill: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  modePillText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+  },
+  selectAllText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  emptyBox: {
+    marginVertical: 20,
+    alignItems: "center",
+    borderRadius: AppCorner.md,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    paddingHorizontal: 16,
+    paddingVertical: 24,
+  },
+  emptyText: {
+    marginTop: 8,
+    textAlign: "center",
+    fontSize: 12,
+  },
+  candidateList: {
+    marginTop: 8,
+    maxHeight: 290,
+  },
+  candidateListContent: {
+    gap: 8,
+    paddingBottom: 4,
+  },
+  candidateRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  checkBtn: {
+    paddingVertical: 4,
+    paddingRight: 2,
+  },
+  uncheckedBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.5,
+  },
+  candidateTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  candidateTitle: {
+    flexShrink: 1,
+    fontSize: 13,
+    fontWeight: "600",
+  },
+  existsBadge: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  existsText: {
+    fontSize: 9.5,
+    fontWeight: "700",
+  },
+  candidateMetaRow: {
+    marginTop: 3,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  creditText: {
+    fontSize: 10.5,
+  },
+  typePill: {
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  typePillText: {
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  scoreInput: {
+    width: 92,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    textAlign: "right",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  hintText: {
+    marginTop: 8,
+    fontSize: 10.5,
+  },
+  actionsRow: {
+    marginTop: 12,
+    flexDirection: "row",
+    gap: 10,
+  },
+  cancelBtn: {
+    flex: 1,
+  },
+  submitBtn: {
+    flex: 2,
+  },
+});
 
 export default ScheduleGradeImportModal;

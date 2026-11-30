@@ -167,4 +167,240 @@ assert(glassContainerSource.includes('effectiveMaterial === "frosted"') && glass
 const previewSource = fs.readFileSync(path.join(root, 'src', 'components', 'GlassMaterialPreview.tsx'), 'utf8');
 assert(previewSource.includes('material === "frosted"'), 'GlassMaterialPreview must differentiate frosted preview');
 
-console.log('PASS: liquid glass & frosted optical profiles, 4-material pipeline, theme adaptation, and Android AGSL native module contract verified');
+// Verify Phase 2 FlClash prism_ui AGSL extensions, dual-layer frosting & primitives
+for (const symbol of [
+  'PRISM_LIQUID_GLASS_AGSL',
+  'sharpBlurView',
+  'isAncestorOfSelf',
+  'qualityTier',
+  'refractionDepth',
+  'hazeBlur',
+  'rimAdded',
+  'rimFocus',
+  'alertShine',
+  'hairlineSide',
+]) {
+  assert(ktSource.includes(symbol), `LiquidGlassModule.kt missing Phase 2 Prism symbol: ${symbol}`);
+}
+
+const prismDir = path.join(root, 'src', 'components', 'prism');
+for (const file of [
+  'GlassTargetContext.tsx',
+  'prismGlassStyles.ts',
+  'PrismGlassHost.tsx',
+  'PrismLiquidGlass.tsx',
+  'SelectionMark.tsx',
+  'PrismCard.tsx',
+  'PrismListGroup.tsx',
+  'PrismRow.tsx',
+  'PrismButton.tsx',
+  'PrismSheet.tsx',
+  'PrismDialog.tsx',
+  'PrismNavigationDock.tsx',
+  'index.ts',
+]) {
+  assert(fs.existsSync(path.join(prismDir, file)), `missing prism primitive file: ${file}`);
+}
+
+// Verify Phase 3 floating liquid-glass dock, (tabs) routing & schedule header glass buttons
+const dockSrc = fs.readFileSync(path.join(prismDir, 'PrismNavigationDock.tsx'), 'utf8');
+for (const token of [
+  'preset="pill"',
+  'preset="lens"',
+  'shadow="dock"',
+  'jellyStretch: 0.2',
+  'jellySquash: 0.15',
+  'reportWhaleDockOrigin',
+  'triggerWhaleWave',
+  'floatingNavBar',
+]) {
+  assert(dockSrc.includes(token), `PrismNavigationDock.tsx missing Phase 3 token: ${token}`);
+}
+
+const tabsDir = path.join(root, 'src', 'app', '(tabs)');
+for (const file of ['_layout.tsx', 'index.tsx', 'grades.tsx', 'assistant.tsx', 'settings.tsx']) {
+  assert(fs.existsSync(path.join(tabsDir, file)), `missing (tabs) route file: ${file}`);
+}
+for (const legacyFile of ['index.tsx', 'grades.tsx', 'assistant.tsx', 'settings.tsx']) {
+  assert(!fs.existsSync(path.join(root, 'src', 'app', legacyFile)), `legacy top-level route should be removed after (tabs) migration: ${legacyFile}`);
+}
+const tabsLayoutSrc = fs.readFileSync(path.join(tabsDir, '_layout.tsx'), 'utf8');
+assert(
+  tabsLayoutSrc.includes('PrismGlassHost') && tabsLayoutSrc.includes('PrismNavigationDock') && tabsLayoutSrc.includes('tabAnimation'),
+  'src/app/(tabs)/_layout.tsx must integrate PrismGlassHost, PrismNavigationDock, and tabAnimation',
+);
+const rootLayoutSrc = fs.readFileSync(path.join(root, 'src', 'app', '_layout.tsx'), 'utf8');
+assert(rootLayoutSrc.includes('name="(tabs)"'), 'src/app/_layout.tsx must mount (tabs) group');
+
+const scheduleHeaderSrc = fs.readFileSync(path.join(root, 'src', 'components', 'schedule', 'ScheduleHeader.tsx'), 'utf8');
+assert(
+  scheduleHeaderSrc.includes('PrismButton') && scheduleHeaderSrc.includes('variant="glass"') && scheduleHeaderSrc.includes('size="bar"'),
+  'ScheduleHeader.tsx must expose glass bar PrismButtons for add/import actions',
+);
+const scheduleScreenSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'CourseScheduleScreen.tsx'), 'utf8');
+assert(
+  !scheduleScreenSrc.includes('<ActionBar') && scheduleScreenSrc.includes('onAddCourse=') && scheduleScreenSrc.includes('onImport='),
+  'CourseScheduleScreen.tsx must remove ActionBar conflict and wire onAddCourse/onImport to ScheduleHeader',
+);
+
+const { generatePrismColorScheme } = load('src/theme/hct.ts');
+const { resolvePrismGlassStyle, glassFillOf } = load('src/components/prism/prismGlassStyles.ts');
+const lightScheme = generatePrismColorScheme({ seedColor: '#007AFF', brightness: 'light', style: 'vivid', pureBlack: false });
+const darkScheme = generatePrismColorScheme({ seedColor: '#007AFF', brightness: 'dark', style: 'vivid', pureBlack: false });
+
+const pillUltraLight = resolvePrismGlassStyle('pill', lightScheme, 'ultra');
+assert.equal(pillUltraLight.enabled, true);
+assert.equal(pillUltraLight.blur, 0);
+assert.equal(pillUltraLight.haze, 0.72);
+assert.equal(pillUltraLight.hazeBlur, 15.6);
+
+const pillStandardDark = resolvePrismGlassStyle('pill', darkScheme, 'standard');
+assert.equal(pillStandardDark.enabled, true);
+assert.equal(pillStandardDark.haze, 0);
+assert.equal(pillStandardDark.blur, 15.6);
+
+const lensUltraDark = resolvePrismGlassStyle('lens', darkScheme, 'ultra');
+assert.equal(lensUltraDark.refractionDepth, -4.3);
+assert.equal(lensUltraDark.dispersion, 6.5);
+assert.equal(lensUltraDark.brightness, 1.33);
+
+const lensStandardDark = resolvePrismGlassStyle('lens', darkScheme, 'standard');
+assert.equal(lensStandardDark.dispersion, 0);
+assert.equal(lensStandardDark.rimBlur, 0);
+
+const regularNone = resolvePrismGlassStyle('regular', lightScheme, 'none');
+assert.equal(regularNone.enabled, false);
+
+const alertLight = resolvePrismGlassStyle('alert', lightScheme, 'ultra');
+assert.equal(alertLight.blur, 16);
+assert(alertLight.alertShine > 0);
+assert(glassFillOf(lightScheme).startsWith('rgba('));
+
+// Verify Phase 4-5 Settings, Schedule, Grades, Assistant & Import Prism upgrades
+const settingsRootSource = fs.readFileSync(path.join(root, 'src', 'screens', 'SettingsScreen.tsx'), 'utf8');
+for (const token of ['PrismListGroup', 'PrismRow', 'getDockBottomClearance', 'router.canGoBack()']) {
+  assert(settingsRootSource.includes(token), `SettingsScreen.tsx missing Phase 4-5 Prism token: ${token}`);
+}
+
+const settingsSharedSource = fs.readFileSync(path.join(root, 'src', 'screens', 'settings', 'SettingsShared.tsx'), 'utf8');
+for (const token of [
+  'PrismCard',
+  'PrismListGroup',
+  'PrismRow',
+  'PrismButton',
+  'getListInsets',
+  'getDockBottomClearance',
+  'usePrismTheme',
+]) {
+  assert(settingsSharedSource.includes(token), `SettingsShared.tsx missing Phase 4-5 Prism token: ${token}`);
+}
+
+for (const token of [
+  'DEFAULT_PRIMARY_COLORS',
+  'addCustomColor',
+  'removeCustomColor',
+  'SelectionBadge',
+  '"vivid"',
+  '"tinted"',
+  '"soft"',
+  '"monochrome"',
+  'pureBlack',
+  'floatingNavBar',
+  '悬浮胶囊',
+  '贴底栏',
+  'tabAnimation',
+  'liquidGlassMode',
+  'textScale',
+  'MIN_TEXT_SCALE',
+  'MAX_TEXT_SCALE',
+  'useLegacyBackdrop',
+]) {
+  assert(settingsScreenSource.includes(token), `AppearanceSettings.tsx missing Phase 4-5 Prism token: ${token}`);
+}
+
+for (const catFile of [
+  'ScheduleSemesterSettings.tsx',
+  'ReminderWidgetSettings.tsx',
+  'AiPetSettings.tsx',
+  'BackupSyncSettings.tsx',
+  'PerformanceDiagSettings.tsx',
+]) {
+  const catSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'settings', catFile), 'utf8');
+  assert(
+    catSrc.includes('PrismListGroup') && (catSrc.includes('PrismRow') || catSrc.includes('ToggleRow')),
+    `${catFile} must integrate PrismListGroup / PrismRow`,
+  );
+}
+
+const dayViewSrc = fs.readFileSync(path.join(root, 'src', 'components', 'schedule', 'ScheduleDayView.tsx'), 'utf8');
+const weekGridSrc = fs.readFileSync(path.join(root, 'src', 'components', 'WeekGrid.tsx'), 'utf8');
+assert(
+  dayViewSrc.includes('getDockBottomClearance') && dayViewSrc.includes('usePrismTheme'),
+  'ScheduleDayView.tsx must use getDockBottomClearance and usePrismTheme',
+);
+assert(
+  weekGridSrc.includes('getDockBottomClearance') && weekGridSrc.includes('usePrismTheme'),
+  'WeekGrid.tsx must use getDockBottomClearance and usePrismTheme',
+);
+
+const gradesHeaderSrc = fs.readFileSync(path.join(root, 'src', 'components', 'grades', 'GradesHeaderSection.tsx'), 'utf8');
+for (const token of ['router.canGoBack()', 'getDockBottomClearance', 'ElevatedSurfaceTheme', 'PrismButton']) {
+  assert(gradesHeaderSrc.includes(token), `GradesHeaderSection.tsx missing Phase 4-5 Prism token: ${token}`);
+}
+const gradeRowSrc = fs.readFileSync(path.join(root, 'src', 'components', 'grades', 'GradeRowCard.tsx'), 'utf8');
+assert(
+  gradeRowSrc.includes('AppCorner.listGroup') && gradeRowSrc.includes('SelectionBadge') && gradeRowSrc.includes('usePrismTheme'),
+  'GradeRowCard.tsx must use AppCorner.listGroup, SelectionBadge, and usePrismTheme',
+);
+
+const assistantHeaderSrc = fs.readFileSync(path.join(root, 'src', 'components', 'assistant', 'AssistantHeader.tsx'), 'utf8');
+const assistantScreenSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'AssistantScreen.tsx'), 'utf8');
+assert(
+  assistantHeaderSrc.includes('router.canGoBack()') && assistantHeaderSrc.includes('SurfaceScope'),
+  'AssistantHeader.tsx must check router.canGoBack() and wrap content in SurfaceScope',
+);
+assert(
+  assistantScreenSrc.includes('getDockBottomClearance') && assistantScreenSrc.includes('usePrismTheme'),
+  'AssistantScreen.tsx must use getDockBottomClearance and usePrismTheme',
+);
+
+const importScreenSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'ImportScreen.tsx'), 'utf8');
+const whaleSettingsSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'WhaleSettingsScreen.tsx'), 'utf8');
+assert(
+  importScreenSrc.includes('PrismCard') && importScreenSrc.includes('PrismButton') && importScreenSrc.includes('usePrismTheme'),
+  'ImportScreen.tsx must use PrismCard, PrismButton, and usePrismTheme',
+);
+assert(
+  whaleSettingsSrc.includes('PrismCard') && whaleSettingsSrc.includes('PrismDialog') && whaleSettingsSrc.includes('usePrismTheme'),
+  'WhaleSettingsScreen.tsx must use PrismCard, PrismDialog, and usePrismTheme',
+);
+
+// Verify obsolete ActionBar.tsx has no remaining runtime imports across src/
+const actionBarUsagePattern = /from\s+["']@\/components\/ActionBar["']|<ActionBar\b/;
+function walkSrc(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkSrc(abs, out);
+    else if (/\.(ts|tsx|js|jsx)$/.test(entry.name)) out.push(abs);
+  }
+  return out;
+}
+for (const file of walkSrc(path.join(root, 'src'))) {
+  if (file.endsWith(path.join('components', 'ActionBar.tsx'))) continue;
+  const content = fs.readFileSync(file, 'utf8');
+  assert(!actionBarUsagePattern.test(content), `Legacy ActionBar must not be imported/mounted in ${path.relative(root, file)}`);
+}
+
+// Verify Phase 6 final polish: ThemeLivePreview & non-nested PrismGlassHost capture
+assert(fs.existsSync(path.join(prismDir, 'ThemeLivePreview.tsx')), 'missing ThemeLivePreview.tsx');
+assert(
+  settingsScreenSource.includes('ThemeLivePreview'),
+  'AppearanceSettings.tsx must mount ThemeLivePreview',
+);
+const glassHostSrc = fs.readFileSync(path.join(prismDir, 'PrismGlassHost.tsx'), 'utf8');
+assert(
+  glassHostSrc.includes('Boolean(overlay)'),
+  'PrismGlassHost.tsx must gate native BlurTarget capture on Boolean(overlay) to avoid nested captures',
+);
+
+console.log('PASS: liquid glass & frosted optical profiles, 4-material pipeline, FlClash prism_ui AGSL presets, Phase 4-5 Prism upgrades, and Android native contract verified');

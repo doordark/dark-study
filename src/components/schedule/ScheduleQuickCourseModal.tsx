@@ -1,16 +1,13 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo } from "react";
-import { Alert, Modal, Platform, Pressable, Text, View } from "react-native";
-import Animated, {
-  Easing,
-  FadeInDown,
-  useReducedMotion,
-} from "react-native-reanimated";
+import { Alert, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import {
-  GlassContainer,
-  GlassTargetProvider,
-} from "@/components/GlassContainer";
+  PrismButton,
+  PrismListGroup,
+  PrismRow,
+  PrismSheet,
+} from "@/components/prism";
 import { WEEKDAY_LABELS } from "@/constants/palette";
 import {
   openCourseAlarm,
@@ -18,6 +15,9 @@ import {
 } from "@/services/systemCourseReminders";
 import { useSettings } from "@/store/useSettings";
 import { useStudyProgress } from "@/store/useStudyProgress";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
 import type { Course, Schedule } from "@/types";
 import { upcomingWidgetCourses } from "@/utils/courseWidget";
 import {
@@ -47,7 +47,9 @@ export function ScheduleQuickCourseModal({
   onOpenAddTask,
   onOpenFullEdit,
 }: ScheduleQuickCourseModalProps) {
-  const reducedMotion = useReducedMotion();
+  const { colorScheme } = usePrismTheme();
+  const metaSize = useScaledFont(13);
+  const badgeSize = useScaledFont(11);
   const attendanceByCourse = useStudyProgress((s) => s.attendanceByCourse);
   const customAbsenceLimits = useStudyProgress((s) => s.customAbsenceLimits);
 
@@ -87,223 +89,207 @@ export function ScheduleQuickCourseModal({
     }
   };
 
+  const periodText =
+    course.endPeriod !== course.startPeriod
+      ? `第${course.startPeriod}–${course.endPeriod}节`
+      : `第${course.startPeriod}节`;
+
+  const riskIsDanger = attendance.riskLevel === "danger";
+  const riskBadgeBg = riskIsDanger
+    ? colorScheme.errorContainer
+    : colorScheme.warningContainer;
+  const riskBadgeFg = riskIsDanger
+    ? colorScheme.onErrorContainer
+    : colorScheme.onWarningContainer;
+
+  const renderIcon = (
+    name: keyof typeof Ionicons.glyphMap,
+    tint: string,
+  ) => (
+    <View
+      style={[
+        styles.iconBadge,
+        { backgroundColor: rgba(tint, 0.14) },
+      ]}
+    >
+      <Ionicons name={name} size={18} color={tint} />
+    </View>
+  );
+
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <GlassTargetProvider>
-        <View className="flex-1 justify-end bg-black/45">
-          <Pressable className="flex-1" onPress={onClose} />
-          <Animated.View
-            entering={
-              reducedMotion
-                ? undefined
-                : FadeInDown.duration(200).easing(Easing.out(Easing.cubic))
-            }
+    <PrismSheet visible onClose={onClose} title={course.name}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.scrollContent}
+      >
+        <View style={styles.metaRow}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.metaText,
+              { fontSize: metaSize, color: colorScheme.onSurfaceVariant },
+            ]}
           >
-            <GlassContainer
-              variant="sheet"
-              radius={30}
-              borderOpacity={0.3}
-              style={{ paddingBottom: 24 }}
+            {WEEKDAY_LABELS[course.weekday - 1]} · {periodText}
+            {course.classroom ? ` · ${course.classroom}` : ""}
+          </Text>
+          {attendance.riskLevel !== "safe" ? (
+            <View
+              style={[
+                styles.riskBadge,
+                { backgroundColor: riskBadgeBg },
+              ]}
             >
-              <View className="px-5 pt-5">
-                <View className="mb-3 flex-row items-center justify-between">
-                  <View className="flex-1 pr-3">
-                    <View className="flex-row items-center gap-2">
-                      <Text
-                        numberOfLines={1}
-                        className="shrink text-[16px] font-bold text-slate-800 dark:text-white"
-                      >
-                        {course.name}
-                      </Text>
-                      {attendance.riskLevel !== "safe" ? (
-                        <View
-                          className={`shrink-0 rounded-full border px-2 py-0.5 ${
-                            attendance.riskLevel === "danger"
-                              ? "border-rose-500/45 bg-rose-500/18"
-                              : "border-amber-400/45 bg-amber-500/18"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[9.5px] font-bold ${
-                              attendance.riskLevel === "danger"
-                                ? "text-rose-700 dark:text-rose-300"
-                                : "text-amber-700 dark:text-amber-300"
-                            }`}
-                          >
-                            {attendance.riskLevel === "danger"
-                              ? `缺勤红线 ${attendance.absent}/${attendance.redline}`
-                              : "缺勤预警 · 剩1次"}
-                          </Text>
-                        </View>
-                      ) : null}
-                    </View>
-                    <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      {WEEKDAY_LABELS[course.weekday - 1]} · 第
-                      {course.startPeriod}
-                      {course.endPeriod !== course.startPeriod
-                        ? `–${course.endPeriod}`
-                        : ""}
-                      节{course.classroom ? ` · ${course.classroom}` : ""}
-                    </Text>
-                  </View>
-                  <Pressable
-                    onPress={onClose}
-                    className="h-8 w-8 items-center justify-center rounded-full bg-slate-400/15 dark:bg-white/10"
-                  >
-                    <Ionicons name="close" size={16} color="#64748B" />
-                  </Pressable>
-                </View>
-
-                <View className="gap-y-2">
-                  <Pressable
-                    onPress={() => {
-                      const preferAttendance = attendance.riskLevel !== "safe";
-                      onClose();
-                      onOpenStudy(
-                        course,
-                        preferAttendance ? "attendance" : "focus",
-                      );
-                    }}
-                    className="flex-row items-center justify-between rounded-2xl border border-emerald-400/35 bg-emerald-500/10 px-4 py-3 dark:border-emerald-400/25 dark:bg-emerald-500/12"
-                  >
-                    <View className="flex-row items-center">
-                      <Ionicons
-                        name="timer-outline"
-                        size={17}
-                        color="#10B981"
-                      />
-                      <Text className="ml-3 text-[13.5px] font-semibold text-slate-800 dark:text-slate-100">
-                        学科专注 / 考勤打卡
-                      </Text>
-                    </View>
-                    {attendance.riskLevel !== "safe" ? (
-                      <Text
-                        className={`text-[11px] font-bold ${
-                          attendance.riskLevel === "danger"
-                            ? "text-rose-600 dark:text-rose-300"
-                            : "text-amber-600 dark:text-amber-300"
-                        }`}
-                      >
-                        {attendance.riskLevel === "danger"
-                          ? "已触红线"
-                          : "注意考勤"}
-                      </Text>
-                    ) : null}
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => {
-                      onClose();
-                      onOpenExceptionEdit(course);
-                    }}
-                    className="flex-row items-center rounded-2xl border border-slate-300/30 bg-white/30 px-4 py-3 dark:border-white/10 dark:bg-white/[0.06]"
-                  >
-                    <Ionicons
-                      name="swap-horizontal"
-                      size={17}
-                      color="#0EA5E9"
-                    />
-                    <Text className="ml-3 text-[13.5px] font-semibold text-slate-800 dark:text-slate-100">
-                      临时调课 / 停课 / 补课
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => {
-                      onClose();
-                      onDuplicateCourse({
-                        name: course.name,
-                        teacher: course.teacher,
-                        classroom: course.classroom,
-                        color: course.color,
-                        weeks: [...course.weeks],
-                        credits: course.credits,
-                        note: course.note,
-                        weekday: course.weekday,
-                        startPeriod: course.startPeriod,
-                        endPeriod: course.endPeriod,
-                        startTime: course.startTime,
-                        endTime: course.endTime,
-                      });
-                    }}
-                    className="flex-row items-center rounded-2xl border border-slate-300/30 bg-white/30 px-4 py-3 dark:border-white/10 dark:bg-white/[0.06]"
-                  >
-                    <Ionicons name="copy-outline" size={17} color="#8B5CF6" />
-                    <Text className="ml-3 text-[13.5px] font-semibold text-slate-800 dark:text-slate-100">
-                      复制到其他时段
-                    </Text>
-                  </Pressable>
-
-                  {Platform.OS === "android" ? (
-                    <View className="flex-row gap-2">
-                      <Pressable
-                        onPress={() => void pushSystemReminder("alarm")}
-                        className="flex-1 flex-row items-center justify-center rounded-2xl border border-slate-300/30 bg-white/30 py-3 dark:border-white/10 dark:bg-white/[0.06]"
-                      >
-                        <Ionicons
-                          name="alarm-outline"
-                          size={16}
-                          color="#F59E0B"
-                        />
-                        <Text className="ml-1.5 text-[12.5px] font-semibold text-slate-800 dark:text-slate-100">
-                          加手机闹钟
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => void pushSystemReminder("calendar")}
-                        className="flex-1 flex-row items-center justify-center rounded-2xl border border-slate-300/30 bg-white/30 py-3 dark:border-white/10 dark:bg-white/[0.06]"
-                      >
-                        <Ionicons
-                          name="calendar-outline"
-                          size={16}
-                          color="#10B981"
-                        />
-                        <Text className="ml-1.5 text-[12.5px] font-semibold text-slate-800 dark:text-slate-100">
-                          加系统日历
-                        </Text>
-                      </Pressable>
-                    </View>
-                  ) : null}
-
-                  <Pressable
-                    onPress={() => {
-                      onClose();
-                      onOpenAddTask(course);
-                    }}
-                    className="flex-row items-center rounded-2xl border border-slate-300/30 bg-white/30 px-4 py-3 dark:border-white/10 dark:bg-white/[0.06]"
-                  >
-                    <Ionicons
-                      name="checkbox-outline"
-                      size={17}
-                      color="#F43F5E"
-                    />
-                    <Text className="ml-3 text-[13.5px] font-semibold text-slate-800 dark:text-slate-100">
-                      添加作业 / 考试
-                    </Text>
-                  </Pressable>
-
-                  <Pressable
-                    onPress={() => {
-                      onClose();
-                      onOpenFullEdit(course);
-                    }}
-                    className="flex-row items-center rounded-2xl border border-slate-300/30 bg-white/30 px-4 py-3 dark:border-white/10 dark:bg-white/[0.06]"
-                  >
-                    <Ionicons
-                      name="create-outline"
-                      size={17}
-                      color="#64748B"
-                    />
-                    <Text className="ml-3 text-[13.5px] font-semibold text-slate-800 dark:text-slate-100">
-                      编辑完整信息 / 删除
-                    </Text>
-                  </Pressable>
-                </View>
-              </View>
-            </GlassContainer>
-          </Animated.View>
+              <Text
+                style={[
+                  styles.riskBadgeText,
+                  { fontSize: badgeSize, color: riskBadgeFg },
+                ]}
+              >
+                {riskIsDanger
+                  ? `缺勤红线 ${attendance.absent}/${attendance.redline}`
+                  : "缺勤预警 · 剩1次"}
+              </Text>
+            </View>
+          ) : null}
         </View>
-      </GlassTargetProvider>
-    </Modal>
+
+        <PrismListGroup atTop separatorInset={56}>
+          <PrismRow
+            leading={renderIcon("timer-outline", colorScheme.success)}
+            title="学科专注 / 考勤打卡"
+            value={
+              attendance.riskLevel !== "safe"
+                ? riskIsDanger
+                  ? "已触红线"
+                  : "注意考勤"
+                : undefined
+            }
+            chevron
+            onPress={() => {
+              const preferAttendance = attendance.riskLevel !== "safe";
+              onClose();
+              onOpenStudy(
+                course,
+                preferAttendance ? "attendance" : "focus",
+              );
+            }}
+          />
+          <PrismRow
+            leading={renderIcon("swap-horizontal", colorScheme.primary)}
+            title="临时调课 / 停课 / 补课"
+            chevron
+            onPress={() => {
+              onClose();
+              onOpenExceptionEdit(course);
+            }}
+          />
+          <PrismRow
+            leading={renderIcon("copy-outline", colorScheme.tertiary)}
+            title="复制到其他时段"
+            chevron
+            onPress={() => {
+              onClose();
+              onDuplicateCourse({
+                name: course.name,
+                teacher: course.teacher,
+                classroom: course.classroom,
+                color: course.color,
+                weeks: [...course.weeks],
+                credits: course.credits,
+                note: course.note,
+                weekday: course.weekday,
+                startPeriod: course.startPeriod,
+                endPeriod: course.endPeriod,
+                startTime: course.startTime,
+                endTime: course.endTime,
+              });
+            }}
+          />
+          <PrismRow
+            leading={renderIcon("checkbox-outline", colorScheme.destructive)}
+            title="添加作业 / 考试"
+            chevron
+            onPress={() => {
+              onClose();
+              onOpenAddTask(course);
+            }}
+          />
+          <PrismRow
+            leading={renderIcon("create-outline", colorScheme.onSurfaceVariant)}
+            title="编辑完整信息 / 删除"
+            chevron
+            onPress={() => {
+              onClose();
+              onOpenFullEdit(course);
+            }}
+          />
+        </PrismListGroup>
+
+        {Platform.OS === "android" ? (
+          <View style={styles.systemRow}>
+            <PrismButton
+              label="加手机闹钟"
+              icon="alarm-outline"
+              variant="tonal"
+              size="md"
+              tintColor={colorScheme.warning}
+              onPress={() => void pushSystemReminder("alarm")}
+              style={styles.systemBtn}
+            />
+            <PrismButton
+              label="加系统日历"
+              icon="calendar-outline"
+              variant="tonal"
+              size="md"
+              tintColor={colorScheme.success}
+              onPress={() => void pushSystemReminder("calendar")}
+              style={styles.systemBtn}
+            />
+          </View>
+        ) : null}
+      </ScrollView>
+    </PrismSheet>
   );
 }
+
+const styles = StyleSheet.create({
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 8,
+  },
+  metaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+    paddingHorizontal: 4,
+    marginBottom: 12,
+  },
+  metaText: {
+    flex: 1,
+  },
+  riskBadge: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  riskBadgeText: {
+    fontWeight: "700",
+  },
+  iconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: AppCorner.sm,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  systemRow: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 12,
+  },
+  systemBtn: {
+    flex: 1,
+  },
+});

@@ -29,6 +29,13 @@ import { GlassContainer } from "@/components/GlassContainer";
 import { WhaleAvatar } from "@/components/WhaleAvatar";
 import { getWhaleSticker, type WhaleStickerId } from "@/constants/whaleStickers";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
+import { rgba, shiftColorTone } from "@/theme/hct";
+import {
+  SurfaceScope,
+  usePrismTheme,
+  useScaledFont,
+} from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { ChatMessage, ScheduleAction } from "@/types";
 import type { WhalePersona } from "@/utils/whalePersona";
 import { renderPersonaText } from "@/utils/whalePersona";
@@ -114,8 +121,17 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
   onPreview: (uri: string) => void;
   onApply: (actions: ScheduleAction[]) => void;
 }) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const bodyFontSize = useScaledFont(13.5);
+  const actionFontSize = useScaledFont(11.5);
+  const sourceFontSize = useScaledFont(10);
+  const timeFontSize = useScaledFont(9);
+
   const isUser = m.role === "user";
   const timeLabel = formatMessageTime(m.timestamp);
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const userGradEnd = shiftColorTone(colorScheme.primary, isDark ? -6 : 6);
 
   const rowGesture = {
     delayLongPress: 280,
@@ -128,7 +144,7 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
       <Ionicons
         name={checked ? "checkmark-circle" : "ellipse-outline"}
         size={20}
-        color={checked ? "#38BDF8" : isDark ? "rgba(148,163,184,0.65)" : "#94A3B8"}
+        color={checked ? colorScheme.primary : rgba(colorScheme.onSurfaceVariant, 0.65)}
       />
     </View>
   ) : null;
@@ -140,20 +156,20 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
         alignSelf: "flex-end",
         width: 40,
         height: 40,
-        borderRadius: 15,
+        borderRadius: AppCorner.md,
         borderCurve: "continuous",
         alignItems: "center",
         justifyContent: "center",
         overflow: "hidden",
-        backgroundColor: isDark ? "rgba(56,189,248,0.16)" : "rgba(255,255,255,0.72)",
-        borderWidth: 1,
-        borderColor: isDark ? "rgba(186,230,253,0.24)" : "rgba(125,211,252,0.46)",
+        backgroundColor: cardSurface,
+        borderWidth: useLegacyBackdrop ? 1 : 0,
+        borderColor: rgba(colorScheme.primary, 0.28),
         boxShadow: [
           {
             offsetX: 0,
             offsetY: 3,
             blurRadius: 10,
-            color: isDark ? "rgba(2,10,24,0.32)" : "rgba(56,130,196,0.14)",
+            color: isDark ? "rgba(2,10,24,0.32)" : "rgba(56,130,196,0.12)",
           },
         ],
       }}
@@ -178,11 +194,11 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
           {avatarBadge}
           <View
             style={{
-              borderRadius: 22,
+              borderRadius: AppCorner.xl,
               padding: 4,
-              backgroundColor: isDark ? "rgba(255,255,255,0.04)" : "rgba(255,255,255,0.35)",
-              borderWidth: 1,
-              borderColor: isDark ? "rgba(186,230,253,0.12)" : "rgba(255,255,255,0.6)",
+              backgroundColor: cardSurface,
+              borderWidth: useLegacyBackdrop ? 1 : 0,
+              borderColor: rgba(colorScheme.outlineVariant, 0.25),
             }}
           >
             <Image
@@ -221,30 +237,28 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
             paddingTop: 11,
             paddingBottom: timeLabel ? 8 : 11,
             backgroundColor: isUser
-              ? "#0EA5E9"
-              : isDark
-                ? "rgba(22,40,68,0.68)"
-                : "rgba(255,255,255,0.84)",
-            borderWidth: 1,
+              ? colorScheme.primary
+              : useLegacyBackdrop
+                ? isDark
+                  ? rgba(colorScheme.surfaceContainerHigh, 0.78)
+                  : rgba(colorScheme.surfaceBright, 0.88)
+                : cardSurface,
+            borderWidth: checked ? 1.5 : useLegacyBackdrop ? 1 : 0,
             borderColor: checked
-              ? "#38BDF8"
+              ? colorScheme.primary
               : isUser
-                ? "rgba(255,255,255,0.28)"
-                : isDark
-                  ? "rgba(186,230,253,0.22)"
-                  : "rgba(186,230,253,0.72)",
+                ? rgba(colorScheme.onPrimary, 0.24)
+                : rgba(colorScheme.outlineVariant, 0.45),
             boxShadow: [
               {
                 offsetX: 0,
                 offsetY: 4,
                 blurRadius: 14,
                 color: isUser
-                  ? isDark
-                    ? "rgba(14,165,233,0.26)"
-                    : "rgba(14,165,233,0.22)"
+                  ? rgba(colorScheme.primary, 0.24)
                   : isDark
                     ? "rgba(2,8,22,0.34)"
-                    : "rgba(30,82,138,0.10)",
+                    : "rgba(30,82,138,0.08)",
               },
             ],
           }}
@@ -253,32 +267,32 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
           {isUser ? (
             <LinearGradient
               pointerEvents="none"
-              colors={isDark ? ["#38BDF8", "#4F7BF2"] : ["#0EA5E9", "#3B82F6"]}
+              colors={[colorScheme.primary, userGradEnd]}
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
               style={StyleSheet.absoluteFill}
             />
-          ) : (
+          ) : useLegacyBackdrop ? (
             <LinearGradient
               pointerEvents="none"
               colors={
                 isDark
                   ? [
-                      "rgba(204,238,255,0.14)",
+                      "rgba(204,238,255,0.12)",
                       "rgba(96,165,250,0.04)",
                       "rgba(15,23,42,0.06)",
                     ]
                   : [
-                      "rgba(255,255,255,0.76)",
-                      "rgba(232,246,255,0.24)",
-                      "rgba(240,249,255,0.08)",
+                      "rgba(255,255,255,0.72)",
+                      "rgba(232,246,255,0.20)",
+                      "rgba(240,249,255,0.06)",
                     ]
               }
               start={{ x: 0, y: 0 }}
               end={{ x: 0.9, y: 1 }}
               style={StyleSheet.absoluteFill}
             />
-          )}
+          ) : null}
 
           {/* 极克制的水泡角标水印，保持文字绝对清晰 */}
           <Image
@@ -291,16 +305,16 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
               height: 32,
               right: -4,
               top: -6,
-              opacity: isUser ? 0.11 : isDark ? 0.11 : 0.14,
+              opacity: isUser ? 0.11 : isDark ? 0.1 : 0.12,
             }}
           />
 
           <Text
             style={{
-              fontSize: 13.5,
-              lineHeight: 21.5,
+              fontSize: bodyFontSize,
+              lineHeight: Math.round(bodyFontSize * 1.56),
               letterSpacing: 0.12,
-              color: isUser ? "#FFFFFF" : isDark ? "#EAF4FF" : "#0F2942",
+              color: isUser ? colorScheme.onPrimary : colorScheme.onSurface,
             }}
           >
             {m.content}
@@ -312,12 +326,10 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
               pressedOpacity={0.9}
               style={{
                 marginTop: 9,
-                borderRadius: 16,
+                borderRadius: AppCorner.md,
                 overflow: "hidden",
                 borderWidth: 1,
-                borderColor: isDark
-                  ? "rgba(186,230,253,0.22)"
-                  : "rgba(125,211,252,0.46)",
+                borderColor: rgba(colorScheme.primary, 0.28),
               }}
             >
               <ChatImage uri={m.imageUri} aspectRatio={m.imageAspect ?? 1} />
@@ -330,16 +342,16 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
                   flexDirection: "row",
                   alignItems: "center",
                   gap: 3,
-                  borderRadius: 999,
+                  borderRadius: AppCorner.full,
                   paddingHorizontal: 8,
                   paddingVertical: 3,
-                  backgroundColor: "rgba(9,16,30,0.62)",
+                  backgroundColor: colorScheme.alertScrim,
                   borderWidth: 0.75,
                   borderColor: "rgba(255,255,255,0.22)",
                 }}
               >
-                <Ionicons name="expand-outline" size={10} color="#E0F2FE" />
-                <Text style={{ fontSize: 9.5, fontWeight: "600", color: "#E0F2FE" }}>
+                <Ionicons name="expand-outline" size={10} color="#FFFFFF" />
+                <Text style={{ fontSize: 9.5, fontWeight: "600", color: "#FFFFFF" }}>
                   查看大图
                 </Text>
               </View>
@@ -352,14 +364,14 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
                 <Ionicons
                   name="globe-outline"
                   size={11}
-                  color={isDark ? "#7DD3FC" : "#0284C7"}
+                  color={isUser ? colorScheme.onPrimary : colorScheme.primary}
                 />
                 <Text
                   style={{
                     fontSize: 9.5,
                     fontWeight: "700",
                     letterSpacing: 0.3,
-                    color: isDark ? "#7DD3FC" : "#0284C7",
+                    color: isUser ? colorScheme.onPrimary : colorScheme.primary,
                   }}
                 >
                   参考来源
@@ -374,29 +386,23 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 5,
-                    borderRadius: 10,
+                    borderRadius: AppCorner.sm,
                     paddingHorizontal: 8,
                     paddingVertical: 5,
-                    backgroundColor: isDark
-                      ? "rgba(125,211,252,0.09)"
-                      : "rgba(14,165,233,0.08)",
-                    borderWidth: 0.75,
-                    borderColor: isDark
-                      ? "rgba(125,211,252,0.18)"
-                      : "rgba(14,165,233,0.18)",
+                    backgroundColor: isUser ? rgba(colorScheme.onPrimary, 0.14) : blockSurface,
                   }}
                 >
                   <Ionicons
                     name="link-outline"
                     size={11}
-                    color={isDark ? "#93C5FD" : "#0369A1"}
+                    color={isUser ? colorScheme.onPrimary : colorScheme.primary}
                   />
                   <Text
                     numberOfLines={1}
                     style={{
                       flex: 1,
-                      fontSize: 10,
-                      color: isDark ? "#BAE6FD" : "#0369A1",
+                      fontSize: sourceFontSize,
+                      color: isUser ? colorScheme.onPrimary : colorScheme.onSurface,
                     }}
                   >
                     {s.title}
@@ -417,28 +423,24 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
                 flexDirection: "row",
                 alignItems: "center",
                 gap: 5,
-                borderRadius: 999,
+                borderRadius: AppCorner.full,
                 paddingHorizontal: 13,
                 paddingVertical: 6.5,
-                backgroundColor: isDark
-                  ? "rgba(16,185,129,0.28)"
-                  : "rgba(16,185,129,0.16)",
-                borderWidth: 1,
-                borderColor: isDark
-                  ? "rgba(52,211,153,0.52)"
-                  : "rgba(16,185,129,0.4)",
+                backgroundColor: colorScheme.successContainer,
+                borderWidth: useLegacyBackdrop ? 1 : 0,
+                borderColor: rgba(colorScheme.success, 0.42),
               }}
             >
               <Ionicons
                 name="checkmark-circle"
                 size={14}
-                color={isDark ? "#6EE7B7" : "#059669"}
+                color={colorScheme.success}
               />
               <Text
                 style={{
-                  fontSize: 11.5,
+                  fontSize: actionFontSize,
                   fontWeight: "700",
-                  color: isDark ? "#D1FAE5" : "#065F46",
+                  color: colorScheme.onSuccessContainer,
                 }}
               >
                 {m.actions.length > 1
@@ -463,12 +465,10 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
               style={{
                 marginTop: 4,
                 alignSelf: isUser ? "flex-end" : "flex-start",
-                fontSize: 9,
+                fontSize: timeFontSize,
                 color: isUser
-                  ? "rgba(255,255,255,0.72)"
-                  : isDark
-                    ? "rgba(148,184,218,0.62)"
-                    : "rgba(100,116,139,0.68)",
+                  ? rgba(colorScheme.onPrimary, 0.74)
+                  : colorScheme.onSurfaceVariant,
               }}
             >
               {timeLabel}
@@ -486,7 +486,7 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
 export function WhaleTypingBubble({
   whale,
   personaName,
-  isDark,
+  isDark: _isDark,
   statusText,
 }: {
   whale: boolean;
@@ -494,6 +494,8 @@ export function WhaleTypingBubble({
   isDark: boolean;
   statusText?: string | null;
 }) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const labelSize = useScaledFont(11.5);
   const reducedMotion = useReducedMotion();
   const active = useAnimationActive(!reducedMotion);
   const pulse = useSharedValue(0);
@@ -527,13 +529,8 @@ export function WhaleTypingBubble({
     return { opacity: 0.4 + Math.abs(v) * 0.6, transform: [{ translateY: -Math.abs(v) * 3 }] };
   });
 
-  const dotColor = whale
-    ? isDark
-      ? "#7DD3FC"
-      : "#0284C7"
-    : isDark
-      ? "#94A3B8"
-      : "#475569";
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const dotColor = whale ? colorScheme.primary : colorScheme.onSurfaceVariant;
 
   return (
     <Animated.View
@@ -550,9 +547,9 @@ export function WhaleTypingBubble({
             alignItems: "center",
             justifyContent: "center",
             overflow: "hidden",
-            backgroundColor: isDark ? "rgba(56,189,248,0.16)" : "rgba(255,255,255,0.72)",
-            borderWidth: 1,
-            borderColor: isDark ? "rgba(186,230,253,0.22)" : "rgba(125,211,252,0.46)",
+            backgroundColor: cardSurface,
+            borderWidth: useLegacyBackdrop ? 1 : 0,
+            borderColor: rgba(colorScheme.primary, 0.28),
           }}
         >
           <WhaleAvatar size={30} />
@@ -563,26 +560,14 @@ export function WhaleTypingBubble({
           flexDirection: "row",
           alignItems: "center",
           gap: 7,
-          borderRadius: 20,
+          borderRadius: AppCorner.lg,
           borderBottomLeftRadius: 6,
           borderCurve: "continuous",
           paddingHorizontal: 14,
           paddingVertical: 10,
-          backgroundColor: whale
-            ? isDark
-              ? "rgba(22,40,68,0.72)"
-              : "rgba(255,255,255,0.86)"
-            : isDark
-              ? "rgba(255,255,255,0.09)"
-              : "rgba(255,255,255,0.72)",
-          borderWidth: 1,
-          borderColor: whale
-            ? isDark
-              ? "rgba(186,230,253,0.22)"
-              : "rgba(125,211,252,0.52)"
-            : isDark
-              ? "rgba(255,255,255,0.12)"
-              : "rgba(148,163,184,0.28)",
+          backgroundColor: cardSurface,
+          borderWidth: useLegacyBackdrop ? 1 : 0,
+          borderColor: rgba(colorScheme.outlineVariant, 0.36),
         }}
       >
         <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
@@ -603,15 +588,9 @@ export function WhaleTypingBubble({
         </View>
         <Text
           style={{
-            fontSize: 11.5,
+            fontSize: labelSize,
             fontWeight: "600",
-            color: whale
-              ? isDark
-                ? "#BAE6FD"
-                : "#0369A1"
-              : isDark
-                ? "#CBD5E1"
-                : "#475569",
+            color: whale ? colorScheme.primary : colorScheme.onSurfaceVariant,
           }}
         >
           {statusText || (whale ? `${personaName}正在嚼白饭想回复…` : "正在思考…")}
@@ -633,6 +612,8 @@ export function WhaleQuickPill({
   disabled: boolean;
   onPress: () => void;
 }) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const labelSize = useScaledFont(11);
   const scale = useSharedValue(1);
   const reducedMotion = useReducedMotion();
 
@@ -658,16 +639,12 @@ export function WhaleQuickPill({
           flexDirection: "row",
           alignItems: "center",
           gap: 5,
-          borderRadius: 999,
+          borderRadius: AppCorner.full,
           paddingHorizontal: 11,
           paddingVertical: 6.5,
-          backgroundColor: isDark
-            ? "rgba(22,38,64,0.62)"
-            : "rgba(255,255,255,0.76)",
-          borderWidth: 1,
-          borderColor: isDark
-            ? "rgba(186,230,253,0.20)"
-            : "rgba(186,230,253,0.68)",
+          backgroundColor: resolveSurfaceColor(colorScheme, "card"),
+          borderWidth: useLegacyBackdrop ? 1 : 0,
+          borderColor: rgba(colorScheme.outlineVariant, 0.38),
           boxShadow: [
             {
               offsetX: 0,
@@ -681,9 +658,9 @@ export function WhaleQuickPill({
         <Ionicons name={item.icon} size={12.5} color={item.tint} />
         <Text
           style={{
-            fontSize: 11,
+            fontSize: labelSize,
             fontWeight: "600",
-            color: isDark ? "#E0F2FE" : "#0F2942",
+            color: colorScheme.onSurface,
           }}
         >
           {item.label}
@@ -703,7 +680,8 @@ export function NoticeBanner({
   isDark: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
-  const palette = getNoticePalette(notice.type, isDark);
+  const { colorScheme } = usePrismTheme();
+  const palette = getNoticePalette(notice.type, isDark, colorScheme);
   return (
     <Animated.View entering={FadeInDown.duration(180)} style={style}>
       <View
@@ -727,7 +705,7 @@ export function NoticeBanner({
 /** 多选删除顶部悬浮操作条 */
 export function SelectModeBar({
   selectedCount,
-  isDark,
+  isDark: _isDark,
   onDelete,
   onCancel,
 }: {
@@ -736,31 +714,43 @@ export function SelectModeBar({
   onDelete: () => void;
   onCancel: () => void;
 }) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
   return (
     <Animated.View entering={FadeInDown.duration(180)} style={styles.selectBarWrap}>
       <GlassContainer
-        radius={18}
+        radius={AppCorner.md}
         variant="floating"
-        borderOpacity={0.22}
+        borderOpacity={useLegacyBackdrop ? 0.22 : 0}
         style={styles.selectBarGlass}
       >
         <View style={styles.selectBarLeft}>
-          <Ionicons name="checkmark-done-circle" size={16} color="#38BDF8" />
+          <Ionicons
+            name="checkmark-done-circle"
+            size={16}
+            color={colorScheme.primary}
+          />
           <Text
             style={[
               styles.selectBarCount,
-              { color: isDark ? "#E2E8F0" : "#1E293B" },
+              { color: colorScheme.onSurface },
             ]}
           >
             已选 {selectedCount} 条消息
           </Text>
         </View>
         <View style={styles.selectBarRight}>
-          <Pressable onPress={onDelete} hitSlop={8} style={styles.selectDeleteBtn}>
+          <Pressable
+            onPress={onDelete}
+            hitSlop={8}
+            style={[
+              styles.selectDeleteBtn,
+              { backgroundColor: rgba(colorScheme.destructive, 0.14) },
+            ]}
+          >
             <Text
               style={[
                 styles.selectDeleteText,
-                { color: isDark ? "#FDA4AF" : "#E11D48" },
+                { color: colorScheme.destructive },
               ]}
             >
               删除
@@ -770,7 +760,7 @@ export function SelectModeBar({
             <Text
               style={[
                 styles.selectCancelText,
-                { color: isDark ? "#94A3B8" : "#64748B" },
+                { color: colorScheme.onSurfaceVariant },
               ]}
             >
               取消
@@ -802,204 +792,202 @@ export function WhaleEmptyCard({
   bondTitle: string;
   onPickPrompt: (prompt: string) => void;
 }) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const titleSize = useScaledFont(16.5);
+  const subtitleSize = useScaledFont(11.5);
+  const cardTitleSize = useScaledFont(12);
+  const cardSubSize = useScaledFont(10);
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+
   return (
     <Animated.View
       entering={reducedMotion ? undefined : FadeInDown.springify().damping(20)}
     >
-      <GlassContainer radius={28} variant="surface" borderOpacity={0.24} highlight>
-        <View style={{ alignItems: "center", paddingHorizontal: 18, paddingTop: 22, paddingBottom: 20 }}>
-          <View
-            style={{
-              width: 92,
-              height: 92,
-              borderRadius: 30,
-              borderCurve: "continuous",
-              alignItems: "center",
-              justifyContent: "center",
-              overflow: "hidden",
-              backgroundColor: isDark
-                ? "rgba(56,189,248,0.18)"
-                : "rgba(224,242,254,0.85)",
-              borderWidth: 1.5,
-              borderColor: isDark
-                ? "rgba(186,230,253,0.34)"
-                : "rgba(125,211,252,0.68)",
-              boxShadow: [
-                {
-                  offsetX: 0,
-                  offsetY: 6,
-                  blurRadius: 18,
-                  color: isDark
-                    ? "rgba(56,189,248,0.22)"
-                    : "rgba(56,189,248,0.2)",
-                },
-              ],
-            }}
-          >
-            <WhaleAvatar size={84} />
-          </View>
+      <GlassContainer
+        radius={AppCorner.listGroup}
+        variant="surface"
+        borderOpacity={useLegacyBackdrop ? 0.24 : 0}
+        highlight
+      >
+        <SurfaceScope level="card">
+          <View style={{ alignItems: "center", paddingHorizontal: 18, paddingTop: 22, paddingBottom: 20 }}>
+            <View
+              style={{
+                width: 92,
+                height: 92,
+                borderRadius: 30,
+                borderCurve: "continuous",
+                alignItems: "center",
+                justifyContent: "center",
+                overflow: "hidden",
+                backgroundColor: rgba(colorScheme.primary, isDark ? 0.18 : 0.12),
+                borderWidth: 1.5,
+                borderColor: rgba(colorScheme.primary, 0.36),
+                boxShadow: [
+                  {
+                    offsetX: 0,
+                    offsetY: 6,
+                    blurRadius: 18,
+                    color: rgba(colorScheme.primary, 0.2),
+                  },
+                ],
+              }}
+            >
+              <WhaleAvatar size={84} />
+            </View>
 
-          <Text
-            style={{
-              marginTop: 12,
-              fontSize: 16.5,
-              fontWeight: "800",
-              color: isDark ? "#F1F5F9" : "#0F172A",
-            }}
-          >
-            {persona.name}上线啦
-          </Text>
+            <Text
+              style={{
+                marginTop: 12,
+                fontSize: titleSize,
+                fontWeight: "800",
+                color: colorScheme.onSurface,
+              }}
+            >
+              {persona.name}上线啦
+            </Text>
 
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              marginTop: 6,
-            }}
-          >
             <View
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 4,
-                borderRadius: 999,
-                paddingHorizontal: 9,
-                paddingVertical: 3,
-                backgroundColor: isDark
-                  ? "rgba(56,189,248,0.14)"
-                  : "rgba(14,165,233,0.1)",
+                gap: 6,
+                marginTop: 6,
               }}
             >
               <View
                 style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 3,
-                  backgroundColor: emotionColor,
-                }}
-              />
-              <Text
-                style={{
-                  fontSize: 10,
-                  fontWeight: "700",
-                  color: isDark ? "#BAE6FD" : "#0369A1",
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 4,
+                  borderRadius: AppCorner.full,
+                  paddingHorizontal: 9,
+                  paddingVertical: 3,
+                  backgroundColor: rgba(colorScheme.primary, isDark ? 0.16 : 0.11),
                 }}
               >
-                此刻 · {emotionLabel}
-              </Text>
+                <View
+                  style={{
+                    width: 6,
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: emotionColor,
+                  }}
+                />
+                <Text
+                  style={{
+                    fontSize: 10,
+                    fontWeight: "700",
+                    color: colorScheme.primary,
+                  }}
+                >
+                  此刻 · {emotionLabel}
+                </Text>
+              </View>
+              <View
+                style={{
+                  borderRadius: AppCorner.full,
+                  paddingHorizontal: 9,
+                  paddingVertical: 3,
+                  backgroundColor: colorScheme.secondaryContainer,
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 10,
+                    fontWeight: "700",
+                    color: colorScheme.onSecondaryContainer,
+                  }}
+                >
+                  Lv.{bondLevel} {bondTitle}
+                </Text>
+              </View>
             </View>
-            <View
+
+            <Text
               style={{
-                borderRadius: 999,
-                paddingHorizontal: 9,
-                paddingVertical: 3,
-                backgroundColor: isDark
-                  ? "rgba(167,139,250,0.15)"
-                  : "rgba(139,92,246,0.1)",
+                marginTop: 8,
+                textAlign: "center",
+                fontSize: subtitleSize,
+                lineHeight: Math.round(subtitleSize * 1.48),
+                color: colorScheme.onSurfaceVariant,
               }}
             >
-              <Text
-                style={{
-                  fontSize: 10,
-                  fontWeight: "700",
-                  color: isDark ? "#DDD6FE" : "#6D28D9",
-                }}
-              >
-                Lv.{bondLevel} {bondTitle}
-              </Text>
-            </View>
-          </View>
+              {renderPersonaText(
+                "{{user}}，今天想让我做点什么？点右上角头像还能随时唤我当桌宠哦。",
+                persona,
+              )}
+            </Text>
 
-          <Text
-            style={{
-              marginTop: 8,
-              textAlign: "center",
-              fontSize: 11.5,
-              lineHeight: 17,
-              color: isDark ? "#94A3B8" : "#64748B",
-            }}
-          >
-            {renderPersonaText(
-              "{{user}}，今天想让我做点什么？点右上角头像还能随时唤我当桌宠哦。",
-              persona,
-            )}
-          </Text>
-
-          {/* 2x2 玻璃态开场快捷卡片 */}
-          <View
-            style={{
-              marginTop: 14,
-              width: "100%",
-              flexDirection: "row",
-              flexWrap: "wrap",
-              gap: 8,
-            }}
-          >
-            {WHALE_STARTER_CARDS.map((card) => (
-              <TactilePressable
-                key={card.title}
-                onPress={() => onPickPrompt(card.prompt)}
-                pressedOpacity={0.78}
-                pressedScale={0.97}
-                style={{
-                  flexGrow: 1,
-                  flexBasis: "46%",
-                  minWidth: 0,
-                  borderRadius: 16,
-                  borderCurve: "continuous",
-                  paddingHorizontal: 11,
-                  paddingVertical: 10,
-                  backgroundColor: isDark
-                    ? "rgba(255,255,255,0.06)"
-                    : "rgba(255,255,255,0.72)",
-                  borderWidth: 1,
-                  borderColor: isDark
-                    ? "rgba(186,230,253,0.16)"
-                    : "rgba(186,230,253,0.58)",
-                }}
-              >
-                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                  <View
-                    style={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 9,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      backgroundColor: isDark
-                        ? "rgba(255,255,255,0.08)"
-                        : "rgba(241,245,249,0.9)",
-                    }}
-                  >
-                    <Ionicons name={card.icon} size={13} color={card.color} />
+            {/* 2x2 玻璃态开场快捷卡片 */}
+            <View
+              style={{
+                marginTop: 14,
+                width: "100%",
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 8,
+              }}
+            >
+              {WHALE_STARTER_CARDS.map((card) => (
+                <TactilePressable
+                  key={card.title}
+                  onPress={() => onPickPrompt(card.prompt)}
+                  pressedOpacity={0.78}
+                  pressedScale={0.97}
+                  style={{
+                    flexGrow: 1,
+                    flexBasis: "46%",
+                    minWidth: 0,
+                    borderRadius: AppCorner.md,
+                    borderCurve: "continuous",
+                    paddingHorizontal: 11,
+                    paddingVertical: 10,
+                    backgroundColor: blockSurface,
+                    borderWidth: useLegacyBackdrop ? 1 : 0,
+                    borderColor: rgba(colorScheme.outlineVariant, 0.35),
+                  }}
+                >
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                    <View
+                      style={{
+                        width: 24,
+                        height: 24,
+                        borderRadius: 9,
+                        alignItems: "center",
+                        justifyContent: "center",
+                        backgroundColor: rgba(card.color, isDark ? 0.2 : 0.14),
+                      }}
+                    >
+                      <Ionicons name={card.icon} size={13} color={card.color} />
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        flex: 1,
+                        fontSize: cardTitleSize,
+                        fontWeight: "700",
+                        color: colorScheme.onSurface,
+                      }}
+                    >
+                      {card.title}
+                    </Text>
                   </View>
                   <Text
                     numberOfLines={1}
                     style={{
-                      flex: 1,
-                      fontSize: 12,
-                      fontWeight: "700",
-                      color: isDark ? "#E2F2FF" : "#0F2942",
+                      marginTop: 4,
+                      fontSize: cardSubSize,
+                      color: colorScheme.onSurfaceVariant,
                     }}
                   >
-                    {card.title}
+                    {card.subtitle}
                   </Text>
-                </View>
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    marginTop: 4,
-                    fontSize: 10,
-                    color: isDark ? "#94A3B8" : "#64748B",
-                  }}
-                >
-                  {card.subtitle}
-                </Text>
-              </TactilePressable>
-            ))}
+                </TactilePressable>
+              ))}
+            </View>
           </View>
-        </View>
+        </SurfaceScope>
       </GlassContainer>
     </Animated.View>
   );

@@ -16,6 +16,13 @@ import { WhaleLeaveFX, WhaleSummonFX } from "@/components/WhaleSummonFX";
 import type { GlassOpticalProfile } from "@/constants/glassThemes";
 import { desktopPetAvailable } from "@/services/desktopPet";
 import type { WhaleCare } from "@/store/useWhalePet";
+import { rgba } from "@/theme/hct";
+import {
+  ElevatedSurfaceTheme,
+  usePrismTheme,
+  useScaledFont,
+} from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import { tapHaptic } from "@/utils/haptics";
 import type { WhaleAgentConfig, WhaleThinkingMode } from "@/utils/whalePersona";
 
@@ -29,7 +36,6 @@ function PopoverCarePill({
   value,
   color,
   icon,
-  isDark,
 }: {
   label: string;
   value: number;
@@ -37,22 +43,19 @@ function PopoverCarePill({
   icon: keyof typeof Ionicons.glyphMap;
   isDark: boolean;
 }) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
   return (
     <View
       style={{
         flex: 1,
         minWidth: 0,
-        borderRadius: 14,
+        borderRadius: AppCorner.md,
         borderCurve: "continuous",
         paddingHorizontal: 9,
         paddingVertical: 7.5,
-        backgroundColor: isDark
-          ? "rgba(255,255,255,0.065)"
-          : "rgba(255,255,255,0.88)",
-        borderWidth: 1,
-        borderColor: isDark
-          ? "rgba(186,230,253,0.16)"
-          : "rgba(148,163,184,0.24)",
+        backgroundColor: resolveSurfaceColor(colorScheme, "card"),
+        borderWidth: useLegacyBackdrop ? 1 : 0,
+        borderColor: rgba(colorScheme.outlineVariant, 0.3),
       }}
     >
       <View
@@ -70,7 +73,7 @@ function PopoverCarePill({
             style={{
               fontSize: 10,
               fontWeight: "600",
-              color: isDark ? "#CBD5E1" : "#475569",
+              color: colorScheme.onSurfaceVariant,
             }}
           >
             {label}
@@ -80,7 +83,7 @@ function PopoverCarePill({
           style={{
             fontSize: 10.5,
             fontWeight: "800",
-            color: isDark ? "#F1F5F9" : "#0F172A",
+            color: colorScheme.onSurface,
           }}
         >
           {Math.round(value)}
@@ -89,18 +92,16 @@ function PopoverCarePill({
       <View
         style={{
           height: 4.5,
-          borderRadius: 99,
+          borderRadius: AppCorner.full,
           overflow: "hidden",
-          backgroundColor: isDark
-            ? "rgba(255,255,255,0.11)"
-            : "rgba(148,163,184,0.22)",
+          backgroundColor: rgba(colorScheme.onSurface, 0.12),
         }}
       >
         <View
           style={{
             width: `${clampPct(value)}%`,
             height: "100%",
-            borderRadius: 99,
+            borderRadius: AppCorner.full,
             backgroundColor: color,
           }}
         />
@@ -123,6 +124,7 @@ function PopoverQuickAction({
   isDark: boolean;
   onPress: () => void;
 }) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
   return (
     <TactilePressable
       onPress={onPress}
@@ -138,22 +140,18 @@ function PopoverQuickAction({
         alignItems: "center",
         justifyContent: "center",
         gap: 5,
-        borderRadius: 14,
+        borderRadius: AppCorner.md,
         borderCurve: "continuous",
         paddingHorizontal: 6,
-        backgroundColor: isDark
-          ? "rgba(26,44,74,0.82)"
-          : "rgba(255,255,255,0.94)",
-        borderWidth: 1,
-        borderColor: isDark
-          ? "rgba(186,230,253,0.22)"
-          : "rgba(125,211,252,0.42)",
+        backgroundColor: resolveSurfaceColor(colorScheme, "card"),
+        borderWidth: useLegacyBackdrop ? 1 : 0,
+        borderColor: rgba(colorScheme.outlineVariant, 0.34),
         boxShadow: [
           {
             offsetX: 0,
             offsetY: 2,
             blurRadius: 6,
-            color: isDark ? "rgba(2,8,20,0.32)" : "rgba(15,41,66,0.06)",
+            color: isDark ? "rgba(2,8,20,0.28)" : "rgba(15,41,66,0.06)",
           },
         ],
       }}
@@ -164,7 +162,7 @@ function PopoverQuickAction({
         style={{
           fontSize: 11.5,
           fontWeight: "700",
-          color: isDark ? "#E6F4FF" : "#0F2942",
+          color: colorScheme.onSurface,
         }}
       >
         {label}
@@ -204,8 +202,17 @@ export interface AssistantCompanionPopoverProps {
 /**
  * 右上角大肥鱼灵动玻璃态互动浮层与召唤桌宠卡片：
  * 位于 `<Backdrop>` 内以享原生液态玻璃折射，仅在展开期间挂载。
+ * 内部包裹 `ElevatedSurfaceTheme` 确保深色/纯黑模式下明度阶梯清晰。
  */
-export function AssistantCompanionPopover({
+export function AssistantCompanionPopover(props: AssistantCompanionPopoverProps) {
+  return (
+    <ElevatedSurfaceTheme>
+      <AssistantCompanionPopoverInner {...props} />
+    </ElevatedSurfaceTheme>
+  );
+}
+
+function AssistantCompanionPopoverInner({
   isDark,
   popoverWidth,
   popoverProgress,
@@ -232,6 +239,13 @@ export function AssistantCompanionPopover({
   onPat,
   onFeed,
 }: AssistantCompanionPopoverProps) {
+  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const nameSize = useScaledFont(15.5);
+  const lineSize = useScaledFont(11.5);
+  const pageSurface = resolveSurfaceColor(colorScheme, "page");
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+
   const scrimStyle = useAnimatedStyle(() => ({
     opacity: popoverProgress.value,
   }));
@@ -262,9 +276,7 @@ export function AssistantCompanionPopover({
         style={[
           StyleSheet.absoluteFill,
           {
-            backgroundColor: isDark
-              ? "rgba(3,9,20,0.34)"
-              : "rgba(15,23,42,0.12)",
+            backgroundColor: colorScheme.modalScrim,
           },
           scrimStyle,
         ]}
@@ -291,24 +303,23 @@ export function AssistantCompanionPopover({
             style={[
               styles.popoverCaretDiamond,
               {
-                backgroundColor: isDark
-                  ? "rgba(22,38,66,0.92)"
-                  : "rgba(246,251,255,0.95)",
-                borderColor: isDark
-                  ? "rgba(186,230,253,0.28)"
-                  : "rgba(125,211,252,0.55)",
+                backgroundColor: pageSurface,
+                borderColor: useLegacyBackdrop
+                  ? rgba(colorScheme.primary, 0.32)
+                  : "transparent",
               },
             ]}
           />
         </View>
 
         <GlassContainer
-          radius={26}
+          radius={AppCorner.listGroup}
           variant="sheet"
-          borderOpacity={0.3}
+          borderOpacity={useLegacyBackdrop ? 0.3 : 0}
           highlight
           style={{
             padding: 14,
+            backgroundColor: useLegacyBackdrop ? undefined : pageSurface,
             boxShadow: [
               {
                 offsetX: 0,
@@ -320,17 +331,18 @@ export function AssistantCompanionPopover({
           }}
         >
           {/* 柔光可读性底衬，确保任意壁纸与主题下文字清晰通透 */}
-          <LinearGradient
-            pointerEvents="none"
-            colors={
-              isDark
-                ? ["rgba(15,27,48,0.86)", "rgba(12,22,40,0.92)"]
-                : ["rgba(255,255,255,0.88)", "rgba(242,249,255,0.94)"]
-            }
-            start={{ x: 0, y: 0 }}
-            end={{ x: 0.9, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
+          {useLegacyBackdrop ? (
+            <LinearGradient
+              pointerEvents="none"
+              colors={[
+                rgba(colorScheme.surfaceContainer, 0.88),
+                rgba(colorScheme.surface, 0.94),
+              ]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 0.9, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
 
           {/* 1. 头部：可点戳的头像 + 名字/羁绊/情绪 + 关闭按钮 */}
           <View style={{ flexDirection: "row", alignItems: "center" }}>
@@ -348,9 +360,7 @@ export function AssistantCompanionPopover({
                   justifyContent: "center",
                   overflow: "hidden",
                   marginRight: 11,
-                  backgroundColor: isDark
-                    ? "rgba(56,189,248,0.2)"
-                    : "rgba(224,242,254,0.92)",
+                  backgroundColor: rgba(colorScheme.primary, isDark ? 0.2 : 0.12),
                   borderWidth: 1.25,
                   borderColor: emotionColor,
                 }}
@@ -365,9 +375,9 @@ export function AssistantCompanionPopover({
                   numberOfLines={1}
                   style={{
                     flexShrink: 1,
-                    fontSize: 15.5,
+                    fontSize: nameSize,
                     fontWeight: "800",
-                    color: isDark ? "#F0F9FF" : "#0C4A6E",
+                    color: colorScheme.onSurface,
                   }}
                 >
                   {personaName}
@@ -375,12 +385,10 @@ export function AssistantCompanionPopover({
                 <View
                   style={{
                     flexShrink: 0,
-                    borderRadius: 999,
+                    borderRadius: AppCorner.full,
                     paddingHorizontal: 7.5,
                     paddingVertical: 2.5,
-                    backgroundColor: isDark
-                      ? "rgba(167,139,250,0.2)"
-                      : "rgba(139,92,246,0.12)",
+                    backgroundColor: colorScheme.secondaryContainer,
                   }}
                 >
                   <Text
@@ -388,7 +396,7 @@ export function AssistantCompanionPopover({
                     style={{
                       fontSize: 9.5,
                       fontWeight: "700",
-                      color: isDark ? "#DDD6FE" : "#6D28D9",
+                      color: colorScheme.onSecondaryContainer,
                     }}
                   >
                     Lv.{bondLevel} {bondTitle}
@@ -417,7 +425,7 @@ export function AssistantCompanionPopover({
                   style={{
                     fontSize: 11,
                     fontWeight: "600",
-                    color: isDark ? "#BAE6FD" : "#0369A1",
+                    color: colorScheme.primary,
                   }}
                 >
                   {emotionLabel}
@@ -426,7 +434,7 @@ export function AssistantCompanionPopover({
                   numberOfLines={1}
                   style={{
                     fontSize: 10,
-                    color: isDark ? "#94A3B8" : "#64748B",
+                    color: colorScheme.onSurfaceVariant,
                   }}
                 >
                   · 相伴 {daysActive} 天
@@ -444,22 +452,16 @@ export function AssistantCompanionPopover({
                 flexShrink: 0,
                 width: 30,
                 height: 30,
-                borderRadius: 15,
+                borderRadius: AppCorner.full,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: isDark
-                  ? "rgba(255,255,255,0.09)"
-                  : "rgba(148,163,184,0.15)",
-                borderWidth: 0.75,
-                borderColor: isDark
-                  ? "rgba(255,255,255,0.14)"
-                  : "rgba(148,163,184,0.24)",
+                backgroundColor: cardSurface,
               }}
             >
               <Ionicons
                 name="close"
                 size={15}
-                color={isDark ? "#BAE6FD" : "#0369A1"}
+                color={colorScheme.onSurfaceVariant}
               />
             </TactilePressable>
           </View>
@@ -470,24 +472,20 @@ export function AssistantCompanionPopover({
             entering={FadeIn.duration(180)}
             style={{
               marginTop: 11,
-              borderRadius: 16,
+              borderRadius: AppCorner.md,
               borderCurve: "continuous",
               paddingHorizontal: 12,
               paddingVertical: 9,
-              backgroundColor: isDark
-                ? "rgba(56,189,248,0.11)"
-                : "rgba(224,242,254,0.62)",
-              borderWidth: 0.75,
-              borderColor: isDark
-                ? "rgba(125,211,252,0.22)"
-                : "rgba(125,211,252,0.48)",
+              backgroundColor: rgba(colorScheme.primary, isDark ? 0.14 : 0.1),
+              borderWidth: useLegacyBackdrop ? 0.75 : 0,
+              borderColor: rgba(colorScheme.primary, 0.25),
             }}
           >
             <Text
               style={{
-                fontSize: 11.5,
-                lineHeight: 17.5,
-                color: isDark ? "#E0F2FE" : "#0C4A6E",
+                fontSize: lineSize,
+                lineHeight: Math.round(lineSize * 1.52),
+                color: colorScheme.onSurface,
               }}
             >
               {popoverLine}
@@ -499,21 +497,21 @@ export function AssistantCompanionPopover({
             <PopoverCarePill
               label="饱食"
               value={petCare.fullness}
-              color="#FBBF24"
+              color={colorScheme.warning}
               icon="restaurant"
               isDark={isDark}
             />
             <PopoverCarePill
               label="心情"
               value={petCare.mood}
-              color="#38BDF8"
+              color={colorScheme.primary}
               icon="happy"
               isDark={isDark}
             />
             <PopoverCarePill
               label="好感"
               value={petCare.bond}
-              color="#F472B6"
+              color={colorScheme.tertiary}
               icon="heart"
               isDark={isDark}
             />
@@ -526,32 +524,15 @@ export function AssistantCompanionPopover({
               borderRadius: 18,
               borderCurve: "continuous",
               overflow: "hidden",
-              borderWidth: 1,
+              backgroundColor: petVisible
+                ? rgba(colorScheme.success, isDark ? 0.14 : 0.1)
+                : rgba(colorScheme.primary, isDark ? 0.14 : 0.1),
+              borderWidth: useLegacyBackdrop ? 1 : 0,
               borderColor: petVisible
-                ? isDark
-                  ? "rgba(52,211,153,0.34)"
-                  : "rgba(16,185,129,0.32)"
-                : isDark
-                  ? "rgba(125,211,252,0.28)"
-                  : "rgba(56,189,248,0.34)",
+                ? rgba(colorScheme.success, 0.34)
+                : rgba(colorScheme.primary, 0.3),
             }}
           >
-            <LinearGradient
-              pointerEvents="none"
-              colors={
-                petVisible
-                  ? isDark
-                    ? ["rgba(16,185,129,0.18)", "rgba(56,189,248,0.08)"]
-                    : ["rgba(209,250,229,0.72)", "rgba(224,242,254,0.62)"]
-                  : isDark
-                    ? ["rgba(56,189,248,0.20)", "rgba(99,102,241,0.12)"]
-                    : ["rgba(224,242,254,0.86)", "rgba(238,242,255,0.72)"]
-              }
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
-
             <View
               style={{
                 flexDirection: "row",
@@ -569,26 +550,14 @@ export function AssistantCompanionPopover({
                   alignItems: "center",
                   justifyContent: "center",
                   backgroundColor: petVisible
-                    ? isDark
-                      ? "rgba(16,185,129,0.25)"
-                      : "rgba(16,185,129,0.16)"
-                    : isDark
-                      ? "rgba(56,189,248,0.24)"
-                      : "rgba(14,165,233,0.16)",
+                    ? rgba(colorScheme.success, isDark ? 0.24 : 0.16)
+                    : rgba(colorScheme.primary, isDark ? 0.24 : 0.16),
                 }}
               >
                 <Ionicons
                   name={petVisible ? "checkmark-circle" : "sparkles"}
                   size={18}
-                  color={
-                    petVisible
-                      ? isDark
-                        ? "#6EE7B7"
-                        : "#059669"
-                      : isDark
-                        ? "#7DD3FC"
-                        : "#0284C7"
-                  }
+                  color={petVisible ? colorScheme.success : colorScheme.primary}
                 />
               </View>
 
@@ -598,7 +567,7 @@ export function AssistantCompanionPopover({
                     style={{
                       fontSize: 12.5,
                       fontWeight: "800",
-                      color: isDark ? "#F0F9FF" : "#0F2942",
+                      color: colorScheme.onSurface,
                     }}
                   >
                     {petVisible ? "桌宠陪伴中" : "召唤大肥鱼桌宠"}
@@ -609,7 +578,7 @@ export function AssistantCompanionPopover({
                         width: 6,
                         height: 6,
                         borderRadius: 3,
-                        backgroundColor: "#10B981",
+                        backgroundColor: colorScheme.success,
                       }}
                     />
                   ) : null}
@@ -620,7 +589,7 @@ export function AssistantCompanionPopover({
                     marginTop: 2,
                     fontSize: 10,
                     lineHeight: 14,
-                    color: isDark ? "#94A3B8" : "#475569",
+                    color: colorScheme.onSurfaceVariant,
                   }}
                 >
                   {petVisible
@@ -638,53 +607,20 @@ export function AssistantCompanionPopover({
                 style={{
                   flexShrink: 0,
                   height: 34,
-                  borderRadius: 999,
+                  borderRadius: AppCorner.full,
                   overflow: "hidden",
                   paddingHorizontal: 14,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: petVisible
-                    ? isDark
-                      ? "rgba(255,255,255,0.11)"
-                      : "rgba(255,255,255,0.92)"
-                    : "#0EA5E9",
-                  borderWidth: 1,
-                  borderColor: petVisible
-                    ? isDark
-                      ? "rgba(255,255,255,0.18)"
-                      : "rgba(148,163,184,0.32)"
-                    : "rgba(255,255,255,0.38)",
-                  boxShadow: petVisible
-                    ? undefined
-                    : [
-                        {
-                          offsetX: 0,
-                          offsetY: 3,
-                          blurRadius: 8,
-                          color: "rgba(14,165,233,0.28)",
-                        },
-                      ],
+                  backgroundColor: petVisible ? cardSurface : colorScheme.primary,
                 }}
               >
-                {!petVisible ? (
-                  <LinearGradient
-                    pointerEvents="none"
-                    colors={["#38BDF8", "#4F7DF3"]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={StyleSheet.absoluteFill}
-                  />
-                ) : null}
                 <Text
                   numberOfLines={1}
                   style={{
                     fontSize: 11.5,
                     fontWeight: "800",
-                    color: petVisible
-                      ? isDark
-                        ? "#E2E8F0"
-                        : "#334155"
-                      : "#FFFFFF",
+                    color: petVisible ? colorScheme.onSurface : colorScheme.onPrimary,
                   }}
                 >
                   {petVisible ? "收回" : "召唤出来"}
@@ -707,13 +643,9 @@ export function AssistantCompanionPopover({
                   minHeight: 37,
                   paddingHorizontal: 12,
                   paddingVertical: 8,
-                  borderTopWidth: 1,
-                  borderTopColor: isDark
-                    ? "rgba(186,230,253,0.12)"
-                    : "rgba(56,189,248,0.22)",
-                  backgroundColor: isDark
-                    ? "rgba(15,23,42,0.30)"
-                    : "rgba(255,255,255,0.52)",
+                  borderTopWidth: StyleSheet.hairlineWidth,
+                  borderTopColor: colorScheme.divider,
+                  backgroundColor: rgba(colorScheme.surface, isDark ? 0.35 : 0.45),
                 }}
               >
                 <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
@@ -722,10 +654,8 @@ export function AssistantCompanionPopover({
                     size={13}
                     color={
                       autoFollow && desktopPermission
-                        ? "#38BDF8"
-                        : isDark
-                          ? "#94A3B8"
-                          : "#64748B"
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant
                     }
                   />
                   <Text
@@ -734,7 +664,7 @@ export function AssistantCompanionPopover({
                       flex: 1,
                       fontSize: 11,
                       fontWeight: "600",
-                      color: isDark ? "#CBD5E1" : "#334155",
+                      color: colorScheme.onSurface,
                     }}
                   >
                     切后台自动驻留手机桌面
@@ -746,26 +676,13 @@ export function AssistantCompanionPopover({
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 4,
-                    borderRadius: 999,
+                    borderRadius: AppCorner.full,
                     paddingHorizontal: 8.5,
                     paddingVertical: 3,
                     backgroundColor:
                       autoFollow && desktopPermission
-                        ? isDark
-                          ? "rgba(56,189,248,0.20)"
-                          : "rgba(14,165,233,0.14)"
-                        : isDark
-                          ? "rgba(255,255,255,0.08)"
-                          : "rgba(148,163,184,0.16)",
-                    borderWidth: 0.75,
-                    borderColor:
-                      autoFollow && desktopPermission
-                        ? isDark
-                          ? "rgba(125,211,252,0.36)"
-                          : "rgba(14,165,233,0.28)"
-                        : isDark
-                          ? "rgba(255,255,255,0.14)"
-                          : "rgba(148,163,184,0.24)",
+                        ? rgba(colorScheme.primary, isDark ? 0.2 : 0.14)
+                        : blockSurface,
                   }}
                 >
                   <View
@@ -775,10 +692,8 @@ export function AssistantCompanionPopover({
                       borderRadius: 2.5,
                       backgroundColor:
                         autoFollow && desktopPermission
-                          ? "#10B981"
-                          : isDark
-                            ? "#64748B"
-                            : "#94A3B8",
+                          ? colorScheme.success
+                          : colorScheme.onSurfaceVariant,
                     }}
                   />
                   <Text
@@ -788,12 +703,8 @@ export function AssistantCompanionPopover({
                       fontWeight: "700",
                       color:
                         autoFollow && desktopPermission
-                          ? isDark
-                            ? "#7DD3FC"
-                            : "#0284C7"
-                          : isDark
-                            ? "#94A3B8"
-                            : "#64748B",
+                          ? colorScheme.primary
+                          : colorScheme.onSurfaceVariant,
                     }}
                   >
                     {autoFollow && desktopPermission ? "已开启" : "去开启"}
@@ -807,15 +718,9 @@ export function AssistantCompanionPopover({
           <View
             style={{
               marginTop: 10,
-              borderRadius: 16,
+              borderRadius: AppCorner.md,
               padding: 10,
-              backgroundColor: isDark
-                ? "rgba(15,23,42,0.42)"
-                : "rgba(255,255,255,0.60)",
-              borderWidth: 1,
-              borderColor: isDark
-                ? "rgba(186,230,253,0.14)"
-                : "rgba(56,189,248,0.22)",
+              backgroundColor: cardSurface,
               gap: 8,
             }}
           >
@@ -840,22 +745,18 @@ export function AssistantCompanionPopover({
                   borderRadius: 12,
                   paddingHorizontal: 8,
                   backgroundColor: whaleAgent.webSearchEnabled
-                    ? isDark
-                      ? "rgba(56,189,248,0.22)"
-                      : "rgba(14,165,233,0.14)"
-                    : isDark
-                      ? "rgba(255,255,255,0.06)"
-                      : "rgba(148,163,184,0.14)",
-                  borderWidth: 0.75,
-                  borderColor: whaleAgent.webSearchEnabled
-                    ? "rgba(56,189,248,0.45)"
-                    : "rgba(148,163,184,0.24)",
+                    ? rgba(colorScheme.primary, isDark ? 0.22 : 0.14)
+                    : blockSurface,
                 }}
               >
                 <Ionicons
                   name="globe-outline"
                   size={13}
-                  color={whaleAgent.webSearchEnabled ? "#38BDF8" : "#94A3B8"}
+                  color={
+                    whaleAgent.webSearchEnabled
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant
+                  }
                 />
                 <Text
                   numberOfLines={1}
@@ -863,12 +764,8 @@ export function AssistantCompanionPopover({
                     fontSize: 11,
                     fontWeight: "700",
                     color: whaleAgent.webSearchEnabled
-                      ? isDark
-                        ? "#7DD3FC"
-                        : "#0284C7"
-                      : isDark
-                        ? "#94A3B8"
-                        : "#64748B",
+                      ? colorScheme.primary
+                      : colorScheme.onSurfaceVariant,
                   }}
                 >
                   官方联网 {whaleAgent.webSearchEnabled ? "开" : "关"}
@@ -896,24 +793,17 @@ export function AssistantCompanionPopover({
                   paddingHorizontal: 8,
                   backgroundColor:
                     whaleAgent.thinkingMode !== "disabled"
-                      ? isDark
-                        ? "rgba(167,139,250,0.22)"
-                        : "rgba(139,92,246,0.13)"
-                      : isDark
-                        ? "rgba(255,255,255,0.06)"
-                        : "rgba(148,163,184,0.14)",
-                  borderWidth: 0.75,
-                  borderColor:
-                    whaleAgent.thinkingMode !== "disabled"
-                      ? "rgba(167,139,250,0.45)"
-                      : "rgba(148,163,184,0.24)",
+                      ? colorScheme.secondaryContainer
+                      : blockSurface,
                 }}
               >
                 <Ionicons
                   name="bulb-outline"
                   size={13}
                   color={
-                    whaleAgent.thinkingMode !== "disabled" ? "#A78BFA" : "#94A3B8"
+                    whaleAgent.thinkingMode !== "disabled"
+                      ? colorScheme.onSecondaryContainer
+                      : colorScheme.onSurfaceVariant
                   }
                 />
                 <Text
@@ -923,12 +813,8 @@ export function AssistantCompanionPopover({
                     fontWeight: "700",
                     color:
                       whaleAgent.thinkingMode !== "disabled"
-                        ? isDark
-                          ? "#DDD6FE"
-                          : "#6D28D9"
-                        : isDark
-                          ? "#94A3B8"
-                          : "#64748B",
+                        ? colorScheme.onSecondaryContainer
+                        : colorScheme.onSurfaceVariant,
                   }}
                 >
                   思考：
@@ -946,7 +832,7 @@ export function AssistantCompanionPopover({
                 numberOfLines={1}
                 style={{
                   fontSize: 10.5,
-                  color: isDark ? "#7DD3FC" : "#0369A1",
+                  color: colorScheme.primary,
                 }}
               >
                 ⚡ 临时指令生效中：{whaleAgent.quickDirective}
@@ -959,21 +845,21 @@ export function AssistantCompanionPopover({
             <PopoverQuickAction
               icon="hand-left-outline"
               label="摸摸头"
-              accent="#F472B6"
+              accent={colorScheme.tertiary}
               isDark={isDark}
               onPress={onPat}
             />
             <PopoverQuickAction
               icon="restaurant-outline"
               label="喂白饭"
-              accent="#FBBF24"
+              accent={colorScheme.warning}
               isDark={isDark}
               onPress={onFeed}
             />
             <PopoverQuickAction
               icon="options-outline"
               label="Agent 设置"
-              accent="#38BDF8"
+              accent={colorScheme.primary}
               isDark={isDark}
               onPress={() => {
                 onClose();

@@ -1,0 +1,172 @@
+import React from "react";
+import {
+  Pressable,
+  type StyleProp,
+  StyleSheet,
+  View,
+  type ViewProps,
+  type ViewStyle,
+} from "react-native";
+
+import { rgba } from "@/theme/hct";
+import {
+  SurfaceScope,
+  usePrismTheme,
+  useRaisedSurfaceLevel,
+} from "@/theme/PrismThemeProvider";
+import {
+  AppCorner,
+  PrismShadows,
+  resolveSurfaceColor,
+} from "@/theme/prismTokens";
+import { tapHaptic } from "@/utils/haptics";
+
+export interface PrismCardProps extends ViewProps {
+  radius?: number;
+  padding?: number;
+  onPress?: () => void;
+  onLongPress?: () => void;
+  disabled?: boolean;
+  /** 语义选中态（用于无障碍播报；除非 fillsSelection=true，否则保持当前表面明度） */
+  isSelected?: boolean;
+  /** 分段选择器等场景：选中态以主色实心填充 */
+  fillsSelection?: boolean;
+  /** 错误态填充为 errorContainer */
+  isError?: boolean;
+  /** 列表卡片默认无阴影；仅悬浮或仪表盘重点卡开启 */
+  shadow?: boolean;
+  /** 显式底色覆写 */
+  fill?: string;
+  haptic?: boolean;
+  style?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+  children?: React.ReactNode;
+}
+
+/**
+ * FlClash 无边框 4 层明度表面卡片：
+ * 自动读取父级 `SurfaceScope` 并抬升一层，向子树继续传递下一层作用域。
+ */
+export function PrismCard({
+  radius = AppCorner.md,
+  padding,
+  onPress,
+  onLongPress,
+  disabled = false,
+  isSelected = false,
+  fillsSelection = false,
+  isError = false,
+  shadow = false,
+  fill,
+  haptic = false,
+  style,
+  contentStyle,
+  children,
+  ...rest
+}: PrismCardProps) {
+  const { brightness, colorScheme } = usePrismTheme();
+  const raisedLevel = useRaisedSurfaceLevel();
+  const filledSelection = isSelected && fillsSelection;
+
+  const backgroundColor = isError
+    ? colorScheme.errorContainer
+    : filledSelection
+      ? colorScheme.primary
+      : (fill ?? resolveSurfaceColor(colorScheme, raisedLevel));
+
+  const pressOverlayColor = filledSelection
+    ? rgba(colorScheme.onPrimary, 0.14)
+    : rgba(colorScheme.onSurface, 0.1);
+
+  const shadowStyle = shadow ? PrismShadows.card(brightness) : undefined;
+  const interactive = Boolean(onPress || onLongPress) && !disabled;
+
+  const inner = (
+    <SurfaceScope level={raisedLevel}>
+      <View
+        style={[
+          padding != null ? { padding } : undefined,
+          contentStyle,
+        ]}
+      >
+        {children}
+      </View>
+    </SurfaceScope>
+  );
+
+  if (!onPress && !onLongPress) {
+    return (
+      <View
+        accessibilityState={{ selected: isSelected, disabled }}
+        {...rest}
+        style={[
+          styles.card,
+          {
+            borderRadius: radius,
+            borderCurve: "continuous",
+            backgroundColor,
+          },
+          shadowStyle,
+          style,
+        ]}
+      >
+        {inner}
+      </View>
+    );
+  }
+
+  return (
+    <View
+      style={[
+        styles.card,
+        {
+          borderRadius: radius,
+          borderCurve: "continuous",
+          backgroundColor,
+        },
+        shadowStyle,
+        style,
+      ]}
+    >
+      <Pressable
+        disabled={!interactive}
+        accessibilityState={{ selected: isSelected, disabled }}
+        onPress={
+          onPress
+            ? () => {
+                if (haptic) tapHaptic();
+                onPress();
+              }
+            : undefined
+        }
+        onLongPress={onLongPress}
+        {...rest}
+        style={styles.pressable}
+      >
+        {({ pressed }) => (
+          <>
+            {inner}
+            {pressed && interactive ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  { backgroundColor: pressOverlayColor },
+                ]}
+              />
+            ) : null}
+          </>
+        )}
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    overflow: "hidden",
+  },
+  pressable: {
+    width: "100%",
+  },
+});

@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef } from "react";
 import {
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   View,
   useWindowDimensions,
@@ -18,11 +19,20 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CourseCard, EmptySlotCard } from "@/components/CourseCard";
 import { GlassContainer } from "@/components/GlassContainer";
+import {
+  PrismButton,
+  PrismCard,
+  getDockBottomClearance,
+} from "@/components/prism";
 import { GravityCard } from "@/components/ZeroG";
 import { WEEKDAY_LABELS } from "@/constants/palette";
+import { useSettings } from "@/store/useSettings";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { Course, Period } from "@/types";
 import { getCourseTime, isCourseActive, isCourseFinished } from "@/utils/time";
 
@@ -82,6 +92,20 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
   onEditCourse,
   onQuickActions,
 }: ScheduleDayViewProps) {
+  const { colorScheme, floatingNavBar, useLegacyBackdrop } = usePrismTheme();
+  const material = useSettings((s) => s.material);
+  const useGlassSurface =
+    useLegacyBackdrop ||
+    material === "glass" ||
+    material === "frosted" ||
+    material === "clear";
+  const insets = useSafeAreaInsets();
+  const bottomClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
+
+  const dayLabelSize = useScaledFont(11.5);
+  const emptyTitleSize = useScaledFont(15);
+  const emptySubSize = useScaledFont(12);
+
   const reducedMotion = useReducedMotion();
   const { width: winW, height: winH } = useWindowDimensions();
   const weekday = dayState.weekday;
@@ -197,73 +221,124 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
     transform: [{ translateX: dayTx.value }],
   }));
 
+  const weekdayBarContent = (
+    <View style={styles.weekdayRow}>
+      {WEEKDAY_LABELS.map((label, i) => {
+        const day = i + 1;
+        // 仅在「处于本学期且正在浏览真实本周」时点亮今日指示圆点
+        const isToday = isCurrentRealWeek && day === todayWeekday;
+        const isSel = day === weekday;
+        return (
+          <Pressable
+            key={label}
+            onPress={() => onSelectWeekday(day)}
+            onLongPress={day === 7 ? onAfterHoursCoffee : undefined}
+            delayLongPress={1200}
+            style={styles.weekdayItem}
+          >
+            <View
+              style={[
+                styles.weekdayPill,
+                isSel ? { backgroundColor: colorScheme.primary } : null,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.weekdayText,
+                  {
+                    fontSize: dayLabelSize,
+                    color: isSel
+                      ? colorScheme.onPrimary
+                      : isToday
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant,
+                  },
+                ]}
+              >
+                {label}
+              </Text>
+              <View
+                style={[
+                  styles.todayDot,
+                  {
+                    backgroundColor: isToday
+                      ? isSel
+                        ? colorScheme.onPrimary
+                        : colorScheme.primary
+                      : "transparent",
+                  },
+                ]}
+              />
+            </View>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+
+  const emptyDayContent = (
+    <View style={styles.emptyCardBody}>
+      <View
+        style={[
+          styles.emptyIconBox,
+          { backgroundColor: resolveSurfaceColor(colorScheme, "block") },
+        ]}
+      >
+        <Ionicons
+          name="cafe-outline"
+          size={22}
+          color={colorScheme.onSurfaceVariant}
+        />
+      </View>
+      <Text
+        style={[
+          styles.emptyTitle,
+          { fontSize: emptyTitleSize, color: colorScheme.onSurface },
+        ]}
+      >
+        这一天没有课
+      </Text>
+      <Text
+        style={[
+          styles.emptySub,
+          { fontSize: emptySubSize, color: colorScheme.onSurfaceVariant },
+        ]}
+      >
+        放松一下，或者用 AI 助手规划自习
+      </Text>
+      <View style={styles.emptyBtnWrap}>
+        <PrismButton
+          label="添加课程"
+          variant="filled"
+          size="section"
+          onPress={onCreateCourse}
+        />
+      </View>
+    </View>
+  );
+
   return (
     <>
       {/* ---------- 星期选择（仅日视图） ---------- */}
-      <Animated.View
-        entering={
-          reducedMotion
-            ? undefined
-            : FadeInDown.delay(90)
-                .duration(220)
-                .easing(Easing.out(Easing.cubic))
-        }
-      >
-        <View className="mt-2 px-4">
+      <View style={styles.weekdayBarOuter}>
+        {useGlassSurface ? (
           <GlassContainer radius={16} intensity={42} borderOpacity={0.2}>
-            <View className="flex-row p-1">
-              {WEEKDAY_LABELS.map((label, i) => {
-                const day = i + 1;
-                // 仅在「处于本学期且正在浏览真实本周」时点亮今日指示圆点
-                const isToday = isCurrentRealWeek && day === todayWeekday;
-                const isSel = day === weekday;
-                return (
-                  <Pressable
-                    key={label}
-                    onPress={() => onSelectWeekday(day)}
-                    onLongPress={day === 7 ? onAfterHoursCoffee : undefined}
-                    delayLongPress={1200}
-                    className="flex-1"
-                  >
-                    <View
-                      className={`items-center rounded-[11px] border py-1.5 ${
-                        isSel
-                          ? "border-white/45 bg-white/45 dark:border-white/15 dark:bg-white/[0.12]"
-                          : "border-transparent"
-                      }`}
-                    >
-                      <Text
-                        className={`text-[11.5px] font-semibold ${
-                          isSel
-                            ? "text-sky-600 dark:text-sky-300"
-                            : "text-slate-600 dark:text-slate-400"
-                        }`}
-                      >
-                        {label}
-                      </Text>
-                      <View
-                        className={`mt-1 h-1 w-1 rounded-full ${
-                          isToday ? "bg-sky-500 dark:bg-sky-400" : "bg-transparent"
-                        }`}
-                      />
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {weekdayBarContent}
           </GlassContainer>
-        </View>
-      </Animated.View>
+        ) : (
+          <PrismCard radius={AppCorner.md}>{weekdayBarContent}</PrismCard>
+        )}
+      </View>
 
       {/* ---------- 日课表卡片流 ---------- */}
-      <View className="mt-2 flex-1">
+      <View style={styles.listWrap}>
         <GestureDetector gesture={dayGesture}>
-          <Animated.View style={[{ flex: 1 }, daySlideStyle]}>
+          <Animated.View style={[styles.listWrapInner, daySlideStyle]}>
             <ScrollView
-              className="flex-1"
+              style={styles.listWrapInner}
               contentContainerStyle={{
                 paddingHorizontal: 16,
-                paddingBottom: 100,
+                paddingBottom: bottomClearance + 20,
               }}
               showsVerticalScrollIndicator={false}
             >
@@ -277,38 +352,22 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
                         )
                   }
                 >
-                  <GlassContainer
-                    radius={22}
-                    intensity={40}
-                    borderOpacity={0.2}
-                  >
-                    <View className="items-center px-6 py-8">
-                      <View className="h-12 w-12 items-center justify-center rounded-[18px] bg-white/20 dark:bg-white/[0.06]">
-                        <Ionicons
-                          name="cafe-outline"
-                          size={22}
-                          color="#64748B"
-                        />
-                      </View>
-                      <Text className="mt-2.5 text-[14px] font-bold text-slate-700 dark:text-slate-200">
-                        这一天没有课
-                      </Text>
-                      <Text className="mt-1 text-center text-[11.5px] text-slate-500 dark:text-slate-400">
-                        放松一下，或者用 AI 助手规划自习
-                      </Text>
-                      <Pressable
-                        onPress={onCreateCourse}
-                        className="mt-3 rounded-full bg-sky-500 px-5 py-2"
-                      >
-                        <Text className="text-[12px] font-semibold text-white">
-                          添加课程
-                        </Text>
-                      </Pressable>
-                    </View>
-                  </GlassContainer>
+                  {useGlassSurface ? (
+                    <GlassContainer
+                      radius={22}
+                      intensity={40}
+                      borderOpacity={0.2}
+                    >
+                      {emptyDayContent}
+                    </GlassContainer>
+                  ) : (
+                    <PrismCard radius={AppCorner.xl}>
+                      {emptyDayContent}
+                    </PrismCard>
+                  )}
                 </Animated.View>
               ) : (
-                <View className="gap-y-2.5">
+                <View style={styles.cardsColumn}>
                   {dayCourses.map((course, i) => {
                     const courseActive =
                       todayNow !== null &&
@@ -401,4 +460,66 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
       </View>
     </>
   );
+});
+
+const styles = StyleSheet.create({
+  weekdayBarOuter: {
+    marginTop: 8,
+    flexShrink: 0,
+    paddingHorizontal: 16,
+  },
+  weekdayRow: {
+    flexDirection: "row",
+    padding: 4,
+  },
+  weekdayItem: {
+    flex: 1,
+  },
+  weekdayPill: {
+    alignItems: "center",
+    borderRadius: 11,
+    paddingVertical: 6,
+  },
+  weekdayText: {
+    fontWeight: "600",
+  },
+  todayDot: {
+    marginTop: 4,
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
+  listWrap: {
+    marginTop: 8,
+    flex: 1,
+  },
+  listWrapInner: {
+    flex: 1,
+  },
+  cardsColumn: {
+    rowGap: 10,
+  },
+  emptyCardBody: {
+    alignItems: "center",
+    paddingHorizontal: 24,
+    paddingVertical: 32,
+  },
+  emptyIconBox: {
+    width: 48,
+    height: 48,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyTitle: {
+    marginTop: 12,
+    fontWeight: "700",
+  },
+  emptySub: {
+    marginTop: 4,
+    textAlign: "center",
+  },
+  emptyBtnWrap: {
+    marginTop: 14,
+  },
 });

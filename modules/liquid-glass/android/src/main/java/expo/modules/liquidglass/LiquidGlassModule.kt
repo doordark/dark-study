@@ -91,6 +91,94 @@ class LiquidGlassModule : Module() {
         view.luminanceLift = lift
       }
 
+      Prop("preset") { view: LiquidGlassView, preset: String? ->
+        view.preset = preset ?: "legacy"
+      }
+
+      Prop("qualityTier") { view: LiquidGlassView, tier: String? ->
+        view.qualityTier = tier ?: "ultra"
+      }
+
+      Prop("haze") { view: LiquidGlassView, haze: Float ->
+        view.haze = haze
+      }
+
+      Prop("hazeBlur") { view: LiquidGlassView, hazeBlur: Float ->
+        view.hazeBlur = hazeBlur
+      }
+
+      Prop("bevel") { view: LiquidGlassView, bevel: Float ->
+        view.bevel = bevel
+      }
+
+      Prop("refractionDepth") { view: LiquidGlassView, depth: Float ->
+        view.refractionDepth = depth
+      }
+
+      Prop("brightness") { view: LiquidGlassView, brightness: Float ->
+        view.brightness = brightness
+      }
+
+      Prop("contrast") { view: LiquidGlassView, contrast: Float ->
+        view.contrast = contrast
+      }
+
+      Prop("rimWidth") { view: LiquidGlassView, width: Float ->
+        view.rimWidth = width
+      }
+
+      Prop("rimTail") { view: LiquidGlassView, tail: Float ->
+        view.rimTail = tail
+      }
+
+      Prop("rimFocus") { view: LiquidGlassView, focus: Float ->
+        view.rimFocus = focus
+      }
+
+      Prop("rimAdded") { view: LiquidGlassView, added: Float ->
+        view.rimAdded = added
+      }
+
+      Prop("endShade") { view: LiquidGlassView, shade: Float ->
+        view.endShade = shade
+      }
+
+      Prop("rimBlur") { view: LiquidGlassView, blur: Float ->
+        view.rimBlur = blur
+      }
+
+      Prop("hairline") { view: LiquidGlassView, hairline: Float ->
+        view.hairline = hairline
+      }
+
+      Prop("hairlineSide") { view: LiquidGlassView, hairlineSide: Float ->
+        view.hairlineSide = hairlineSide
+      }
+
+      Prop("alertShine") { view: LiquidGlassView, alertShine: Float ->
+        view.alertShine = alertShine
+      }
+
+      Prop("glowX") { view: LiquidGlassView, x: Float ->
+        view.glowX = x
+      }
+
+      Prop("glowY") { view: LiquidGlassView, y: Float ->
+        view.glowY = y
+      }
+
+      Prop("glowStrength") { view: LiquidGlassView, strength: Float ->
+        view.glowStrength = strength
+      }
+
+      Prop("glowReach") { view: LiquidGlassView, reach: Float ->
+        view.glowReach = reach
+      }
+
+      Prop("glowWash") { view: LiquidGlassView, wash: Float ->
+        view.glowWash = wash
+      }
+
       OnViewDidUpdateProps { view: LiquidGlassView ->
         view.syncGlassState()
       }
@@ -235,7 +323,8 @@ class LiquidGlassTargetView(context: Context, appContext: AppContext) : ExpoView
 /**
  * Renders only the optical glass backdrop (pure zero-veil BlurView + Android 13+ AGSL
  * liquid glass shader, or Android 12 ColorMatrix vibrancy fallback).
- * Foreground text and controls live outside this view and stay 100% sharp.
+ * Supports both legacy Dark Study presets and FlClash prism_ui optical presets
+ * (regular / pill / lens / alert / menu / tinted) with two-stage frosting & quality tiers.
  */
 @SuppressLint("ViewConstructor")
 class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
@@ -253,11 +342,38 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   internal var reflectionStrength = 0.78f
   internal var luminanceLift = 0.22f
 
+  // FlClash prism_ui optical uniforms
+  internal var preset = "legacy"
+  internal var qualityTier = "ultra"
+  internal var haze = 0f
+  internal var hazeBlur = 0f
+  internal var bevel = 20f
+  internal var refractionDepth = 60f
+  internal var brightness = 1f
+  internal var contrast = 0f
+  internal var rimWidth = 1.2f
+  internal var rimTail = 0f
+  internal var rimFocus = 0f
+  internal var rimAdded = 0f
+  internal var endShade = 0f
+  internal var rimBlur = 0f
+  internal var hairline = 0f
+  internal var hairlineSide = -1f
+  internal var alertShine = 0f
+  internal var glowX = 0f
+  internal var glowY = 0f
+  internal var glowStrength = 0f
+  internal var glowReach = 1f
+  internal var glowWash = 0f
+
   private var blurTargetId: Int? = null
   private var targetView: BlurTarget? = null
   private var configuredTarget: BlurTarget? = null
+  private var configuredSharpTarget: BlurTarget? = null
+  private var configuredBlurPrismMode: Boolean? = null
   private var observedTarget: BlurTarget? = null
   private var cachedShader: Any? = null
+  private var cachedPrismShader: Any? = null
   private var agslActive = false
   private var agslFailed = false
   private var bindRetryCount = 0
@@ -272,7 +388,8 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
       configureBlurTarget()
       applyRenderEffect()
       v.invalidate()
-      blurView.invalidate()
+      if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
+      if (blurView.visibility == View.VISIBLE) blurView.invalidate()
       invalidate()
     }
   }
@@ -285,15 +402,25 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
 
   private val postBindRefreshRunnable = Runnable {
     if (!isAttachedToWindow) return@Runnable
-    val target = configuredTarget ?: return@Runnable
+    val target = configuredTarget ?: configuredSharpTarget ?: return@Runnable
     if (target.width > 0 && target.height > 0) {
       target.invalidate()
-      blurView.invalidate()
+      if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
+      if (blurView.visibility == View.VISIBLE) blurView.invalidate()
       applyRenderEffect()
       invalidate()
     }
   }
 
+  // Underlying sharp capture layer (used by pill two-stage frosting and raised convex lens).
+  private val sharpBlurView = BlurView(context).also {
+    it.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
+    it.setOverlayColor(Color.TRANSPARENT)
+    it.visibility = View.GONE
+    addView(it)
+  }
+
+  // Primary frosted capture layer (composited above sharpBlurView with alpha = haze when two-stage).
   private val blurView = BlurView(context).also {
     it.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
     it.setOverlayColor(Color.TRANSPARENT)
@@ -312,6 +439,15 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     blurTargetId = targetId
     bindRetryCount = 0
     resolveAndConfigure(allowRetry = true)
+  }
+
+  private fun isAncestorOfSelf(candidate: View): Boolean {
+    var current: Any? = parent
+    while (current is View) {
+      if (current === candidate) return true
+      current = current.parent
+    }
+    return false
   }
 
   private fun extractBlurTarget(view: View?): BlurTarget? {
@@ -333,7 +469,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   /**
    * Resolves the page's BlurTarget via explicit React tag first, then falls back to
    * walking up the native Android ancestor chain to locate the sibling LiquidGlassTargetView.
-   * This eliminates Fabric findNodeHandle / modal transition race conditions.
+   * Skips any ancestor BlurTarget to avoid recursive RenderNode capture.
    */
   private fun findNearestBlurTarget(): BlurTarget? {
     var current: ViewGroup? = parent as? ViewGroup
@@ -347,7 +483,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
           is BlurTarget -> child
           else -> null
         }
-        if (candidate != null && candidate.rootView === this.rootView) {
+        if (candidate != null && candidate.rootView === this.rootView && !isAncestorOfSelf(candidate)) {
           return candidate
         }
       }
@@ -360,7 +496,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   private fun resolveBlurTarget(targetId: Int?): BlurTarget? {
     if (targetId != null) {
       val byId = extractBlurTarget(appContext.findView<View>(targetId))
-      if (byId != null && byId.rootView === this.rootView) {
+      if (byId != null && byId.rootView === this.rootView && !isAncestorOfSelf(byId)) {
         return byId
       }
     }
@@ -388,7 +524,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
 
   private fun resolveAndConfigure(allowRetry: Boolean) {
     val currentTarget = targetView
-    if (currentTarget == null || !currentTarget.isAttachedToWindow) {
+    if (currentTarget == null || !currentTarget.isAttachedToWindow || isAncestorOfSelf(currentTarget)) {
       targetView = resolveBlurTarget(blurTargetId)
     }
     observeTarget(targetView)
@@ -396,48 +532,137 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     applyRenderEffect()
 
     val target = targetView
-    if (allowRetry && isAttachedToWindow && Build.VERSION.SDK_INT >= 31) {
+    if (allowRetry && isAttachedToWindow && Build.VERSION.SDK_INT >= 31 && qualityTier != "none") {
       if (target == null || !target.isAttachedToWindow || target.width <= 0 || target.height <= 0) {
         scheduleBindRetry()
       }
     }
   }
 
+  private fun disableSharpBlur() {
+    sharpBlurView.setBlurAutoUpdate(false)
+    sharpBlurView.setBlurEnabled(false)
+    sharpBlurView.visibility = View.GONE
+    configuredSharpTarget = null
+  }
+
+  private fun disablePrimaryBlur() {
+    blurView.setBlurAutoUpdate(false)
+    blurView.setBlurEnabled(false)
+    blurView.visibility = View.GONE
+    configuredTarget = null
+    configuredBlurPrismMode = null
+  }
+
+  private fun ensureSharpBlur(target: BlurTarget, decorBg: android.graphics.drawable.Drawable?) {
+    var newlyConfigured = false
+    if (configuredSharpTarget !== target) {
+      val facade = sharpBlurView.setupWith(target, 1f, false)
+        .setBlurAutoUpdate(true)
+        .setBlurRadius(0.05f)
+      if (decorBg != null) {
+        facade.setFrameClearDrawable(decorBg)
+      }
+      sharpBlurView.setOverlayColor(Color.TRANSPARENT)
+      configuredSharpTarget = target
+      newlyConfigured = true
+    } else {
+      sharpBlurView.setBlurAutoUpdate(true)
+      sharpBlurView.setBlurRadius(0.05f)
+    }
+    sharpBlurView.alpha = 1f
+    sharpBlurView.visibility = View.VISIBLE
+    sharpBlurView.setBlurEnabled(true)
+    if (newlyConfigured) {
+      schedulePostBindRefresh()
+    }
+  }
+
+  private fun ensurePrimaryBlur(
+    target: BlurTarget,
+    decorBg: android.graphics.drawable.Drawable?,
+    radiusValue: Float,
+    alphaValue: Float,
+    prismMode: Boolean
+  ) {
+    var newlyConfigured = false
+    if (configuredTarget !== target || configuredBlurPrismMode != prismMode) {
+      val facade = if (prismMode) {
+        blurView.setupWith(target, 1f, false)
+      } else {
+        blurView.setupWith(target)
+      }
+      facade
+        .setBlurAutoUpdate(true)
+        .setBlurRadius(radiusValue)
+      if (decorBg != null) {
+        facade.setFrameClearDrawable(decorBg)
+      }
+      blurView.setOverlayColor(Color.TRANSPARENT)
+      configuredTarget = target
+      configuredBlurPrismMode = prismMode
+      newlyConfigured = true
+    } else {
+      blurView.setBlurAutoUpdate(true)
+      blurView.setBlurRadius(radiusValue)
+    }
+    blurView.alpha = alphaValue
+    blurView.visibility = View.VISIBLE
+    blurView.setBlurEnabled(true)
+    if (newlyConfigured) {
+      schedulePostBindRefresh()
+    }
+  }
+
+  private fun schedulePostBindRefresh() {
+    removeCallbacks(postBindRefreshRunnable)
+    postOnAnimation(postBindRefreshRunnable)
+    postDelayed(postBindRefreshRunnable, 120L)
+  }
+
   private fun configureBlurTarget() {
     val target = targetView
-    if (target == null || Build.VERSION.SDK_INT < 31) {
-      blurView.setBlurEnabled(false)
-      configuredTarget = null
+    if (target == null || Build.VERSION.SDK_INT < 31 || qualityTier == "none") {
+      disableSharpBlur()
+      disablePrimaryBlur()
       return
     }
     if (!isAttachedToWindow || !target.isAttachedToWindow) {
       return
     }
 
-    val clampedRadius = blurRadiusDp.coerceIn(1f, 25f)
-    if (configuredTarget !== target) {
-      val decorBg = appContext.currentActivity?.window?.decorView?.background
-      val facade = blurView.setupWith(target)
-        .setBlurAutoUpdate(true)
-        .setBlurRadius(clampedRadius)
-      if (decorBg != null) {
-        facade.setFrameClearDrawable(decorBg)
-      }
-      blurView.setOverlayColor(Color.TRANSPARENT)
-      configuredTarget = target
-      // Ensure BlurTarget records its RenderNode and BlurView redraws once modal/entering animations settle.
-      removeCallbacks(postBindRefreshRunnable)
-      postOnAnimation(postBindRefreshRunnable)
-      postDelayed(postBindRefreshRunnable, 120L)
+    val decorBg = appContext.currentActivity?.window?.decorView?.background
+    if (preset == "legacy") {
+      disableSharpBlur()
+      val clampedRadius = blurRadiusDp.coerceIn(1f, 25f)
+      ensurePrimaryBlur(target, decorBg, clampedRadius, 1f, prismMode = false)
     } else {
-      blurView.setBlurAutoUpdate(true)
-      blurView.setBlurRadius(clampedRadius)
+      val density = resources.displayMetrics.density.coerceAtLeast(1f)
+      val isUltra = qualityTier == "ultra"
+      val effectiveHaze = if (isUltra) haze.coerceIn(0f, 1f) else 0f
+      val useTwoStage = effectiveHaze > 0.001f && blurRadiusDp <= 0.5f && hazeBlur > 0.1f
+      val isSharpOnly = preset == "lens" || (blurRadiusDp <= 0.1f && effectiveHaze <= 0.001f)
+
+      if (isSharpOnly) {
+        ensureSharpBlur(target, decorBg)
+        disablePrimaryBlur()
+      } else if (useTwoStage) {
+        ensureSharpBlur(target, decorBg)
+        val hazePx = (hazeBlur * density).coerceIn(0.5f, 150f)
+        ensurePrimaryBlur(target, decorBg, hazePx, effectiveHaze, prismMode = true)
+      } else {
+        disableSharpBlur()
+        val singleDp = if (haze > 0.001f && hazeBlur > 0.1f) hazeBlur else blurRadiusDp
+        val singlePx = (singleDp * density).coerceIn(0.05f, 150f)
+        ensurePrimaryBlur(target, decorBg, singlePx, 1f, prismMode = true)
+      }
     }
-    blurView.setBlurEnabled(true)
+
     if (target.width > 0 && target.height > 0) {
       target.invalidate()
     }
-    blurView.invalidate()
+    if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
+    if (blurView.visibility == View.VISIBLE) blurView.invalidate()
   }
 
   fun syncGlassState() {
@@ -450,6 +675,8 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     super.onAttachedToWindow()
     bindRetryCount = 0
     configuredTarget = null
+    configuredSharpTarget = null
+    configuredBlurPrismMode = null
     resolveAndConfigure(allowRetry = true)
   }
 
@@ -458,14 +685,14 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     removeCallbacks(postBindRefreshRunnable)
     bindRetryScheduled = false
     observeTarget(null)
-    blurView.setBlurAutoUpdate(false)
-    blurView.setBlurEnabled(false)
+    disableSharpBlur()
+    disablePrimaryBlur()
     agslActive = false
     if (Build.VERSION.SDK_INT >= 31) {
       setRenderEffect(null)
     }
     cachedShader = null
-    configuredTarget = null
+    cachedPrismShader = null
     targetView = null
     super.onDetachedFromWindow()
   }
@@ -480,7 +707,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
 
   override fun draw(canvas: Canvas) {
     // When AGSL is active, the shader itself performs smooth subpixel SDF clipping.
-    // On API 31-32 fallback, clip via rounded rect Path.
+    // On API 31-32 fallback or qualityTier == "none", clip via rounded rect Path.
     if (agslActive || cornerRadiusDp <= 0f) {
       super.draw(canvas)
       return
@@ -502,8 +729,14 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     if (Build.VERSION.SDK_INT < 31 || width <= 0 || height <= 0) {
       return
     }
+    if (qualityTier == "none") {
+      agslActive = false
+      setRenderEffect(null)
+      return
+    }
     if (Build.VERSION.SDK_INT >= 33 && !agslFailed) {
-      if (applyAgslLiquidGlass()) {
+      val ok = if (preset == "legacy") applyAgslLiquidGlass() else applyPrismAgslLiquidGlass()
+      if (ok) {
         agslActive = true
         return
       }
@@ -540,10 +773,57 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     }
   }
 
+  @RequiresApi(33)
+  private fun applyPrismAgslLiquidGlass(): Boolean {
+    return try {
+      val shader = (cachedPrismShader as? RuntimeShader) ?: RuntimeShader(PRISM_LIQUID_GLASS_AGSL).also {
+        cachedPrismShader = it
+      }
+      val density = resources.displayMetrics.density.coerceAtLeast(1f)
+      val isStandard = qualityTier == "standard"
+      val effectiveDispersion = if (isStandard) 0f else dispersion.coerceIn(0f, 12f)
+      val effectiveRimBlur = if (isStandard) 0f else rimBlur.coerceIn(0f, 6f)
+      val effectiveHairlineSide = (if (hairlineSide >= 0f) hairlineSide else hairline).coerceIn(0f, 1f)
+
+      shader.setFloatUniform("size", width.toFloat(), height.toFloat())
+      shader.setFloatUniform("radius", cornerRadiusDp * density)
+      shader.setFloatUniform("density", density)
+      shader.setFloatUniform("tintColor", tintRgba[0], tintRgba[1], tintRgba[2], tintRgba[3])
+      shader.setFloatUniform("bevel", bevel.coerceIn(0.5f, 64f))
+      shader.setFloatUniform("refractionDepth", refractionDepth.coerceIn(-24f, 120f))
+      shader.setFloatUniform("saturation", saturation.coerceIn(0.5f, 3.2f))
+      shader.setFloatUniform("brightness", brightness.coerceIn(0.5f, 2.5f))
+      shader.setFloatUniform("contrast", contrast.coerceIn(-1f, 1f))
+      shader.setFloatUniform("rimStrength", rimStrength.coerceIn(0f, 1.5f))
+      shader.setFloatUniform("rimWidth", rimWidth.coerceIn(0.1f, 10f))
+      shader.setFloatUniform("rimTail", rimTail.coerceIn(0f, 1f))
+      shader.setFloatUniform("rimFocus", rimFocus.coerceIn(0f, 1f))
+      shader.setFloatUniform("rimAdded", rimAdded.coerceIn(0f, 1f))
+      shader.setFloatUniform("endShade", endShade.coerceIn(0f, 0.5f))
+      shader.setFloatUniform("dispersion", effectiveDispersion)
+      shader.setFloatUniform("rimBlur", effectiveRimBlur)
+      shader.setFloatUniform("hairline", hairline.coerceIn(0f, 1f))
+      shader.setFloatUniform("hairlineSide", effectiveHairlineSide)
+      shader.setFloatUniform("alertShine", alertShine.coerceIn(0f, 1f))
+      shader.setFloatUniform("glowParams", glowX, glowY, glowStrength.coerceIn(0f, 1f), glowReach.coerceAtLeast(1f))
+      shader.setFloatUniform("glowWash", glowWash.coerceIn(0f, 1f))
+      setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "backdrop"))
+      true
+    } catch (_: Throwable) {
+      agslFailed = true
+      false
+    }
+  }
+
   @RequiresApi(31)
   private fun applyApi31VibrancyFallback() {
     val matrix = ColorMatrix().apply {
       setSaturation(saturation.coerceIn(1.0f, 1.8f))
+      if (preset != "legacy" && brightness != 1f) {
+        val scale = brightness.coerceIn(0.95f, 1.25f)
+        val scaleMatrix = ColorMatrix().apply { setScale(scale, scale, scale, 1f) }
+        postConcat(scaleMatrix)
+      }
     }
     setRenderEffect(RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix)))
   }
@@ -678,5 +958,201 @@ private const val LIQUID_GLASS_AGSL = """
     }
 
     return half4(clamp(col, 0.0, 1.0) * aa, aa);
+  }
+"""
+
+private const val PRISM_LIQUID_GLASS_AGSL = """
+  uniform shader backdrop;
+  uniform float2 size;
+  uniform float radius;
+  uniform float density;
+  uniform float4 tintColor;
+  uniform float bevel;
+  uniform float refractionDepth;
+  uniform float saturation;
+  uniform float brightness;
+  uniform float contrast;
+  uniform float rimStrength;
+  uniform float rimWidth;
+  uniform float rimTail;
+  uniform float rimFocus;
+  uniform float rimAdded;
+  uniform float endShade;
+  uniform float dispersion;
+  uniform float rimBlur;
+  uniform float hairline;
+  uniform float hairlineSide;
+  uniform float alertShine;
+  uniform float4 glowParams;
+  uniform float glowWash;
+
+  const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+  const float kLine = 0.67;
+  const float kLineCap = 0.298;
+  const float kEndShade = 3.0;
+  const float kPartHold = 7.0;
+  const float kPartReach = 10.0;
+  const float kRimTail = 4.5;
+  const float kHalfPi = 1.57079632679;
+
+  float3 sampleBackdrop(float2 px, float offPx, float2 minBound, float2 maxBound) {
+    if (offPx <= 0.01) {
+      return float3(backdrop.eval(clamp(px, minBound, maxBound)).rgb);
+    }
+    float2 d1 = float2(offPx, offPx);
+    float2 d2 = float2(offPx, -offPx);
+    float3 c = float3(backdrop.eval(clamp(px + d1, minBound, maxBound)).rgb)
+      + float3(backdrop.eval(clamp(px - d1, minBound, maxBound)).rgb)
+      + float3(backdrop.eval(clamp(px + d2, minBound, maxBound)).rgb)
+      + float3(backdrop.eval(clamp(px - d2, minBound, maxBound)).rgb);
+    return c * 0.25;
+  }
+
+  float alertShineAround(float turn, float2 halfSizeDp, float rDp) {
+    float t1 = atan(max(halfSizeDp.x - min(1.53 * rDp, halfSizeDp.x), 0.0), max(halfSizeDp.y, 0.001));
+    float t2 = max(t1, atan(max(halfSizeDp.x - min(1.0 * rDp, halfSizeDp.x), 0.0), max(halfSizeDp.y, 0.001)));
+    float t3 = max(t2, atan(max(halfSizeDp.x - min(0.3 * rDp, halfSizeDp.x), 0.0), max(halfSizeDp.y - min(0.3 * rDp, halfSizeDp.y), 0.001)));
+    float t4 = max(t3, atan(max(halfSizeDp.x, 0.0), max(halfSizeDp.y - min(1.0 * rDp, halfSizeDp.y), 0.001)));
+    float t5 = max(t4, atan(max(halfSizeDp.x, 0.0), max(halfSizeDp.y - min(1.5 * rDp, halfSizeDp.y), 0.001)));
+    float t6 = max(t5, atan(max(halfSizeDp.x, 0.0), max(halfSizeDp.y - min(2.0 * rDp, halfSizeDp.y), 0.001)));
+
+    if (turn <= t1) return mix(1.0, 0.68, clamp(turn / max(t1, 1e-4), 0.0, 1.0));
+    if (turn <= t2) return mix(0.68, 0.48, clamp((turn - t1) / max(t2 - t1, 1e-4), 0.0, 1.0));
+    if (turn <= t3) return mix(0.48, 0.38, clamp((turn - t2) / max(t3 - t2, 1e-4), 0.0, 1.0));
+    if (turn <= t4) return mix(0.38, 0.17, clamp((turn - t3) / max(t4 - t3, 1e-4), 0.0, 1.0));
+    if (turn <= t5) return mix(0.17, 0.07, clamp((turn - t4) / max(t5 - t4, 1e-4), 0.0, 1.0));
+    if (turn <= t6) return mix(0.07, 0.03, clamp((turn - t5) / max(t6 - t5, 1e-4), 0.0, 1.0));
+    return mix(0.03, 0.0, clamp((turn - t6) / max(kHalfPi - t6, 1e-4), 0.0, 1.0));
+  }
+
+  float alertShineDepth(float insetDp) {
+    if (insetDp < 0.333333) return 1.0;
+    if (insetDp < 0.666667) return 0.70;
+    if (insetDp < 1.0) return 0.47;
+    if (insetDp < 1.666667) return 0.18;
+    if (insetDp < 2.333333) return 0.12;
+    if (insetDp < 3.0) return 0.085;
+    if (insetDp < 3.666667) return 0.065;
+    if (insetDp < 4.333333) return 0.045;
+    if (insetDp < 5.0) return 0.035;
+    return 0.0;
+  }
+
+  half4 main(float2 fragCoord) {
+    float invDensity = 1.0 / max(density, 0.001);
+    float2 halfSizePx = size * 0.5;
+    float2 halfSizeDp = halfSizePx * invDensity;
+    float halfMinor = max(min(halfSizeDp.x, halfSizeDp.y), 0.5);
+    float rDp = clamp(radius * invDensity, 0.0, halfMinor);
+    float2 pDp = (fragCoord - halfSizePx) * invDensity;
+
+    float2 q = abs(pDp) - (halfSizeDp - float2(rDp));
+    float2 cornerVec = max(q, float2(0.0));
+    float cornerLen = length(cornerVec);
+    float dDp = cornerLen + min(max(q.x, q.y), 0.0) - rDp;
+
+    float aa = smoothstep(0.55 * invDensity, -0.55 * invDensity, dDp);
+    if (aa <= 0.001) {
+      return half4(0.0);
+    }
+
+    float2 edgeBlend = float2(
+      smoothstep(q.y - 1.5, q.y + 1.5, q.x),
+      smoothstep(q.x - 1.5, q.x + 1.5, q.y)
+    );
+    float2 innerDir = normalize(edgeBlend + float2(0.0001));
+    float2 rawDir = cornerLen > 0.001 ? (cornerVec / cornerLen) : innerDir;
+    float2 sgn = float2(pDp.x >= 0.0 ? 1.0 : -1.0, pDp.y >= 0.0 ? 1.0 : -1.0);
+    float2 n = sgn * rawDir;
+
+    float inset = max(-dDp, 0.0);
+    float bevelDp = max(min(bevel, halfMinor * 0.5), 0.001);
+    float rise = 1.0 - clamp(inset / bevelDp, 0.0, 1.0);
+    bool lens = refractionDepth < 0.0;
+
+    float2 shiftDp;
+    if (lens) {
+      shiftDp = n * (-refractionDepth)
+        * smoothstep(0.0, bevelDp, inset)
+        * (1.0 - smoothstep(bevelDp, halfMinor, inset));
+    } else {
+      float depth = min(refractionDepth, halfMinor) * (1.0 - sqrt(max(1.0 - rise * rise, 0.0)));
+      shiftDp = -n * depth;
+    }
+
+    float2 minBound = float2(0.5);
+    float2 maxBound = max(size - float2(0.5), minBound);
+    float2 basePx = fragCoord + shiftDp * density;
+    float microFrostPx = rimBlur * rise * rise * density * 0.65;
+
+    float3 col = sampleBackdrop(basePx, microFrostPx, minBound, maxBound);
+    if (dispersion > 0.001 && inset < kPartReach) {
+      float2 partDp = float2(n.y, n.x) * 0.5 * dispersion
+        * (0.6 + 0.4 * abs(n.y) * max(1.0 - inset / kPartHold, 0.0))
+        * (1.0 - smoothstep(kPartHold, kPartReach, inset));
+      float2 partPx = partDp * density;
+      float3 redSample = sampleBackdrop(basePx + partPx, microFrostPx, minBound, maxBound);
+      float3 blueSample = sampleBackdrop(basePx - partPx, microFrostPx, minBound, maxBound);
+      col = float3(redSample.r, col.g, blueSample.b);
+    }
+
+    col = clamp(mix(float3(dot(col, kLuma)), col, saturation) * brightness, 0.0, 1.0);
+    if (endShade > 0.001) {
+      col *= 1.0 - endShade * abs(n.x) * exp(-inset / kEndShade);
+    }
+
+    float clash = 0.0;
+    if (abs(contrast) > 0.001) {
+      float3 b0 = float3(backdrop.eval(clamp(halfSizePx, minBound, maxBound)).rgb);
+      float3 b1 = float3(backdrop.eval(clamp(halfSizePx * float2(0.4, 0.6), minBound, maxBound)).rgb);
+      float3 b2 = float3(backdrop.eval(clamp(halfSizePx * float2(1.6, 0.6), minBound, maxBound)).rgb);
+      float3 b3 = float3(backdrop.eval(clamp(halfSizePx * float2(0.4, 1.4), minBound, maxBound)).rgb);
+      float3 b4 = float3(backdrop.eval(clamp(halfSizePx * float2(1.6, 1.4), minBound, maxBound)).rgb);
+      float behindLuma = dot((b0 + b1 + b2 + b3 + b4) * 0.2, kLuma);
+      float signC = contrast >= 0.0 ? 1.0 : -1.0;
+      clash = clamp((signC * (dot(tintColor.rgb, kLuma) - behindLuma) - 0.3) / 0.5, 0.0, 1.0);
+    }
+
+    float cover = tintColor.a + (1.0 - tintColor.a) * clash * abs(contrast);
+    float3 glass = col * (1.0 - cover) + tintColor.rgb * cover;
+
+    float within = max(inset - kLine, 0.0);
+    float facing;
+    if (lens) {
+      facing = smoothstep(0.65, 0.95, abs(n.y));
+    } else {
+      float rise2 = n.y * n.y;
+      float rise4 = rise2 * rise2;
+      float rise16 = rise4 * rise4 * rise4 * rise4;
+      facing = mix(rise2, 0.5 * rise2 * abs(n.y) * (1.0 + rise16), rimFocus);
+    }
+    float band = clamp(1.0 - within / max(rimWidth, 0.001), 0.0, 1.0);
+    float tail = clamp(1.0 - max(inset - kLine, 0.0) / kRimTail, 0.0, 1.0);
+    float shine = min(rimStrength * facing * mix(band, tail, rimTail), 1.0);
+    glass += (float3(1.0) - (1.0 - rimAdded) * glass) * shine;
+
+    if (alertShine > 0.001 && inset < 5.05) {
+      float turn = atan(abs(pDp.x), max(abs(pDp.y), 0.001));
+      float perim = alertShineAround(turn, halfSizeDp, rDp);
+      float depthLit = alertShineDepth(inset);
+      glass += float3(alertShine * perim * depthLit);
+    }
+
+    float lineAlpha = clamp((kLine - inset) * density + 0.5, 0.0, 1.0);
+    float across = abs(n.x);
+    float darken = mix(hairline, hairlineSide, across * across * across);
+    if (darken > 0.001 && lineAlpha > 0.001) {
+      float3 under = float3(backdrop.eval(clamp(fragCoord, minBound, maxBound)).rgb);
+      float3 dark = max(under - float3(kLineCap), 0.22 * under);
+      glass = mix(glass, mix(under, dark, darken), lineAlpha);
+    }
+
+    if (glowParams.z > 0.001) {
+      float2 toGlow = (fragCoord * invDensity) - glowParams.xy;
+      float reach = max(glowParams.w * glowParams.w, 1.0);
+      glass += glowParams.z * mix(exp(-dot(toGlow, toGlow) / reach), 1.0, glowWash);
+    }
+
+    return half4(clamp(glass, 0.0, 1.0) * aa, aa);
   }
 """

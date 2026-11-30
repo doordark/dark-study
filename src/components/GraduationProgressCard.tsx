@@ -2,23 +2,24 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo, useState } from "react";
 import {
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
-  useWindowDimensions,
   View,
 } from "react-native";
-import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
 
-import {
-  GlassContainer,
-  GlassTargetProvider,
-} from "@/components/GlassContainer";
+import { GlassContainer } from "@/components/GlassContainer";
+import { PrismButton, PrismCard, PrismSheet } from "@/components/prism";
 import { useSettings } from "@/store/useSettings";
+import { rgba } from "@/theme/hct";
+import {
+  SurfaceScope,
+  usePrismTheme,
+  useScaledFont,
+} from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { GradeRecord, GradeRule, GradeType, GradeYear } from "@/types";
 import {
   buildGraduationPresetTargets,
@@ -52,12 +53,19 @@ export function GraduationProgressCard({
   gradeYears,
   defaultExpanded = false,
 }: GraduationProgressCardProps) {
+  const { isDark, colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const material = useSettings((s) => s.material);
+  const useGlassSurface =
+    useLegacyBackdrop ||
+    material === "glass" ||
+    material === "frosted" ||
+    material === "clear";
+  const subSize = useScaledFont(11.5);
+
   const targets = useSettings((s) => s.graduationCreditTargets);
   const setGraduationCreditTargets = useSettings(
     (s) => s.setGraduationCreditTargets,
   );
-  const { height: winH } = useWindowDimensions();
-  const maxSheetH = Math.max(320, Math.round(winH * 0.82));
 
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [applyRuleExclusions, setApplyRuleExclusions] = useState(false);
@@ -163,7 +171,11 @@ export function GraduationProgressCard({
     const totalRaw = draftTotalInput.trim();
     if (totalRaw) {
       const parsedTotal = Number(totalRaw);
-      if (!Number.isFinite(parsedTotal) || parsedTotal < 0 || parsedTotal > 500) {
+      if (
+        !Number.isFinite(parsedTotal) ||
+        parsedTotal < 0 ||
+        parsedTotal > 500
+      ) {
         Alert.alert(
           "总目标学分格式不正确",
           "总毕业学分目标需为 0 ~ 500 之间的数字，或留空自动按各类求和。",
@@ -190,439 +202,922 @@ export function GraduationProgressCard({
     setEditorOpen(false);
   };
 
-  const headerSubtitle = progress.totalTargetCredits > 0
-    ? overallReached
-      ? `已修 ${progress.totalEarnedCredits} / ${progress.totalTargetCredits} 学分 · 已达标`
-      : `已修 ${progress.totalEarnedCredits} / ${progress.totalTargetCredits} 学分 · ${overallPct.toFixed(1)}%`
-    : `已获 ${progress.totalEarnedCredits} 学分 · 尚未配置毕业目标`;
+  const headerSubtitle =
+    progress.totalTargetCredits > 0
+      ? overallReached
+        ? `已修 ${progress.totalEarnedCredits} / ${progress.totalTargetCredits} 学分 · 已达标`
+        : `已修 ${progress.totalEarnedCredits} / ${progress.totalTargetCredits} 学分 · ${overallPct.toFixed(1)}%`
+      : `已获 ${progress.totalEarnedCredits} 学分 · 尚未配置毕业目标`;
+
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const insetSurface = resolveSurfaceColor(colorScheme, "inset");
+
+  const cardBody = (
+    <View style={styles.cardInner}>
+      {/* 顶栏（可点击展开/收起） */}
+      <View style={styles.topRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => setExpanded((v) => !v)}
+          style={styles.topLeftPress}
+        >
+          <View
+            style={[
+              styles.iconBox,
+              {
+                backgroundColor: rgba(
+                  colorScheme.success,
+                  isDark ? 0.2 : 0.14,
+                ),
+              },
+            ]}
+          >
+            <Ionicons
+              name="school-outline"
+              size={17}
+              color={colorScheme.success}
+            />
+          </View>
+          <View style={styles.flexOne}>
+            <View style={styles.titleRow}>
+              <Text
+                style={[styles.cardTitle, { color: colorScheme.onSurface }]}
+              >
+                毕业学分进度
+              </Text>
+              {overallReached ? (
+                <View
+                  style={[
+                    styles.reachedBadge,
+                    { backgroundColor: colorScheme.successContainer },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.reachedText,
+                      { color: colorScheme.onSuccessContainer },
+                    ]}
+                  >
+                    已达标
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.subtitleText,
+                { color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              {headerSubtitle}
+            </Text>
+          </View>
+        </Pressable>
+
+        <View style={styles.topActions}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={openEditor}
+            hitSlop={6}
+            style={[
+              styles.targetPill,
+              {
+                backgroundColor: rgba(
+                  colorScheme.primary,
+                  isDark ? 0.18 : 0.12,
+                ),
+              },
+            ]}
+          >
+            <Ionicons
+              name="flag-outline"
+              size={11}
+              color={colorScheme.primary}
+            />
+            <Text
+              style={[styles.targetPillText, { color: colorScheme.primary }]}
+            >
+              {progress.hasTargets ? "改目标" : "设目标"}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              expanded ? "收起毕业学分进度" : "展开毕业学分进度"
+            }
+            onPress={() => setExpanded((v) => !v)}
+            hitSlop={6}
+            style={[styles.chevronBtn, { backgroundColor: blockSurface }]}
+          >
+            <Ionicons
+              name={expanded ? "chevron-up" : "chevron-down"}
+              size={14}
+              color={colorScheme.onSurfaceVariant}
+            />
+          </Pressable>
+        </View>
+      </View>
+
+      {/* 折叠态迷你总进度条 */}
+      {!expanded && progress.totalTargetCredits > 0 ? (
+        <Pressable
+          onPress={() => setExpanded(true)}
+          style={styles.miniProgressWrap}
+        >
+          <View
+            style={[styles.miniTrack, { backgroundColor: blockSurface }]}
+          >
+            <View
+              style={[
+                styles.trackFill,
+                {
+                  width: `${Math.round(progress.overallRatio * 100)}%`,
+                  backgroundColor: overallReached
+                    ? colorScheme.success
+                    : colorScheme.primary,
+                },
+              ]}
+            />
+          </View>
+        </Pressable>
+      ) : null}
+
+      {/* 展开态详情 */}
+      {expanded ? (
+        <View style={styles.expandedSection}>
+          {ruleHasExclusions ? (
+            <View style={styles.ruleToggleRow}>
+              <Text
+                style={[
+                  styles.ruleScopeHint,
+                  { color: colorScheme.onSurfaceVariant },
+                ]}
+              >
+                按全学年已通过课程统计（重修自动去重）
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setApplyRuleExclusions((v) => !v)}
+                style={[
+                  styles.ruleTogglePill,
+                  { backgroundColor: blockSurface },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.ruleToggleText,
+                    { color: colorScheme.primary },
+                  ]}
+                >
+                  {applyRuleExclusions ? "仅规则计入" : "含全部类型"}
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {!progress.hasTargets ? (
+            <View
+              style={[
+                styles.guideBox,
+                {
+                  borderColor: rgba(colorScheme.primary, 0.4),
+                  backgroundColor: rgba(
+                    colorScheme.primary,
+                    isDark ? 0.14 : 0.08,
+                  ),
+                },
+              ]}
+            >
+              <Text
+                style={[styles.guideTitle, { color: colorScheme.onSurface }]}
+              >
+                快速启用毕业学分目标
+              </Text>
+              <Text
+                style={[
+                  styles.guideSub,
+                  { color: colorScheme.onSurfaceVariant },
+                ]}
+              >
+                选择常见总学分方案自动拆分各课程类型，或点击「设目标」按培养方案自由填写
+              </Text>
+              <View style={styles.presetRow}>
+                {TOTAL_PRESETS.map((preset) => (
+                  <Pressable
+                    key={preset}
+                    accessibilityRole="button"
+                    onPress={() => applyPresetImmediately(preset)}
+                    style={[
+                      styles.presetPill,
+                      {
+                        backgroundColor: rgba(
+                          colorScheme.primary,
+                          isDark ? 0.22 : 0.14,
+                        ),
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.presetPillText,
+                        { color: colorScheme.primary },
+                      ]}
+                    >
+                      {preset} 学分
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : (
+            <View
+              style={[styles.overallCard, { backgroundColor: blockSurface }]}
+            >
+              <View style={styles.overallTopRow}>
+                <View style={styles.overallNumbers}>
+                  <Text
+                    style={[
+                      styles.overallEarned,
+                      { color: colorScheme.onSurface },
+                    ]}
+                  >
+                    {progress.totalEarnedCredits}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.overallTarget,
+                      { color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    / {progress.totalTargetCredits} 总学分
+                  </Text>
+                </View>
+                <Text
+                  style={[
+                    styles.overallPct,
+                    {
+                      color: overallReached
+                        ? colorScheme.success
+                        : colorScheme.primary,
+                    },
+                  ]}
+                >
+                  {overallPct.toFixed(1)}%
+                </Text>
+              </View>
+
+              <View
+                style={[styles.overallTrack, { backgroundColor: insetSurface }]}
+              >
+                <View
+                  style={[
+                    styles.trackFill,
+                    {
+                      width: `${Math.round(progress.overallRatio * 100)}%`,
+                      backgroundColor: overallReached
+                        ? colorScheme.success
+                        : colorScheme.primary,
+                    },
+                  ]}
+                />
+              </View>
+
+              <Text
+                style={[
+                  styles.overallFoot,
+                  { color: colorScheme.onSurfaceVariant },
+                ]}
+              >
+                {overallReached
+                  ? progress.totalEarnedCredits > progress.totalTargetCredits
+                    ? `已超出毕业目标 ${(progress.totalEarnedCredits - progress.totalTargetCredits).toFixed(1)} 学分 · 共通过 ${progress.passedCourseCount} 门`
+                    : `已达成毕业目标 · 共通过 ${progress.passedCourseCount} 门`
+                  : `距离毕业还差 ${progress.overallRemainingCredits} 学分 · 共通过 ${progress.passedCourseCount} 门`}
+                {progress.dedupedRetakeCount > 0
+                  ? ` · 已去重 ${progress.dedupedRetakeCount} 条重修`
+                  : ""}
+              </Text>
+            </View>
+          )}
+
+          {/* 各课程类型分类进度条 */}
+          <View style={styles.categoriesList}>
+            {progress.categories.map((cat, idx) => {
+              const color = CATEGORY_COLORS[idx % CATEGORY_COLORS.length];
+              const hasTarget = cat.targetCredits > 0;
+              const reached = hasTarget && cat.earnedCredits >= cat.targetCredits;
+              const pct = hasTarget ? Math.round(cat.ratio * 100) : 0;
+              const barWidth = hasTarget
+                ? cat.earnedCredits > 0
+                  ? Math.max(4, pct)
+                  : 0
+                : 0;
+
+              return (
+                <View key={cat.typeId}>
+                  <View style={styles.catHeader}>
+                    <View style={styles.catLeft}>
+                      <View
+                        style={[styles.catDot, { backgroundColor: color }]}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.catName,
+                          { color: colorScheme.onSurface },
+                        ]}
+                      >
+                        {cat.typeName}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.catCount,
+                          { color: colorScheme.onSurfaceVariant },
+                        ]}
+                      >
+                        {cat.passedCourseCount} 门
+                      </Text>
+                    </View>
+
+                    {hasTarget ? (
+                      <View style={styles.catRight}>
+                        <Text
+                          style={[
+                            styles.catCredits,
+                            { color: colorScheme.onSurface },
+                          ]}
+                        >
+                          {cat.earnedCredits} / {cat.targetCredits}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.catStatus,
+                            {
+                              color: reached
+                                ? colorScheme.success
+                                : colorScheme.onSurfaceVariant,
+                            },
+                          ]}
+                        >
+                          {reached ? "已达标" : `差 ${cat.remainingCredits}`}
+                        </Text>
+                      </View>
+                    ) : (
+                      <Pressable onPress={openEditor} hitSlop={6}>
+                        <Text
+                          style={[
+                            styles.catUnset,
+                            { color: colorScheme.onSurfaceVariant },
+                          ]}
+                        >
+                          已获 {cat.earnedCredits} 学分 · 未设目标
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+
+                  <View
+                    style={[styles.catTrack, { backgroundColor: blockSurface }]}
+                  >
+                    {hasTarget ? (
+                      <View
+                        style={[
+                          styles.trackFill,
+                          {
+                            width: `${barWidth}%`,
+                            backgroundColor: reached
+                              ? colorScheme.success
+                              : color,
+                          },
+                        ]}
+                      />
+                    ) : null}
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
 
   return (
     <>
-      <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-        <View className="px-4 py-3.5">
-          {/* 顶栏（可点击展开/收起） */}
-          <View className="flex-row items-center justify-between gap-2">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ expanded }}
-              onPress={() => setExpanded((v) => !v)}
-              className="flex-1 flex-row items-center"
-            >
-              <View className="mr-2.5 h-8 w-8 items-center justify-center rounded-xl bg-emerald-400/15">
-                <Ionicons name="school-outline" size={16} color="#34D399" />
-              </View>
-              <View className="flex-1">
-                <View className="flex-row items-center gap-1.5">
-                  <Text className="text-[13px] font-bold text-slate-800 dark:text-white">
-                    毕业学分进度
-                  </Text>
-                  {overallReached ? (
-                    <View className="rounded-full bg-emerald-500/15 px-1.5 py-0.5">
-                      <Text className="text-[9px] font-bold text-emerald-600 dark:text-emerald-300">
-                        已达标
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-                <Text
-                  numberOfLines={1}
-                  className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400"
-                >
-                  {headerSubtitle}
-                </Text>
-              </View>
-            </Pressable>
-
-            <View className="flex-row items-center gap-1.5">
-              <Pressable
-                accessibilityRole="button"
-                onPress={openEditor}
-                hitSlop={6}
-                className="flex-row items-center rounded-full bg-sky-400/15 px-2.5 py-1"
-              >
-                <Ionicons name="flag-outline" size={11} color="#38BDF8" />
-                <Text className="ml-1 text-[10px] font-semibold text-sky-600 dark:text-sky-300">
-                  {progress.hasTargets ? "改目标" : "设目标"}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={expanded ? "收起毕业学分进度" : "展开毕业学分进度"}
-                onPress={() => setExpanded((v) => !v)}
-                hitSlop={6}
-                className="h-7 w-7 items-center justify-center rounded-full bg-white/25 dark:bg-white/[0.07]"
-              >
-                <Ionicons
-                  name={expanded ? "chevron-up" : "chevron-down"}
-                  size={14}
-                  color="#94A3B8"
-                />
-              </Pressable>
-            </View>
-          </View>
-
-          {/* 折叠态迷你总进度条（已设目标时一眼可见） */}
-          {!expanded && progress.totalTargetCredits > 0 ? (
-            <Pressable onPress={() => setExpanded(true)} className="mt-2.5">
-              <View className="h-1.5 overflow-hidden rounded-full bg-slate-400/20 dark:bg-white/10">
-                <View
-                  style={{
-                    width: `${Math.round(progress.overallRatio * 100)}%`,
-                    backgroundColor: overallReached ? "#10B981" : "#38BDF8",
-                  }}
-                  className="h-full rounded-full"
-                />
-              </View>
-            </Pressable>
-          ) : null}
-
-          {/* 展开态详情 */}
-          {expanded ? (
-            <View className="mt-3">
-              {/* 规则范围切换（仅在当前规则含排除项时展示） */}
-              {ruleHasExclusions ? (
-                <View className="mb-2.5 flex-row items-center justify-between">
-                  <Text className="text-[10px] text-slate-400 dark:text-slate-500">
-                    按全学年已通过课程统计（重修自动去重）
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => setApplyRuleExclusions((v) => !v)}
-                    className="rounded-full bg-white/25 px-2 py-0.5 dark:bg-white/[0.08]"
-                  >
-                    <Text className="text-[9.5px] font-semibold text-sky-600 dark:text-sky-300">
-                      {applyRuleExclusions ? "仅规则计入" : "含全部类型"}
-                    </Text>
-                  </Pressable>
-                </View>
-              ) : null}
-
-              {/* 未设目标时的快捷引导 */}
-              {!progress.hasTargets ? (
-                <View className="rounded-2xl border border-dashed border-sky-400/35 bg-sky-400/[0.07] p-3">
-                  <Text className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200">
-                    快速启用毕业学分目标
-                  </Text>
-                  <Text className="mt-0.5 text-[10px] leading-4 text-slate-500 dark:text-slate-400">
-                    选择常见总学分方案自动拆分各课程类型，或点击「设目标」按培养方案自由填写
-                  </Text>
-                  <View className="mt-2.5 flex-row flex-wrap gap-1.5">
-                    {TOTAL_PRESETS.map((preset) => (
-                      <Pressable
-                        key={preset}
-                        accessibilityRole="button"
-                        onPress={() => applyPresetImmediately(preset)}
-                        className="rounded-full border border-sky-400/40 bg-sky-500/15 px-2.5 py-1"
-                      >
-                        <Text className="text-[10.5px] font-semibold text-sky-600 dark:text-sky-300">
-                          {preset} 学分
-                        </Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-              ) : (
-                /* 总进度卡片 */
-                <View className="rounded-2xl border border-white/25 bg-white/20 p-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
-                  <View className="flex-row items-baseline justify-between">
-                    <View className="flex-row items-baseline gap-1">
-                      <Text className="text-[20px] font-extrabold text-slate-800 dark:text-white">
-                        {progress.totalEarnedCredits}
-                      </Text>
-                      <Text className="text-[11px] text-slate-500 dark:text-slate-400">
-                        / {progress.totalTargetCredits} 总学分
-                      </Text>
-                    </View>
-                    <Text
-                      className={`text-[12.5px] font-bold ${
-                        overallReached
-                          ? "text-emerald-600 dark:text-emerald-300"
-                          : "text-sky-600 dark:text-sky-300"
-                      }`}
-                    >
-                      {overallPct.toFixed(1)}%
-                    </Text>
-                  </View>
-
-                  <View className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-400/20 dark:bg-white/10">
-                    <View
-                      style={{
-                        width: `${Math.round(progress.overallRatio * 100)}%`,
-                        backgroundColor: overallReached ? "#10B981" : "#38BDF8",
-                      }}
-                      className="h-full rounded-full"
-                    />
-                  </View>
-
-                  <Text className="mt-1.5 text-[10px] text-slate-400 dark:text-slate-500">
-                    {overallReached
-                      ? progress.totalEarnedCredits > progress.totalTargetCredits
-                        ? `已超出毕业目标 ${(progress.totalEarnedCredits - progress.totalTargetCredits).toFixed(1)} 学分 · 共通过 ${progress.passedCourseCount} 门`
-                        : `已达成毕业目标 · 共通过 ${progress.passedCourseCount} 门`
-                      : `距离毕业还差 ${progress.overallRemainingCredits} 学分 · 共通过 ${progress.passedCourseCount} 门`}
-                    {progress.dedupedRetakeCount > 0
-                      ? ` · 已去重 ${progress.dedupedRetakeCount} 条重修`
-                      : ""}
-                  </Text>
-                </View>
-              )}
-
-              {/* 各课程类型分类进度条 */}
-              <View className="mt-3 gap-2.5">
-                {progress.categories.map((cat, idx) => {
-                  const color = CATEGORY_COLORS[idx % CATEGORY_COLORS.length];
-                  const hasTarget = cat.targetCredits > 0;
-                  const reached = hasTarget && cat.earnedCredits >= cat.targetCredits;
-                  const pct = hasTarget ? Math.round(cat.ratio * 100) : 0;
-                  const barWidth = hasTarget
-                    ? cat.earnedCredits > 0
-                      ? Math.max(4, pct)
-                      : 0
-                    : 0;
-
-                  return (
-                    <View key={cat.typeId}>
-                      <View className="flex-row items-center justify-between gap-2">
-                        <View className="flex-1 flex-row items-center gap-1.5">
-                          <View
-                            style={{ backgroundColor: color }}
-                            className="h-2 w-2 rounded-full"
-                          />
-                          <Text
-                            numberOfLines={1}
-                            className="flex-shrink text-[11.5px] font-semibold text-slate-700 dark:text-slate-200"
-                          >
-                            {cat.typeName}
-                          </Text>
-                          <Text className="text-[10px] text-slate-400 dark:text-slate-500">
-                            {cat.passedCourseCount} 门
-                          </Text>
-                        </View>
-
-                        {hasTarget ? (
-                          <View className="flex-row items-center gap-1.5">
-                            <Text className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              {cat.earnedCredits} / {cat.targetCredits}
-                            </Text>
-                            <Text
-                              className={`text-[10px] font-bold ${
-                                reached
-                                  ? "text-emerald-600 dark:text-emerald-300"
-                                  : "text-slate-400 dark:text-slate-500"
-                              }`}
-                            >
-                              {reached ? "已达标" : `差 ${cat.remainingCredits}`}
-                            </Text>
-                          </View>
-                        ) : (
-                          <Pressable onPress={openEditor} hitSlop={6}>
-                            <Text className="text-[10.5px] text-slate-400 dark:text-slate-500">
-                              已获 {cat.earnedCredits} 学分 · 未设目标
-                            </Text>
-                          </Pressable>
-                        )}
-                      </View>
-
-                      <View className="mt-1 h-2 overflow-hidden rounded-full bg-slate-400/15 dark:bg-white/[0.08]">
-                        {hasTarget ? (
-                          <View
-                            style={{
-                              width: `${barWidth}%`,
-                              backgroundColor: reached ? "#10B981" : color,
-                            }}
-                            className="h-full rounded-full"
-                          />
-                        ) : null}
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-          ) : null}
-        </View>
-      </GlassContainer>
+      {useGlassSurface ? (
+        <GlassContainer
+          radius={AppCorner.listGroup}
+          intensity={42}
+          borderOpacity={0.22}
+        >
+          <SurfaceScope level="card">{cardBody}</SurfaceScope>
+        </GlassContainer>
+      ) : (
+        <PrismCard radius={AppCorner.listGroup}>{cardBody}</PrismCard>
+      )}
 
       {/* 配置毕业学分目标弹窗 */}
-      <Modal
+      <PrismSheet
         visible={editorOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setEditorOpen(false)}
+        onClose={() => setEditorOpen(false)}
+        title="配置毕业学分目标"
+        maxHeightRatio={0.88}
       >
-        <GlassTargetProvider>
-          <View className="flex-1 justify-end bg-black/45">
-            <Pressable
-              className="flex-1"
-              onPress={() => setEditorOpen(false)}
-            />
-            <KeyboardAvoidingView
-              behavior={Platform.OS === "ios" ? "padding" : undefined}
-            >
-              <Animated.View
-                entering={FadeInDown.springify()}
-                exiting={FadeOutDown}
+        <ScrollView
+          contentContainerStyle={styles.sheetScrollContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <Text
+            style={[
+              styles.sheetSubtitle,
+              { fontSize: subSize, color: colorScheme.onSurfaceVariant },
+            ]}
+          >
+            按培养方案设置各课程类型要求，已自动去重重修学分
+          </Text>
+
+          <Text
+            style={[
+              styles.sheetLabel,
+              { color: colorScheme.onSurfaceVariant },
+            ]}
+          >
+            快捷总学分方案（一键填充分类参考值，可再微调）
+          </Text>
+          <View style={styles.sheetPresetsRow}>
+            {TOTAL_PRESETS.map((preset) => (
+              <Pressable
+                key={preset}
+                accessibilityRole="button"
+                onPress={() => applyPresetToDraft(preset)}
+                style={[
+                  styles.sheetPresetChip,
+                  {
+                    backgroundColor: rgba(
+                      colorScheme.primary,
+                      isDark ? 0.2 : 0.12,
+                    ),
+                  },
+                ]}
               >
-                <GlassContainer
-                  variant="sheet"
-                  radius={32}
-                  borderOpacity={0.3}
-                  style={{ maxHeight: maxSheetH, paddingBottom: 20 }}
+                <Text
+                  style={[
+                    styles.sheetPresetText,
+                    { color: colorScheme.primary },
+                  ]}
                 >
-                  <ScrollView
-                    className="px-5 pt-5"
-                    keyboardShouldPersistTaps="handled"
-                  >
-                    <View className="mb-3 flex-row items-center justify-between">
-                      <View className="flex-1 pr-2">
-                        <Text className="text-[17px] font-bold text-slate-800 dark:text-white">
-                          配置毕业学分目标
-                        </Text>
-                        <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          按培养方案设置各课程类型要求，已自动去重重修学分
-                        </Text>
-                      </View>
-                      <Pressable
-                        onPress={() => setEditorOpen(false)}
-                        className="h-8 w-8 items-center justify-center rounded-full bg-white/25 dark:bg-white/[0.08]"
-                      >
-                        <Ionicons name="close" size={16} color="#94A3B8" />
-                      </Pressable>
-                    </View>
-
-                    {/* 快捷方案预设 */}
-                    <Text className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      快捷总学分方案（一键填充分类参考值，可再微调）
-                    </Text>
-                    <View className="mb-4 flex-row flex-wrap gap-2">
-                      {TOTAL_PRESETS.map((preset) => (
-                        <Pressable
-                          key={preset}
-                          accessibilityRole="button"
-                          onPress={() => applyPresetToDraft(preset)}
-                          className="rounded-full border border-sky-400/40 bg-sky-400/12 px-3 py-1.5"
-                        >
-                          <Text className="text-[11px] font-semibold text-sky-600 dark:text-sky-300">
-                            {preset} 学分
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-
-                    {/* 各类课程目标输入 */}
-                    <Text className="mb-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      各课程类型目标学分
-                    </Text>
-                    <View className="gap-2.5">
-                      {gradeTypes.map((t, idx) => {
-                        const color =
-                          CATEGORY_COLORS[idx % CATEGORY_COLORS.length];
-                        const cat = progress.categories.find(
-                          (c) => c.typeId === t.id,
-                        );
-                        const val = draftInputs[t.id] ?? "";
-                        return (
-                          <View
-                            key={t.id}
-                            className="flex-row items-center rounded-2xl border border-white/25 bg-white/25 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.06]"
-                          >
-                            <View
-                              style={{ backgroundColor: color }}
-                              className="mr-2.5 h-2.5 w-2.5 rounded-full"
-                            />
-                            <View className="flex-1 pr-2">
-                              <Text
-                                numberOfLines={1}
-                                className="text-[13px] font-semibold text-slate-800 dark:text-white"
-                              >
-                                {t.name}
-                              </Text>
-                              <Text className="text-[10px] text-slate-400 dark:text-slate-500">
-                                当前已获 {cat?.earnedCredits ?? 0} 学分
-                              </Text>
-                            </View>
-                            <TextInput
-                              accessibilityLabel={`${t.name} 目标学分`}
-                              value={val}
-                              onChangeText={(text) =>
-                                setDraftInputs((prev) => ({
-                                  ...prev,
-                                  [t.id]: text,
-                                }))
-                              }
-                              keyboardType="decimal-pad"
-                              maxLength={6}
-                              placeholder="未设"
-                              placeholderTextColor="rgba(148,163,184,0.7)"
-                              className="w-20 rounded-xl border border-white/30 bg-white/60 px-2.5 py-1.5 text-right text-[13px] font-bold text-slate-800 dark:border-white/10 dark:bg-white/[0.08] dark:text-white"
-                            />
-                            <Text className="ml-1.5 text-[10.5px] text-slate-400 dark:text-slate-500">
-                              学分
-                            </Text>
-                          </View>
-                        );
-                      })}
-                    </View>
-
-                    {/* 可选总目标覆写 */}
-                    <View className="mt-4">
-                      <Text className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                        总毕业学分目标（可选，留空自动按各类之和计算）
-                      </Text>
-                      <TextInput
-                        accessibilityLabel="总毕业学分目标"
-                        value={draftTotalInput}
-                        onChangeText={setDraftTotalInput}
-                        keyboardType="decimal-pad"
-                        maxLength={6}
-                        placeholder={
-                          draftCategorySum > 0
-                            ? `自动求和：${draftCategorySum} 学分`
-                            : "如 160（也可仅填总目标）"
-                        }
-                        placeholderTextColor="rgba(148,163,184,0.7)"
-                        className="rounded-2xl border border-white/30 bg-white/50 px-3.5 py-2.5 text-[13.5px] font-semibold text-slate-800 dark:border-white/10 dark:bg-white/[0.07] dark:text-slate-100"
-                      />
-                    </View>
-
-                    <View className="mt-4 flex-row gap-2">
-                      {progress.hasTargets ? (
-                        <Pressable
-                          accessibilityRole="button"
-                          onPress={clearAllTargets}
-                          className="items-center justify-center rounded-2xl border border-rose-400/35 bg-rose-400/10 px-3.5 py-3"
-                        >
-                          <Text className="text-[12px] font-semibold text-rose-500 dark:text-rose-300">
-                            清空
-                          </Text>
-                        </Pressable>
-                      ) : null}
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={() => setEditorOpen(false)}
-                        className="flex-1 items-center rounded-2xl border border-white/30 bg-white/20 py-3 dark:border-white/10 dark:bg-white/[0.06]"
-                      >
-                        <Text className="text-[12.5px] font-semibold text-slate-600 dark:text-slate-300">
-                          取消
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        onPress={saveTargets}
-                        className="flex-[2] items-center rounded-2xl bg-sky-500/90 py-3"
-                      >
-                        <Text className="text-[13px] font-bold text-white">
-                          保存毕业目标
-                        </Text>
-                      </Pressable>
-                    </View>
-                  </ScrollView>
-                </GlassContainer>
-              </Animated.View>
-            </KeyboardAvoidingView>
+                  {preset} 学分
+                </Text>
+              </Pressable>
+            ))}
           </View>
-        </GlassTargetProvider>
-      </Modal>
+
+          <Text
+            style={[
+              styles.sheetLabel,
+              { color: colorScheme.onSurfaceVariant },
+            ]}
+          >
+            各课程类型目标学分
+          </Text>
+          <View style={styles.draftRowsList}>
+            {gradeTypes.map((t, idx) => {
+              const color = CATEGORY_COLORS[idx % CATEGORY_COLORS.length];
+              const cat = progress.categories.find((c) => c.typeId === t.id);
+              const val = draftInputs[t.id] ?? "";
+              return (
+                <PrismCard
+                  key={t.id}
+                  radius={AppCorner.md}
+                  padding={12}
+                  contentStyle={styles.draftRowInner}
+                >
+                  <View
+                    style={[styles.draftDot, { backgroundColor: color }]}
+                  />
+                  <View style={styles.draftTextCol}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.draftTypeName,
+                        { color: colorScheme.onSurface },
+                      ]}
+                    >
+                      {t.name}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.draftEarned,
+                        { color: colorScheme.onSurfaceVariant },
+                      ]}
+                    >
+                      当前已获 {cat?.earnedCredits ?? 0} 学分
+                    </Text>
+                  </View>
+                  <TextInput
+                    accessibilityLabel={`${t.name} 目标学分`}
+                    value={val}
+                    onChangeText={(text) =>
+                      setDraftInputs((prev) => ({
+                        ...prev,
+                        [t.id]: text,
+                      }))
+                    }
+                    keyboardType="decimal-pad"
+                    maxLength={6}
+                    placeholder="未设"
+                    placeholderTextColor={colorScheme.onSurfaceVariant}
+                    style={[
+                      styles.draftInput,
+                      {
+                        backgroundColor: blockSurface,
+                        color: colorScheme.onSurface,
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={[
+                      styles.draftUnit,
+                      { color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    学分
+                  </Text>
+                </PrismCard>
+              );
+            })}
+          </View>
+
+          <View style={styles.totalSection}>
+            <Text
+              style={[
+                styles.sheetLabel,
+                { color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              总毕业学分目标（可选，留空自动按各类之和计算）
+            </Text>
+            <TextInput
+              accessibilityLabel="总毕业学分目标"
+              value={draftTotalInput}
+              onChangeText={setDraftTotalInput}
+              keyboardType="decimal-pad"
+              maxLength={6}
+              placeholder={
+                draftCategorySum > 0
+                  ? `自动求和：${draftCategorySum} 学分`
+                  : "如 160（也可仅填总目标）"
+              }
+              placeholderTextColor={colorScheme.onSurfaceVariant}
+              style={[
+                styles.totalInput,
+                {
+                  backgroundColor: blockSurface,
+                  color: colorScheme.onSurface,
+                },
+              ]}
+            />
+          </View>
+
+          <View style={styles.sheetActions}>
+            {progress.hasTargets ? (
+              <PrismButton
+                label="清空"
+                variant="destructive"
+                size="md"
+                onPress={clearAllTargets}
+              />
+            ) : null}
+            <PrismButton
+              label="取消"
+              variant="tonal"
+              size="md"
+              onPress={() => setEditorOpen(false)}
+              style={styles.flexOne}
+            />
+            <PrismButton
+              label="保存毕业目标"
+              variant="filled"
+              size="md"
+              onPress={saveTargets}
+              style={styles.saveBtn}
+            />
+          </View>
+        </ScrollView>
+      </PrismSheet>
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  flexOne: {
+    flex: 1,
+  },
+  cardInner: {
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  topRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  topLeftPress: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  iconBox: {
+    marginRight: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  titleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  cardTitle: {
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  reachedBadge: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  reachedText: {
+    fontSize: 9.5,
+    fontWeight: "700",
+  },
+  subtitleText: {
+    marginTop: 2,
+    fontSize: 11,
+  },
+  topActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  targetPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  targetPillText: {
+    marginLeft: 4,
+    fontSize: 10.5,
+    fontWeight: "600",
+  },
+  chevronBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: AppCorner.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  miniProgressWrap: {
+    marginTop: 10,
+  },
+  miniTrack: {
+    height: 6,
+    overflow: "hidden",
+    borderRadius: AppCorner.full,
+  },
+  trackFill: {
+    height: "100%",
+    borderRadius: AppCorner.full,
+  },
+  expandedSection: {
+    marginTop: 12,
+  },
+  ruleToggleRow: {
+    marginBottom: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  ruleScopeHint: {
+    fontSize: 10.5,
+  },
+  ruleTogglePill: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  ruleToggleText: {
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  guideBox: {
+    borderRadius: AppCorner.md,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    padding: 12,
+  },
+  guideTitle: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  guideSub: {
+    marginTop: 2,
+    fontSize: 10.5,
+    lineHeight: 16,
+  },
+  presetRow: {
+    marginTop: 10,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  presetPill: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  presetPillText: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  overallCard: {
+    borderRadius: AppCorner.md,
+    padding: 12,
+  },
+  overallTopRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+  },
+  overallNumbers: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 4,
+  },
+  overallEarned: {
+    fontSize: 20,
+    fontWeight: "800",
+    fontVariant: ["tabular-nums"],
+  },
+  overallTarget: {
+    fontSize: 11.5,
+  },
+  overallPct: {
+    fontSize: 13,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  overallTrack: {
+    marginTop: 8,
+    height: 10,
+    overflow: "hidden",
+    borderRadius: AppCorner.full,
+  },
+  overallFoot: {
+    marginTop: 6,
+    fontSize: 10.5,
+  },
+  categoriesList: {
+    marginTop: 12,
+    gap: 10,
+  },
+  catHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  catLeft: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  catDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  catName: {
+    flexShrink: 1,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  catCount: {
+    fontSize: 10.5,
+  },
+  catRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  catCredits: {
+    fontSize: 11.5,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  catStatus: {
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  catUnset: {
+    fontSize: 10.5,
+  },
+  catTrack: {
+    marginTop: 4,
+    height: 8,
+    overflow: "hidden",
+    borderRadius: AppCorner.full,
+  },
+  sheetScrollContent: {
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  sheetSubtitle: {
+    marginBottom: 12,
+  },
+  sheetLabel: {
+    marginBottom: 6,
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  sheetPresetsRow: {
+    marginBottom: 14,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  sheetPresetChip: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  sheetPresetText: {
+    fontSize: 11.5,
+    fontWeight: "600",
+  },
+  draftRowsList: {
+    gap: 8,
+  },
+  draftRowInner: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  draftDot: {
+    marginRight: 10,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  draftTextCol: {
+    flex: 1,
+    paddingRight: 8,
+  },
+  draftTypeName: {
+    fontSize: 13.5,
+    fontWeight: "600",
+  },
+  draftEarned: {
+    marginTop: 2,
+    fontSize: 10.5,
+  },
+  draftInput: {
+    width: 80,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    textAlign: "right",
+    fontSize: 13.5,
+    fontWeight: "700",
+  },
+  draftUnit: {
+    marginLeft: 6,
+    fontSize: 11,
+  },
+  totalSection: {
+    marginTop: 14,
+  },
+  totalInput: {
+    borderRadius: AppCorner.md,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  sheetActions: {
+    marginTop: 16,
+    flexDirection: "row",
+    gap: 8,
+  },
+  saveBtn: {
+    flex: 2,
+  },
+});

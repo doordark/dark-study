@@ -1,8 +1,14 @@
 import React, { Suspense, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, Text, View } from "react-native";
+import { Alert, StyleSheet, Text, View } from "react-native";
 
-import { GlassContainer } from "@/components/GlassContainer";
+import {
+  PrismButton,
+  PrismListGroup,
+  PrismRow,
+} from "@/components/prism";
 import { useStore } from "@/store/useStore";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import { backupSummary, type Backup } from "@/utils/backup";
 import { countDistinctCourses } from "@/utils/time";
 
@@ -22,6 +28,11 @@ export function BackupSyncSettings() {
   const schedules = useStore((s) => s.schedules);
   const grades = useStore((s) => s.grades);
   const resetToSample = useStore((s) => s.resetToSample);
+
+  const { colorScheme } = usePrismTheme();
+  const bodySize = useScaledFont(13.5);
+  const hintSize = useScaledFont(12);
+  const blockBg = resolveSurfaceColor(colorScheme, "block");
 
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
@@ -64,21 +75,29 @@ export function BackupSyncSettings() {
   const summary = backup ? backupSummary(backup) : null;
 
   return (
-    <View style={{ gap: 14 }}>
-      <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-        <View style={{ padding: 18, gap: 14 }}>
-          <Text className="text-lg font-bold text-slate-800 dark:text-white">
-            备份与恢复
-          </Text>
-          <Text className="text-sm text-slate-600 dark:text-slate-300">
+    <View style={styles.root}>
+      <PrismListGroup
+        header="本地备份与恢复"
+        atTop
+        footer="备份不含 API 密钥、联网用量及本地图片文件；聊天中的待应用课程操作不会恢复。"
+      >
+        <View style={styles.groupBlock}>
+          <Text
+            style={{
+              fontSize: bodySize,
+              lineHeight: Math.round(bodySize * 1.45),
+              color: colorScheme.onSurface,
+            }}
+          >
             保存课表、成绩、农场进度、星空记录、人物记忆和偏好，便于换设备或恢复数据。
           </Text>
-          <Text className="text-xs text-slate-500 dark:text-slate-400">
-            备份不含 API 密钥、联网用量及本地图片文件；聊天中的待应用课程操作不会恢复。
-          </Text>
-          <Pressable
+
+          <PrismButton
+            label="导出备份"
+            icon="download-outline"
+            loading={busy}
             disabled={busy}
-            accessibilityRole="button"
+            fullWidth
             onPress={() =>
               void run(async () => {
                 const { collectBackup } = await import(
@@ -92,13 +111,14 @@ export function BackupSyncSettings() {
                 }
               })
             }
-            className="rounded-xl bg-sky-500 p-3"
-          >
-            <Text className="text-center font-bold text-white">导出备份</Text>
-          </Pressable>
-          <Pressable
+          />
+
+          <PrismButton
+            label="选择备份并预览"
+            icon="folder-open-outline"
+            variant="tonal"
             disabled={busy}
-            accessibilityRole="button"
+            fullWidth
             onPress={() =>
               void run(async () => {
                 const { pickBackupFile } = await import(
@@ -111,49 +131,69 @@ export function BackupSyncSettings() {
                 }
               })
             }
-            className="rounded-xl bg-slate-400/20 p-3"
-          >
-            <Text className="text-center font-bold text-slate-700 dark:text-white">
-              选择备份并预览
-            </Text>
-          </Pressable>
+          />
+
           {backup && summary ? (
-            <View style={{ gap: 12 }}>
-              <Text className="font-bold text-slate-800 dark:text-white">
-                文件校验通过 · {new Date(backup.createdAt).toLocaleString()}
-              </Text>
-              <Text className="text-sm text-slate-600 dark:text-slate-300">
-                {summary.schedules} 份课表 · {summary.courses} 条课程 ·{" "}
-                {summary.grades} 条成绩 · {summary.messages} 条聊天
-                {summary.farm ? ` · 含农场进度（${summary.coins} dark币）` : ""}
-              </Text>
-              {(["merge", "replace"] as const).map((value) => (
-                <Pressable
-                  key={value}
-                  disabled={busy}
-                  accessibilityRole="radio"
-                  accessibilityState={{ checked: mode === value }}
-                  onPress={() => setMode(value)}
-                  className={
-                    mode === value
-                      ? "rounded-xl bg-sky-400/25 p-3"
-                      : "rounded-xl bg-slate-400/10 p-3"
-                  }
+            <View style={styles.previewSection}>
+              <View style={[styles.previewBox, { backgroundColor: blockBg }]}>
+                <Text
+                  style={{
+                    fontSize: bodySize,
+                    fontWeight: "700",
+                    color: colorScheme.onSurface,
+                  }}
                 >
-                  <Text className="font-bold text-slate-800 dark:text-white">
-                    {value === "merge" ? "合并导入" : "覆盖恢复"}
-                    {mode === value ? " ✓" : ""}
-                  </Text>
-                  <Text className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                    {value === "merge"
-                      ? "追加不同 ID 的课表、成绩和记忆，同 ID 保留当前内容。已有农场进度与偏好继续使用当前数据。"
-                      : "覆盖备份中包含的数据。当前 API 密钥、自定义背景与联网用量保持不变。"}
-                  </Text>
-                </Pressable>
-              ))}
-              <Pressable
+                  文件校验通过 · {new Date(backup.createdAt).toLocaleString()}
+                </Text>
+                <Text
+                  style={{
+                    marginTop: 4,
+                    fontSize: hintSize,
+                    lineHeight: Math.round(hintSize * 1.45),
+                    color: colorScheme.onSurfaceVariant,
+                  }}
+                >
+                  {summary.schedules} 份课表 · {summary.courses} 条课程 ·{" "}
+                  {summary.grades} 条成绩 · {summary.messages} 条聊天
+                  {summary.farm
+                    ? ` · 含农场进度（${summary.coins} dark币）`
+                    : ""}
+                </Text>
+              </View>
+
+              <View
+                style={[styles.modeGroup, { backgroundColor: blockBg }]}
+              >
+                <PrismRow
+                  title="合并导入"
+                  subtitle="追加不同 ID 的课表、成绩和记忆，同 ID 保留当前内容。已有农场进度与偏好继续使用当前数据。"
+                  selected={mode === "merge"}
+                  disabled={busy}
+                  onPress={() => setMode("merge")}
+                />
+                <View
+                  style={[
+                    styles.modeDivider,
+                    { backgroundColor: colorScheme.divider },
+                  ]}
+                />
+                <PrismRow
+                  title="覆盖恢复"
+                  subtitle="覆盖备份中包含的数据。当前 API 密钥、自定义背景与联网用量保持不变。"
+                  selected={mode === "replace"}
+                  disabled={busy}
+                  onPress={() => setMode("replace")}
+                />
+              </View>
+
+              <PrismButton
+                label={
+                  mode === "replace" ? "确认覆盖以上数据" : "确认合并以上数据"
+                }
+                tintColor={colorScheme.success}
                 disabled={busy}
-                accessibilityRole="button"
+                loading={busy}
+                fullWidth
                 onPress={() =>
                   void run(async () => {
                     const { restoreBackup } = await import(
@@ -164,30 +204,32 @@ export function BackupSyncSettings() {
                     setMessage("数据已恢复。");
                   })
                 }
-                className="rounded-xl bg-emerald-600 p-3"
-              >
-                <Text className="text-center font-bold text-white">
-                  {mode === "replace" ? "确认覆盖以上数据" : "确认合并以上数据"}
-                </Text>
-              </Pressable>
-              <Pressable disabled={busy} onPress={() => setBackup(null)}>
-                <Text className="text-center text-slate-500 dark:text-slate-400">
-                  取消恢复
-                </Text>
-              </Pressable>
+              />
+
+              <PrismButton
+                label="取消恢复"
+                variant="text"
+                disabled={busy}
+                fullWidth
+                onPress={() => setBackup(null)}
+              />
             </View>
           ) : null}
-          {busy ? <ActivityIndicator color="#38BDF8" /> : null}
+
           {message ? (
             <Text
               accessibilityLiveRegion="polite"
-              className="text-sm text-slate-600 dark:text-slate-300"
+              style={{
+                fontSize: bodySize,
+                fontWeight: "600",
+                color: colorScheme.primary,
+              }}
             >
               {message}
             </Text>
           ) : null}
         </View>
-      </GlassContainer>
+      </PrismListGroup>
 
       <Suspense
         fallback={<SettingsCategoryFallback label="加载 WebDAV 云同步…" />}
@@ -195,29 +237,57 @@ export function BackupSyncSettings() {
         <LazyWebdavSyncCard />
       </Suspense>
 
-      <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-        <View style={{ padding: 18, gap: 10 }}>
-          <Text className="text-[14px] font-bold text-slate-800 dark:text-white">
-            危险操作
-          </Text>
-          <Text className="text-xs leading-5 text-slate-500 dark:text-slate-400">
+      <PrismListGroup header="危险操作">
+        <View style={styles.groupBlock}>
+          <Text
+            style={{
+              fontSize: hintSize,
+              lineHeight: Math.round(hintSize * 1.45),
+              color: colorScheme.onSurfaceVariant,
+            }}
+          >
             当前共有 {schedules.length} 份课表（{totalCourses} 门课）和{" "}
             {grades.length} 条成绩记录。重置将一并清空全部课表、成绩与绩点规则，建议先导出备份。
           </Text>
-          <Pressable
+          <PrismButton
+            label="重置全部课表与成绩为示例数据"
+            variant="destructive"
             disabled={busy}
-            accessibilityRole="button"
+            fullWidth
             onPress={confirmResetAll}
-            className="items-center rounded-2xl border border-rose-500/35 bg-rose-500/12 py-3"
-          >
-            <Text className="text-[13px] font-bold text-rose-600 dark:text-rose-300">
-              重置全部课表与成绩为示例数据
-            </Text>
-          </Pressable>
+          />
         </View>
-      </GlassContainer>
+      </PrismListGroup>
     </View>
   );
 }
 
 export default BackupSyncSettings;
+
+const styles = StyleSheet.create({
+  root: {
+    gap: 14,
+  },
+  groupBlock: {
+    padding: 16,
+    gap: 12,
+  },
+  previewSection: {
+    gap: 10,
+    marginTop: 4,
+  },
+  previewBox: {
+    padding: 14,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+  },
+  modeGroup: {
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    overflow: "hidden",
+  },
+  modeDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 16,
+  },
+});

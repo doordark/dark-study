@@ -1,9 +1,9 @@
 import React, { Suspense, useRef } from "react";
-import { Alert, Linking, Platform, View } from "react-native";
+import { Alert, Linking, Platform, StyleSheet, View } from "react-native";
 import Animated from "react-native-reanimated";
 
 import { CourseReminderSettings } from "@/components/CourseReminderSettings";
-import { GlassContainer } from "@/components/GlassContainer";
+import { PrismListGroup } from "@/components/prism";
 import { ensureReminderPermission } from "@/services/courseReminders";
 import { useSettings } from "@/store/useSettings";
 
@@ -66,23 +66,21 @@ export function ReminderWidgetSettings() {
   };
 
   return (
-    <>
+    <View style={styles.root}>
       <Animated.View entering={enter0}>
         <CourseReminderSettings />
       </Animated.View>
-      <Animated.View entering={enter1} style={{ marginBottom: 14 }}>
-        <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-          <View className="px-4 py-3">
-            <ToggleRow
-              label="常驻上课进度通知"
-              hint="课前准备与上课期间在通知栏实时展示当前课程剩余时间与进度"
-              value={liveClassNotification}
-              onValueChange={(v) => {
-                void toggleLiveClassNotification(v);
-              }}
-            />
-          </View>
-        </GlassContainer>
+      <Animated.View entering={enter1}>
+        <PrismListGroup header="实时课表通知">
+          <ToggleRow
+            label="常驻上课进度通知"
+            hint="课前准备与上课期间在通知栏实时展示当前课程剩余时间与进度"
+            value={liveClassNotification}
+            onValueChange={(v) => {
+              void toggleLiveClassNotification(v);
+            }}
+          />
+        </PrismListGroup>
       </Animated.View>
       <Animated.View entering={enter2}>
         <Suspense
@@ -91,8 +89,14 @@ export function ReminderWidgetSettings() {
           <LazyCourseWidgetSettings />
         </Suspense>
       </Animated.View>
-    </>
+    </View>
   );
 }
 
 export default ReminderWidgetSettings;
+
+const styles = StyleSheet.create({
+  root: {
+    gap: 14,
+  },
+});

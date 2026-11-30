@@ -1,5 +1,4 @@
 import { router, useFocusEffect } from "expo-router";
-import { useColorScheme } from "nativewind";
 import React, {
   startTransition,
   useCallback,
@@ -15,6 +14,7 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Animated, {
   Easing,
   FadeIn,
@@ -32,6 +32,7 @@ import { AssistantEmptyState } from "@/components/AssistantEmptyState";
 import { AssistantMessage } from "@/components/AssistantMessage";
 import { Backdrop } from "@/components/Backdrop";
 import { ChatInputBar } from "@/components/ChatInputBar";
+import { getDockBottomClearance } from "@/components/prism";
 import { WhaleDeco } from "@/components/WhaleDeco";
 import {
   NoticeBanner,
@@ -69,6 +70,7 @@ import { useSettings } from "@/store/useSettings";
 import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import { useWhalePet } from "@/store/useWhalePet";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import type { ChatMessage } from "@/types";
 import { successHaptic, tapHaptic } from "@/utils/haptics";
 import { pickPersonaLine } from "@/utils/whaleBehavior";
@@ -80,8 +82,7 @@ import { getWhaleAgentConfig, renderPersonaText } from "@/utils/whalePersona";
 /* -------------------------------------------------------------------------- */
 
 export function AssistantScreen() {
-  const { colorScheme } = useColorScheme();
-  const isDark = colorScheme !== "light";
+  const { isDark, floatingNavBar } = usePrismTheme();
   const { width } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const animationActive = useAnimationActive();
@@ -112,6 +113,8 @@ export function AssistantScreen() {
   const setOverlayMode = useDesktopPet((s) => s.setOverlayMode);
   const refreshDesktop = useDesktopPet((s) => s.refresh);
 
+  const insets = useSafeAreaInsets();
+  const dockClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
   const emotionDesc = useMemo(() => describeWhaleEmotion(emotion), [emotion]);
   const bondStage = useMemo(
     () => resolveBondStage(bond, petCare.bond, factsCount),
@@ -636,7 +639,7 @@ export function AssistantScreen() {
                 ? renderPersonaText("跟{{char}}说点什么吧，{{user}}…", persona)
                 : undefined
             }
-            bottomInset={chat.kbHeight > 0 ? 10 : undefined}
+            bottomInset={chat.kbHeight > 0 ? 10 : dockClearance}
           />
         </Animated.View>
 

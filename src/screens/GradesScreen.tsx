@@ -1,17 +1,10 @@
 import { router } from "expo-router";
 import React, { Suspense, useCallback, useMemo, useState } from "react";
-import {
-  ActivityIndicator,
-  Alert,
-  FlatList,
-  Platform,
-  View,
-  type ListRenderItemInfo,
-} from "react-native";
+import { ActivityIndicator, Alert, FlatList, Platform, View, type ListRenderItemInfo } from "react-native";
 import Animated, { FadeInDown } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Backdrop } from "@/components/Backdrop";
-import { GlassContainer } from "@/components/GlassContainer";
 import { GradeRowCard } from "@/components/grades/GradeRowCard";
 import {
   GradeBatchActionBar,
@@ -23,6 +16,7 @@ import {
   type SemTab,
   type SortKey,
 } from "@/components/grades/GradesHeaderSection";
+import { getDockBottomClearance, PrismCard } from "@/components/prism";
 import {
   runTextImportTask,
   startMediaImport,
@@ -30,6 +24,8 @@ import {
 } from "@/services/importRunner";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
 import type {
   GpaScaleId,
   GradeRecord,
@@ -100,16 +96,17 @@ const LazyGradeImportSheetModal = React.lazy(() =>
 );
 
 function CardSuspenseFallback() {
+  const { colorScheme } = usePrismTheme();
   return (
-    <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-      <View className="items-center justify-center py-6">
-        <ActivityIndicator size="small" color="#38BDF8" />
-      </View>
-    </GlassContainer>
+    <PrismCard radius={AppCorner.listGroup} padding={24} contentStyle={{ alignItems: "center", justifyContent: "center" }}>
+      <ActivityIndicator size="small" color={colorScheme.primary} />
+    </PrismCard>
   );
 }
 
-export function GradesScreen() {
+export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) {
+  const { floatingNavBar } = usePrismTheme();
+  const dockClearance = getDockBottomClearance(floatingNavBar, useSafeAreaInsets().bottom);
   const grades = useStore((s) => s.grades);
   const gradeYears = useStore((s) => s.gradeYears);
   const activeGradeYearId = useStore((s) => s.activeGradeYearId);
@@ -592,7 +589,7 @@ export function GradesScreen() {
   const keyExtractor = useCallback((item: GradeRecord) => item.id, []);
 
   const renderGradeItem = useCallback(
-    ({ item: g }: ListRenderItemInfo<GradeRecord>) => {
+    ({ item: g, index }: ListRenderItemInfo<GradeRecord>) => {
       const ruleIncluded =
         activeRule != null ? isGradeIncluded(activeRule, g) : true;
       const isOverridden =
@@ -613,6 +610,8 @@ export function GradesScreen() {
           isOverridden={isOverridden}
           selectMode={selectMode}
           selected={selectedSet.has(g.id)}
+          isFirst={index === 0}
+          isLast={index === visibleGrades.length - 1}
           onPressEdit={openEdit}
           onToggleSelect={toggleSelect}
           onLongPressSelect={handleLongPressSelect}
@@ -628,6 +627,7 @@ export function GradesScreen() {
       typeNameById,
       selectMode,
       selectedSet,
+      visibleGrades.length,
       openEdit,
       toggleSelect,
       handleLongPressSelect,
@@ -677,7 +677,8 @@ export function GradesScreen() {
     <GradesHeaderSection
       scaleShortLabel={scaleMeta.shortLabel}
       scaleMaxGpa={scaleMeta.maxGpa}
-      onBack={() => router.back()}
+      canGoBack={inTabBar ? false : undefined}
+      onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
       onOpenScalePicker={() => setScalePickerOpen(true)}
       gradeYears={gradeYears}
       yearScope={yearScope}
@@ -748,8 +749,8 @@ export function GradesScreen() {
           windowSize={5}
           removeClippedSubviews={Platform.OS === "android"}
           contentContainerStyle={{
-            paddingHorizontal: 20,
-            paddingBottom: selectMode ? 110 : 40,
+            paddingHorizontal: 16,
+            paddingBottom: dockClearance + (selectMode ? 88 : 20),
           }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"

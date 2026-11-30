@@ -33,6 +33,10 @@ const THEME_ACTIVE_ICON: Record<BackgroundTint, { light: string; dark: string }>
   noir: { light: "#1E293B", dark: "#0F172A" },
 };
 
+/**
+ * @deprecated 已由 `src/components/prism/PrismNavigationDock.tsx`（挂载于 `src/app/(tabs)/_layout.tsx`）取代；
+ * 当前 `src/` 中已无任何运行时引用，仅保留兼容导出。
+ */
 export interface ActionItem {
   key: string;
   icon: keyof typeof Ionicons.glyphMap;
@@ -332,6 +336,7 @@ function TabButton({ item }: { item: ActionItem }) {
 }
 
 /**
+ * @deprecated 已由 `PrismNavigationDock` 取代；保留导出以兼容历史引用。
  * 悬浮胶囊使用更厚的玻璃，选中项以低饱和透色承接主按钮。
  */
 export function ActionBar({ items }: { items: ActionItem[] }) {

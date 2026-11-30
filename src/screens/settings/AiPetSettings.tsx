@@ -3,18 +3,22 @@ import { router } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Alert,
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   View,
 } from "react-native";
 import Animated from "react-native-reanimated";
 
-import { GlassContainer } from "@/components/GlassContainer";
+import {
+  PrismButton,
+  PrismCard,
+  PrismListGroup,
+  PrismRow,
+  PrismSheet,
+} from "@/components/prism";
 import {
   AI_PROVIDER_PRESETS,
   getAiProviderPreset,
@@ -26,6 +30,9 @@ import { testDeepSeekConnection } from "@/services/deepseek";
 import { useSettings } from "@/store/useSettings";
 import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePersona } from "@/store/useWhalePersona";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 
 import { useCardEnter } from "./SettingsShared";
 
@@ -33,6 +40,15 @@ export function AiPetSettings() {
   const enter0 = useCardEnter(0);
   const enter1 = useCardEnter(60);
   const enter2 = useCardEnter(110);
+
+  const { colorScheme } = usePrismTheme();
+  const blockBg = resolveSurfaceColor(colorScheme, "block");
+  const titleSize = useScaledFont(15);
+  const bodySize = useScaledFont(13);
+  const hintSize = useScaledFont(12);
+  const inputSize = useScaledFont(14);
+  const sheetTitleSize = useScaledFont(22);
+
   const personaName = useWhalePersona((s) => s.persona.name);
   const whaleActive = useWhaleMemory((s) => s.active);
   const apiKey = useSettings((s) => s.apiKey);
@@ -209,12 +225,34 @@ export function AiPetSettings() {
       ? "已配置密钥（可测试连通性）"
       : "点击配置 API Key";
 
+  const inputThemeStyle = {
+    backgroundColor: blockBg,
+    color: colorScheme.onSurface,
+    fontSize: inputSize,
+  };
+
   return (
-    <>
+    <View style={styles.root}>
       <Animated.View entering={enter0}>
-        <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-          <Pressable
-            accessibilityRole="button"
+        <PrismListGroup header="AI 服务与连接" atTop separatorInset={66}>
+          <PrismRow
+            title="AI 连接"
+            subtitle={`${activePreset.label} · ${keyStatusSummary}`}
+            chevron
+            leading={
+              <View
+                style={[
+                  styles.iconBadge,
+                  { backgroundColor: rgba(colorScheme.primary, 0.14) },
+                ]}
+              >
+                <Ionicons
+                  name="key-outline"
+                  size={20}
+                  color={colorScheme.primary}
+                />
+              </View>
+            }
             onPress={() => {
               cancelTest();
               setDraft(apiKey);
@@ -223,105 +261,122 @@ export function AiPetSettings() {
               setTestResult(null);
               setKeyOpen(true);
             }}
-            className="min-h-20 flex-row items-center px-4 py-4"
-          >
-            <View className="mr-3 h-11 w-11 items-center justify-center rounded-2xl bg-sky-400/20">
-              <Ionicons name="key-outline" size={22} color="#38BDF8" />
-            </View>
-            <View className="flex-1">
-              <Text className="text-[14px] font-bold text-slate-800 dark:text-white">
-                AI 连接
-              </Text>
-              <Text
-                numberOfLines={1}
-                className="mt-1 text-[11px] text-slate-500 dark:text-slate-400"
-              >
-                {activePreset.label} · {keyStatusSummary}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={17} color="#94A3B8" />
-          </Pressable>
+          />
 
-          <View className="border-t border-slate-300/25 px-4 pb-4 pt-3 dark:border-white/10">
-            <Text className="mb-2 text-[11.5px] font-semibold text-slate-600 dark:text-slate-300">
+          <View style={styles.groupBlock}>
+            <Text
+              style={{
+                marginBottom: 8,
+                fontSize: hintSize,
+                fontWeight: "600",
+                color: colorScheme.onSurfaceVariant,
+              }}
+            >
               服务商预设
             </Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8 }}
+              contentContainerStyle={styles.presetScroll}
             >
               {AI_PROVIDER_PRESETS.map((preset) => {
                 const selected = aiProvider === preset.id;
                 return (
-                  <Pressable
+                  <PrismCard
                     key={preset.id}
+                    radius={AppCorner.sm}
+                    padding={8}
+                    isSelected={selected}
+                    fillsSelection
+                    fill={selected ? undefined : blockBg}
+                    haptic
+                    onPress={() => selectProvider(preset.id)}
+                    contentStyle={{ paddingHorizontal: 6 }}
                     accessibilityRole="radio"
                     accessibilityState={{ checked: selected }}
-                    onPress={() => selectProvider(preset.id)}
-                    className={`rounded-xl border px-3 py-1.5 ${
-                      selected
-                        ? "border-sky-500/75 bg-sky-500/20"
-                        : "border-slate-300/30 bg-white/25 dark:border-white/10 dark:bg-white/[0.05]"
-                    }`}
                   >
                     <Text
-                      className={`text-[11.5px] font-semibold ${
-                        selected
-                          ? "text-sky-700 dark:text-sky-300"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
+                      style={{
+                        fontSize: hintSize,
+                        fontWeight: "600",
+                        color: selected
+                          ? colorScheme.onPrimary
+                          : colorScheme.onSurface,
+                      }}
                     >
                       {preset.label}
                     </Text>
-                  </Pressable>
+                  </PrismCard>
                 );
               })}
             </ScrollView>
 
-            <Text className="mt-2 text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
+            <Text
+              style={{
+                marginTop: 8,
+                fontSize: hintSize,
+                lineHeight: Math.round(hintSize * 1.45),
+                color: colorScheme.onSurfaceVariant,
+              }}
+            >
               {activePreset.hint}
               {!activePreset.supportsDeepSeekServerTools
                 ? " · 联网搜索自动走通用通道"
                 : ""}
             </Text>
 
-            <View className="mt-3 flex-row items-center justify-between">
+            <View style={styles.advancedHeader}>
               <Pressable
                 accessibilityRole="button"
                 onPress={() => setAdvancedOpen((v) => !v)}
-                className="flex-row items-center gap-1.5 py-1"
+                style={styles.advancedToggle}
               >
-                <Text className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200">
+                <Text
+                  style={{
+                    fontSize: bodySize,
+                    fontWeight: "600",
+                    color: colorScheme.onSurface,
+                  }}
+                >
                   接口与模型配置
                 </Text>
-                <Text className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: hintSize,
+                    color: colorScheme.onSurfaceVariant,
+                    flexShrink: 1,
+                  }}
+                >
                   {runtimeConfig.textModel || "待填写"}
                 </Text>
                 <Ionicons
                   name={advancedOpen ? "chevron-up" : "chevron-down"}
-                  size={14}
-                  color="#94A3B8"
+                  size={15}
+                  color={colorScheme.onSurfaceVariant}
                 />
               </Pressable>
 
               {hasCustomOverrides ? (
-                <Pressable
-                  accessibilityRole="button"
+                <PrismButton
+                  label="恢复默认"
+                  variant="text"
+                  size="compact"
                   onPress={resetProviderDefaults}
-                  className="rounded-lg border border-slate-300/35 bg-white/25 px-2.5 py-1 dark:border-white/10 dark:bg-white/[0.05]"
-                >
-                  <Text className="text-[10.5px] font-semibold text-sky-600 dark:text-sky-300">
-                    恢复默认
-                  </Text>
-                </Pressable>
+                />
               ) : null}
             </View>
 
             {advancedOpen ? (
-              <View className="mt-2.5 gap-y-2.5">
-                <View>
-                  <Text className="mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              <View style={styles.advancedForm}>
+                <View style={styles.fieldGroup}>
+                  <Text
+                    style={{
+                      fontSize: hintSize,
+                      fontWeight: "600",
+                      color: colorScheme.onSurfaceVariant,
+                    }}
+                  >
                     Base URL
                   </Text>
                   <TextInput
@@ -335,15 +390,21 @@ export function AiPetSettings() {
                       activePreset.baseUrl ||
                       "https://your-gateway.example.com/v1"
                     }
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor={colorScheme.onSurfaceVariant}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="rounded-xl border border-slate-300/35 bg-white/40 px-3 py-2 text-[12.5px] text-slate-800 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100"
+                    style={[styles.inputBox, inputThemeStyle]}
                   />
                 </View>
 
-                <View>
-                  <Text className="mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <View style={styles.fieldGroup}>
+                  <Text
+                    style={{
+                      fontSize: hintSize,
+                      fontWeight: "600",
+                      color: colorScheme.onSurfaceVariant,
+                    }}
+                  >
                     文本模型（Text Model）
                   </Text>
                   <TextInput
@@ -357,15 +418,21 @@ export function AiPetSettings() {
                       activePreset.defaultTextModel ||
                       "如 deepseek-flash / gemini-3.8-flash / qwen3.8-flash"
                     }
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor={colorScheme.onSurfaceVariant}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="rounded-xl border border-slate-300/35 bg-white/40 px-3 py-2 text-[12.5px] text-slate-800 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100"
+                    style={[styles.inputBox, inputThemeStyle]}
                   />
                 </View>
 
-                <View>
-                  <Text className="mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                <View style={styles.fieldGroup}>
+                  <Text
+                    style={{
+                      fontSize: hintSize,
+                      fontWeight: "600",
+                      color: colorScheme.onSurfaceVariant,
+                    }}
+                  >
                     视觉模型（Vision Model）
                   </Text>
                   <TextInput
@@ -378,41 +445,42 @@ export function AiPetSettings() {
                     placeholder={
                       activePreset.defaultVisionModel || "留空则复用文本模型"
                     }
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor={colorScheme.onSurfaceVariant}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="rounded-xl border border-slate-300/35 bg-white/40 px-3 py-2 text-[12.5px] text-slate-800 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100"
+                    style={[styles.inputBox, inputThemeStyle]}
                   />
                 </View>
 
-                <View className="flex-row gap-2 pt-0.5">
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={resetProviderDefaults}
-                    className="flex-1 items-center rounded-xl border border-slate-300/35 bg-white/25 py-2 dark:border-white/10 dark:bg-white/[0.05]"
-                  >
-                    <Text className="text-[11.5px] font-semibold text-slate-600 dark:text-slate-300">
-                      恢复默认
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={saveEndpointConfig}
-                    className="flex-1 items-center rounded-xl bg-sky-500 py-2"
-                  >
-                    <Text className="text-[11.5px] font-bold text-white">
-                      保存接口与模型
-                    </Text>
-                  </Pressable>
+                <View style={styles.actionRow}>
+                  <View style={styles.flexItem}>
+                    <PrismButton
+                      label="恢复默认"
+                      variant="tonal"
+                      size="section"
+                      fullWidth
+                      onPress={resetProviderDefaults}
+                    />
+                  </View>
+                  <View style={styles.flexItem}>
+                    <PrismButton
+                      label="保存接口与模型"
+                      size="section"
+                      fullWidth
+                      onPress={saveEndpointConfig}
+                    />
+                  </View>
                 </View>
 
                 {endpointNotice ? (
                   <Text
-                    className={`text-[11px] font-semibold ${
-                      endpointNotice.ok
-                        ? "text-emerald-600 dark:text-emerald-300"
-                        : "text-rose-600 dark:text-rose-300"
-                    }`}
+                    style={{
+                      fontSize: hintSize,
+                      fontWeight: "600",
+                      color: endpointNotice.ok
+                        ? colorScheme.success
+                        : colorScheme.error,
+                    }}
                   >
                     {endpointNotice.text}
                   </Text>
@@ -420,196 +488,238 @@ export function AiPetSettings() {
               </View>
             ) : null}
           </View>
-        </GlassContainer>
+        </PrismListGroup>
       </Animated.View>
 
-      {keyOpen ? (
-        <Modal
-          visible
-          transparent
-          animationType="fade"
-          onRequestClose={closeKeyModal}
+      <PrismSheet
+        visible={keyOpen}
+        onClose={closeKeyModal}
+        title="连接你的 AI"
+      >
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.sheetScroll}
         >
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
-            className="flex-1 justify-center bg-black/55 px-5"
+          <View
+            style={[
+              styles.sheetHeroIcon,
+              { backgroundColor: rgba(colorScheme.primary, 0.14) },
+            ]}
           >
-            <View
-              accessibilityViewIsModal
-              className="max-h-[85%] w-full max-w-lg self-center overflow-hidden rounded-[28px] bg-slate-50 dark:bg-slate-900"
+            <Ionicons
+              name="sparkles-outline"
+              size={24}
+              color={colorScheme.primary}
+            />
+          </View>
+          <Text
+            style={{
+              marginTop: 12,
+              fontSize: sheetTitleSize,
+              fontWeight: "700",
+              color: colorScheme.onSurface,
+            }}
+          >
+            {activePreset.label}
+          </Text>
+          <Text
+            style={{
+              marginTop: 4,
+              fontSize: bodySize,
+              lineHeight: Math.round(bodySize * 1.45),
+              color: colorScheme.onSurfaceVariant,
+            }}
+          >
+            当前接口：{runtimeConfig.baseUrl || "未设置接口地址"}
+          </Text>
+
+          <Text
+            style={{
+              marginTop: 18,
+              marginBottom: 8,
+              fontSize: hintSize,
+              fontWeight: "600",
+              color: colorScheme.onSurfaceVariant,
+            }}
+          >
+            {activePreset.label} API Key
+            {activePreset.requiresApiKey ? "" : "（可选）"}
+          </Text>
+          <View
+            style={[
+              styles.keyInputWrap,
+              { backgroundColor: resolveSurfaceColor(colorScheme, "block") },
+            ]}
+          >
+            <TextInput
+              accessibilityLabel={`${activePreset.label} API Key`}
+              value={editing}
+              onChangeText={(v) => {
+                cancelTest();
+                setDraft(v);
+                setSaved(false);
+                setTestResult(null);
+              }}
+              placeholder={
+                !activePreset.requiresApiKey
+                  ? "本地服务可留空"
+                  : activePreset.id === "gemini"
+                    ? "输入或粘贴 AIza…（Google AI Studio Key）"
+                    : activePreset.id === "openrouter"
+                      ? "输入或粘贴 sk-or-…"
+                      : "输入或粘贴 sk-…"
+              }
+              placeholderTextColor={colorScheme.onSurfaceVariant}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry={!reveal}
+              style={[
+                styles.keyInput,
+                { color: colorScheme.onSurface, fontSize: inputSize },
+              ]}
+            />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={reveal ? "隐藏密钥" : "显示密钥"}
+              onPress={() => setReveal(!reveal)}
+              style={styles.eyeBtn}
             >
-              <ScrollView
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ padding: 24 }}
-              >
-                <View className="flex-row items-center justify-between">
-                  <View className="h-12 w-12 items-center justify-center rounded-2xl bg-sky-400/15">
-                    <Ionicons
-                      name="sparkles-outline"
-                      size={25}
-                      color="#38BDF8"
-                    />
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="关闭 AI 连接设置"
-                    onPress={closeKeyModal}
-                    className="h-11 w-11 items-center justify-center rounded-full bg-slate-200/60 dark:bg-white/10"
-                  >
-                    <Ionicons name="close" size={22} color="#64748B" />
-                  </Pressable>
-                </View>
-                <Text className="mt-5 text-[23px] font-bold text-slate-800 dark:text-white">
-                  连接你的 AI
-                </Text>
-                <Text className="mt-2 text-[13px] leading-6 text-slate-500 dark:text-slate-400">
-                  当前服务商：{activePreset.label}（
-                  {runtimeConfig.baseUrl || "未设置接口地址"}）。
-                </Text>
-                <Text className="mb-2 mt-6 text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                  {activePreset.label} API Key
-                  {activePreset.requiresApiKey ? "" : "（可选）"}
-                </Text>
-                <View className="flex-row items-center rounded-2xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
-                  <TextInput
-                    accessibilityLabel={`${activePreset.label} API Key`}
-                    value={editing}
-                    onChangeText={(v) => {
-                      cancelTest();
-                      setDraft(v);
-                      setSaved(false);
-                      setTestResult(null);
-                    }}
-                    placeholder={
-                      !activePreset.requiresApiKey
-                        ? "本地服务可留空"
-                        : activePreset.id === "gemini"
-                          ? "输入或粘贴 AIza…（Google AI Studio Key）"
-                          : activePreset.id === "openrouter"
-                            ? "输入或粘贴 sk-or-…"
-                            : "输入或粘贴 sk-…"
-                    }
-                    placeholderTextColor="#94A3B8"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    secureTextEntry={!reveal}
-                    className="min-h-14 flex-1 px-4 py-3 text-[14px] text-slate-800 dark:text-slate-100"
-                  />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={reveal ? "隐藏密钥" : "显示密钥"}
-                    onPress={() => setReveal(!reveal)}
-                    className="h-12 w-12 items-center justify-center"
-                  >
-                    <Ionicons
-                      name={reveal ? "eye-off-outline" : "eye-outline"}
-                      size={21}
-                      color="#94A3B8"
-                    />
-                  </Pressable>
-                </View>
-                <Text className="mt-3 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-                  密钥仅保存在本机系统安全存储中，调用时发送至所选服务商。可点击下方「测试连接」零消耗验证连通性。
-                </Text>
+              <Ionicons
+                name={reveal ? "eye-off-outline" : "eye-outline"}
+                size={20}
+                color={colorScheme.onSurfaceVariant}
+              />
+            </Pressable>
+          </View>
 
-                {testResult ? (
-                  <View
-                    className={`mt-3 rounded-2xl px-3.5 py-2.5 ${
-                      testResult.ok ? "bg-emerald-500/15" : "bg-rose-500/15"
-                    }`}
-                  >
-                    <Text
-                      accessibilityLiveRegion="polite"
-                      className={`text-[12px] font-semibold ${
-                        testResult.ok
-                          ? "text-emerald-700 dark:text-emerald-300"
-                          : "text-rose-600 dark:text-rose-300"
-                      }`}
-                    >
-                      {testResult.text}
-                    </Text>
-                  </View>
-                ) : null}
-
-                <View className="mt-5 flex-row gap-2.5">
-                  <Pressable
-                    accessibilityRole="button"
-                    disabled={!canTestConnection}
-                    onPress={() => void runTest()}
-                    className={`min-h-12 flex-1 items-center justify-center rounded-2xl border border-sky-500/50 bg-sky-500/12 ${
-                      !canTestConnection ? "opacity-40" : ""
-                    }`}
-                  >
-                    <Text className="text-[13.5px] font-bold text-sky-700 dark:text-sky-300">
-                      {testing ? "测试中…" : "测试连接"}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => {
-                      setApiKey(editing);
-                      setDraft(editing.trim());
-                      setSaved(true);
-                      setReveal(false);
-                    }}
-                    className="min-h-12 flex-1 items-center justify-center rounded-2xl bg-sky-500"
-                  >
-                    <Text className="text-[14px] font-bold text-white">
-                      保存配置
-                    </Text>
-                  </Pressable>
-                </View>
-
-                <Text
-                  accessibilityLiveRegion="polite"
-                  className="mt-3 text-center text-[12px] text-slate-500 dark:text-slate-400"
-                >
-                  {saved
-                    ? editing.trim()
-                      ? "已保存，下次请求使用新密钥"
-                      : "已清除密钥"
-                    : "关闭窗口会放弃未保存的修改"}
-                </Text>
-              </ScrollView>
-            </View>
-          </KeyboardAvoidingView>
-        </Modal>
-      ) : null}
-
-      <Animated.View entering={enter1} style={{ marginTop: 14 }}>
-        <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push("/whale-settings")}
-            className="min-h-20 flex-row items-center px-4 py-4"
+          <Text
+            style={{
+              marginTop: 10,
+              fontSize: hintSize,
+              lineHeight: Math.round(hintSize * 1.45),
+              color: colorScheme.onSurfaceVariant,
+            }}
           >
-            <View className="mr-3 h-11 w-11 items-center justify-center rounded-2xl bg-sky-400/20">
-              <Ionicons name="options" size={22} color="#38BDF8" />
-            </View>
-            <View className="flex-1">
-              <Text className="text-[14px] font-bold text-slate-800 dark:text-white">
-                {personaName} · Agent 人设与记忆
+            密钥仅保存在本机系统安全存储中，调用时发送至所选服务商。可点击下方「测试连接」零消耗验证连通性。
+          </Text>
+
+          {testResult ? (
+            <View
+              style={[
+                styles.testBanner,
+                {
+                  backgroundColor: testResult.ok
+                    ? colorScheme.successContainer
+                    : colorScheme.errorContainer,
+                },
+              ]}
+            >
+              <Text
+                accessibilityLiveRegion="polite"
+                style={{
+                  fontSize: bodySize,
+                  fontWeight: "600",
+                  color: testResult.ok
+                    ? colorScheme.onSuccessContainer
+                    : colorScheme.onErrorContainer,
+                }}
+              >
+                {testResult.text}
               </Text>
-              <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                配置社区大肥鱼提示词、DeepSeek 官方联网搜索、思考深度、成绩感知、临时指令与记忆
-              </Text>
             </View>
-            <Ionicons name="chevron-forward" size={17} color="#94A3B8" />
-          </Pressable>
-        </GlassContainer>
+          ) : null}
+
+          <View style={[styles.actionRow, { marginTop: 18 }]}>
+            <View style={styles.flexItem}>
+              <PrismButton
+                label={testing ? "测试中…" : "测试连接"}
+                variant="tonal"
+                disabled={!canTestConnection}
+                loading={testing}
+                fullWidth
+                onPress={() => void runTest()}
+              />
+            </View>
+            <View style={styles.flexItem}>
+              <PrismButton
+                label="保存配置"
+                fullWidth
+                onPress={() => {
+                  setApiKey(editing);
+                  setDraft(editing.trim());
+                  setSaved(true);
+                  setReveal(false);
+                }}
+              />
+            </View>
+          </View>
+
+          <Text
+            accessibilityLiveRegion="polite"
+            style={{
+              marginTop: 12,
+              textAlign: "center",
+              fontSize: hintSize,
+              color: colorScheme.onSurfaceVariant,
+            }}
+          >
+            {saved
+              ? editing.trim()
+                ? "已保存，下次请求使用新密钥"
+                : "已清除密钥"
+              : "关闭窗口会放弃未保存的修改"}
+          </Text>
+        </ScrollView>
+      </PrismSheet>
+
+      <Animated.View entering={enter1}>
+        <PrismListGroup header="Agent 与记忆" separatorInset={66}>
+          <PrismRow
+            title={`${personaName} · Agent 人设与记忆`}
+            subtitle="配置社区大肥鱼提示词、DeepSeek 官方联网搜索、思考深度、成绩感知、临时指令与记忆"
+            chevron
+            leading={
+              <View
+                style={[
+                  styles.iconBadge,
+                  { backgroundColor: rgba(colorScheme.primary, 0.14) },
+                ]}
+              >
+                <Ionicons
+                  name="options"
+                  size={20}
+                  color={colorScheme.primary}
+                />
+              </View>
+            }
+            onPress={() => router.push("/whale-settings")}
+          />
+        </PrismListGroup>
       </Animated.View>
 
       {whaleActive ? (
-        <Animated.View entering={enter2} style={{ marginTop: 14 }}>
-          <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-            <View className="px-4 py-4">
-              <Text className="text-[14px] font-bold text-slate-800 dark:text-white">
-                召唤口令
+        <Animated.View entering={enter2}>
+          <PrismListGroup header="召唤口令">
+            <View style={styles.groupBlock}>
+              <Text
+                style={{
+                  fontSize: titleSize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurface,
+                }}
+              >
+                快捷召唤词
               </Text>
-              <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <Text
+                style={{
+                  marginTop: 4,
+                  fontSize: hintSize,
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
                 在助手对话中发送该口令可快速唤出 {personaName}（2～12 个字）
               </Text>
-              <View className="mt-3 flex-row items-center gap-2">
+              <View style={styles.phraseRow}>
                 <TextInput
                   accessibilityLabel="召唤口令"
                   value={currentPhraseInput}
@@ -619,10 +729,16 @@ export function AiPetSettings() {
                   }}
                   maxLength={12}
                   placeholder="2～12 个字"
-                  placeholderTextColor="#94A3B8"
-                  className="flex-1 rounded-xl border border-slate-300/35 bg-white/40 px-3 py-2 text-[13px] text-slate-800 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100"
+                  placeholderTextColor={colorScheme.onSurfaceVariant}
+                  style={[
+                    styles.inputBox,
+                    styles.flexItem,
+                    inputThemeStyle,
+                  ]}
                 />
-                <Pressable
+                <PrismButton
+                  label="保存"
+                  size="section"
                   onPress={() => {
                     const cleaned = currentPhraseInput
                       .replace(/[\s「」"“”'']/g, "")
@@ -635,22 +751,125 @@ export function AiPetSettings() {
                     setPhraseDraft(null);
                     setPhraseSaved(true);
                   }}
-                  className="rounded-xl bg-sky-500 px-3.5 py-2.5"
-                >
-                  <Text className="text-xs font-bold text-white">保存</Text>
-                </Pressable>
+                />
               </View>
               {phraseSaved ? (
-                <Text className="mt-1.5 text-[11px] text-emerald-600 dark:text-emerald-300">
+                <Text
+                  style={{
+                    marginTop: 8,
+                    fontSize: hintSize,
+                    fontWeight: "600",
+                    color: colorScheme.success,
+                  }}
+                >
                   已更新召唤口令为「{whalePhrase}」
                 </Text>
               ) : null}
             </View>
-          </GlassContainer>
+          </PrismListGroup>
         </Animated.View>
       ) : null}
-    </>
+    </View>
   );
 }
 
 export default AiPetSettings;
+
+const styles = StyleSheet.create({
+  root: {
+    gap: 14,
+  },
+  iconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderCurve: "continuous",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  groupBlock: {
+    padding: 16,
+  },
+  presetScroll: {
+    gap: 8,
+  },
+  advancedHeader: {
+    marginTop: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  advancedToggle: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 4,
+  },
+  advancedForm: {
+    marginTop: 10,
+    gap: 10,
+  },
+  fieldGroup: {
+    gap: 5,
+  },
+  inputBox: {
+    minHeight: 42,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  actionRow: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  flexItem: {
+    flex: 1,
+  },
+  sheetScroll: {
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+    paddingTop: 6,
+  },
+  sheetHeroIcon: {
+    width: 48,
+    height: 48,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  keyInputWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+  },
+  keyInput: {
+    flex: 1,
+    minHeight: 50,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  eyeBtn: {
+    width: 46,
+    height: 46,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  testBanner: {
+    marginTop: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+  },
+  phraseRow: {
+    marginTop: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+});

@@ -1,6 +1,8 @@
 import type Ionicons from "@expo/vector-icons/Ionicons";
 import { StyleSheet } from "react-native";
 
+import { rgba, type PrismColorScheme } from "@/theme/hct";
+import { AppCorner } from "@/theme/prismTokens";
 import type { ChatMessage } from "@/types";
 
 export interface WhaleQuickItem {
@@ -98,7 +100,29 @@ export function clampPct(value: number): number {
   return Math.min(100, Math.max(4, Math.round(value)));
 }
 
-export function getNoticePalette(type: "error" | "success", isDark: boolean) {
+export function getNoticePalette(
+  type: "error" | "success",
+  isDark: boolean,
+  colorScheme?: PrismColorScheme,
+) {
+  if (colorScheme) {
+    if (type === "error") {
+      return {
+        borderColor: rgba(colorScheme.destructive, 0.34),
+        backgroundColor: colorScheme.errorContainer,
+        iconName: "alert-circle-outline" as const,
+        iconColor: colorScheme.destructive,
+        textColor: colorScheme.onErrorContainer,
+      };
+    }
+    return {
+      borderColor: rgba(colorScheme.success, 0.34),
+      backgroundColor: colorScheme.successContainer,
+      iconName: "checkmark-circle-outline" as const,
+      iconColor: colorScheme.success,
+      textColor: colorScheme.onSuccessContainer,
+    };
+  }
   if (type === "error") {
     return {
       borderColor: isDark ? "rgba(251,113,133,0.34)" : "rgba(244,63,94,0.32)",
@@ -125,7 +149,7 @@ export const assistantStyles = StyleSheet.create({
     zIndex: 25,
   },
   headerGlass: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 8,
   },
   headerRow: {
@@ -135,11 +159,10 @@ export const assistantStyles = StyleSheet.create({
   backBtn: {
     width: 36,
     height: 36,
-    borderRadius: 18,
+    borderRadius: AppCorner.full,
     marginRight: 10,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 0.75,
   },
   headerTitleCol: {
     flex: 1,
@@ -159,10 +182,9 @@ export const assistantStyles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    borderRadius: 999,
+    borderRadius: AppCorner.full,
     paddingHorizontal: 7.5,
     paddingVertical: 2.5,
-    borderWidth: 0.75,
   },
   moodDot: {
     width: 6,
@@ -186,10 +208,9 @@ export const assistantStyles = StyleSheet.create({
   headerCircleBtn: {
     width: 34,
     height: 34,
-    borderRadius: 17,
+    borderRadius: AppCorner.full,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 0.75,
   },
   avatarBtnWrap: {
     position: "relative",
@@ -197,7 +218,7 @@ export const assistantStyles = StyleSheet.create({
   avatarHalo: {
     position: "absolute",
     inset: -3,
-    borderRadius: 20,
+    borderRadius: AppCorner.lg,
     borderWidth: 1.5,
   },
   avatarBtn: {
@@ -216,7 +237,7 @@ export const assistantStyles = StyleSheet.create({
     bottom: -2,
     width: 16,
     height: 16,
-    borderRadius: 8,
+    borderRadius: AppCorner.sm,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
@@ -247,12 +268,9 @@ export const assistantStyles = StyleSheet.create({
     gap: 10,
   },
   selectDeleteBtn: {
-    borderRadius: 999,
+    borderRadius: AppCorner.full,
     paddingHorizontal: 11,
     paddingVertical: 4,
-    backgroundColor: "rgba(244,63,94,0.16)",
-    borderWidth: 0.75,
-    borderColor: "rgba(251,113,133,0.4)",
   },
   selectDeleteText: {
     fontSize: 11,
@@ -266,7 +284,7 @@ export const assistantStyles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
-    borderRadius: 16,
+    borderRadius: AppCorner.md,
     borderCurve: "continuous",
     borderWidth: 1,
     paddingHorizontal: 13,

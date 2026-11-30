@@ -21,8 +21,11 @@ import {
 } from "@/constants/backgrounds";
 import { GlassTargetProvider } from "@/components/GlassContainer";
 import { NativeLiquidGlassTargetView } from "@/components/LiquidGlassNative";
+import { PrismGlassHost } from "@/components/prism/PrismGlassHost";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings } from "@/store/useSettings";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { resolveSurfaceColor } from "@/theme/prismTokens";
 import { renderQuality } from "@/utils/renderQuality";
 
 const GLASS_LIGHT_ORBS = [
@@ -44,9 +47,16 @@ const GLASS_DARK_ORBS = [
  * 支持用户自定义背景图（覆盖在渐变之上，柔光叠加其上）。
  * 色调和光效可由大肥鱼代大爹切换。
  */
-export function Backdrop({ children }: { children?: React.ReactNode }) {
+export function Backdrop({
+  children,
+  overlay,
+}: {
+  children?: React.ReactNode;
+  overlay?: React.ReactNode;
+}) {
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
+  const { colorScheme: prismScheme, useLegacyBackdrop } = usePrismTheme();
   const backgroundImage = useSettings((s) => s.backgroundImage);
   const backgroundDim = useSettings((s) => s.backgroundDim);
   const tint = useSettings((s) => s.backgroundTint);
@@ -274,6 +284,20 @@ export function Backdrop({ children }: { children?: React.ReactNode }) {
     </>
   );
 
+  const legacyActive =
+    useLegacyBackdrop || Boolean(backgroundImage) || glass || frosted || clear;
+
+  if (!legacyActive) {
+    return (
+      <PrismGlassHost
+        backgroundColor={resolveSurfaceColor(prismScheme, "page")}
+        overlay={overlay}
+      >
+        <View style={{ flex: 1, paddingTop: insets.top }}>{children}</View>
+      </PrismGlassHost>
+    );
+  }
+
   // 页面级模糊源：本页面的玻璃组件模糊并折射本页面的背景。
   // 不在导航器外层共享模糊源——BlurTarget 会代理子视图树，
   // 仅包裹纯静态背景层，内容层作为其兄弟节点，彻底避免嵌套采样与转场异常。
@@ -299,6 +323,11 @@ export function Backdrop({ children }: { children?: React.ReactNode }) {
 
         {/* 内容层：避开状态栏（顶部安全区），渐变仍铺满全屏 */}
         <View style={{ flex: 1, paddingTop: insets.top }}>{children}</View>
+        {overlay ? (
+          <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+            {overlay}
+          </View>
+        ) : null}
       </View>
     </GlassTargetProvider>
   );
