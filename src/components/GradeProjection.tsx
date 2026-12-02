@@ -1,6 +1,6 @@
+import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import { useMemo, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -9,15 +9,25 @@ import {
   View,
 } from "react-native";
 
-import { PrismButton, PrismCard, PrismSheet } from "@/components/prism";
+import {
+  prismAlert,
+  PrismButton,
+  PrismCard,
+  PrismChip,
+  PrismSheet,
+} from "@/components/prism";
+import {
+  resolvePrismNestedFill,
+  usePrismGlassMode,
+} from "@/components/prism/PrismLiquidGlass";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule } from "@/store/useStore";
 import { rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
 import type { GradeRecord, GradeRule, GradeType } from "@/types";
 import { projectGrades, type ProjectionCourse } from "@/utils/gradeProjection";
-import { formatGpa, getGpaScaleMeta } from "@/utils/grades";
+import { formatGpa, resolveRuleGpaScale } from "@/utils/grades";
 
 export function GradeProjection({
   grades,
@@ -38,7 +48,7 @@ export function GradeProjection({
   const summaryTitleSize = useScaledFont(15);
 
   const gpaScale = useSettings((s) => s.gpaScale);
-  const scaleMeta = getGpaScaleMeta(gpaScale);
+  const scaleMeta = resolveRuleGpaScale(rule, gpaScale);
   const activeSchedule = useActiveSchedule();
   const defaultType =
     types.find((item) => !rule?.excludedTypes.includes(item.id))?.id ??
@@ -92,7 +102,7 @@ export function GradeProjection({
       if (unique.length >= 20) break;
     }
     if (!unique.length) {
-      Alert.alert("当前课表暂无课程", "先在首页导入或添加课程后再一键带入。");
+      prismAlert("当前课表暂无课程", "先在首页导入或添加课程后再一键带入。");
       return;
     }
     setCourses(
@@ -107,8 +117,13 @@ export function GradeProjection({
     setSolveFor(null);
   };
 
-  const cardSurface = resolveSurfaceColor(colorScheme, "card");
-  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const glassMode = usePrismGlassMode();
+  const cardSurface = resolvePrismNestedFill(colorScheme, "card", glassMode, {
+    inSheet: true,
+  });
+  const blockSurface = resolvePrismNestedFill(colorScheme, "block", glassMode, {
+    inSheet: true,
+  });
   const fieldStyle = [
     styles.fieldInput,
     {
@@ -123,7 +138,7 @@ export function GradeProjection({
       visible
       onClose={onClose}
       title="绩点目标试算"
-      maxHeightRatio={0.9}
+      maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
     >
       <View style={styles.body}>
         <View style={styles.subHeaderRow}>
@@ -304,38 +319,15 @@ export function GradeProjection({
                 </View>
 
                 <View style={styles.typesRow}>
-                  {types.map((item) => {
-                    const on = course.type === item.id;
-                    return (
-                      <Pressable
-                        key={item.id}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: on }}
-                        onPress={() => edit(course.id, { type: item.id })}
-                        style={[
-                          styles.typePill,
-                          {
-                            backgroundColor: on
-                              ? colorScheme.primary
-                              : blockSurface,
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.typePillText,
-                            {
-                              color: on
-                                ? colorScheme.onPrimary
-                                : colorScheme.onSurfaceVariant,
-                            },
-                          ]}
-                        >
-                          {item.name}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
+                  {types.map((item) => (
+                    <PrismChip
+                      key={item.id}
+                      label={item.name}
+                      size="sm"
+                      selected={course.type === item.id}
+                      onPress={() => edit(course.id, { type: item.id })}
+                    />
+                  ))}
                 </View>
 
                 {details.excluded ? (

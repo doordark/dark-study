@@ -23,6 +23,7 @@ async function main() {
   let serializations = 0;
   const value = count => ({ state: { count, toJSON() { serializations++; return { count }; } }, version: 0 });
   const a = storage.setItem('new', value(2)), b = storage.setItem('new', value(3));
+  assert.equal(a, b, 'a write burst shares one flush promise');
   await Promise.all([a, b]);
   assert.equal(JSON.parse(disk.get('new')).state.count, 3);
   assert.equal(serializations, 1, 'superseded snapshots are never serialized');

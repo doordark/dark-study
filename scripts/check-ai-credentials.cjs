@@ -94,7 +94,6 @@ async function testAiCredentialsService() {
   const nativeEnv = createEnv({ os: "ios" });
   const creds = nativeEnv.load("src/services/aiCredentials.ts");
   assert.equal(await creds.getAiApiKey(), "");
-  assert.equal(await creds.hasAiApiKey(), false);
 
   await creds.setAiApiKey("  sk-native-secret  ");
   assert.equal(nativeEnv.secure.get("dark-study.ai-api-key"), "sk-native-secret");
@@ -103,42 +102,41 @@ async function testAiCredentialsService() {
     keychainAccessible: 5,
   });
   assert.equal(await creds.getAiApiKey(), "sk-native-secret");
-  assert.equal(await creds.hasAiApiKey(), true);
 
   // Whitespace-only value deletes from SecureStore
   await creds.setAiApiKey("   ");
   assert.equal(nativeEnv.secure.has("dark-study.ai-api-key"), false);
   assert.equal(nativeEnv.secureCalls.del.length, 1);
   assert.equal(await creds.getAiApiKey(), "");
-  assert.equal(await creds.hasAiApiKey(), false);
 
-  // Error tolerance on get/delete
+  // Keystore failures are reported to migration and save callers.
   nativeEnv.setGetOverride(async () => {
     throw new Error("keystore locked");
   });
-  assert.equal(await creds.getAiApiKey(), "");
+  await assert.rejects(creds.getAiApiKey(), /keystore locked/);
   nativeEnv.setGetOverride(null);
 
   nativeEnv.setDeleteOverride(async () => {
     throw new Error("already absent");
   });
-  await creds.deleteAiApiKey();
+  await assert.rejects(creds.deleteAiApiKey(), /already absent/);
   nativeEnv.setDeleteOverride(null);
 
   // Web in-memory fallback (never calls SecureStore)
   const webEnv = createEnv({ os: "web" });
   const webCreds = webEnv.load("src/services/aiCredentials.ts");
   assert.equal(await webCreds.getAiApiKey(), "");
-  assert.equal(await webCreds.hasAiApiKey(), false);
   await webCreds.setAiApiKey("  sk-web-session  ");
   assert.equal(await webCreds.getAiApiKey(), "sk-web-session");
-  assert.equal(await webCreds.hasAiApiKey(), true);
   await webCreds.setAiApiKey("  ");
   assert.equal(await webCreds.getAiApiKey(), "");
-  assert.equal(await webCreds.hasAiApiKey(), false);
   assert.equal(webEnv.secureCalls.get.length, 0);
   assert.equal(webEnv.secureCalls.set.length, 0);
   assert.equal(webEnv.secureCalls.del.length, 0);
+}
+
+function defaultSlot(env) {
+  return env.load("src/services/aiCredentials.ts").getAiCredentialSlot();
 }
 
 async function testPartializeAndSetApiKey() {
@@ -148,7 +146,7 @@ async function testPartializeAndSetApiKey() {
   await useSettings.getState().hydrateApiKey();
   await flushAll(env.load);
 
-  useSettings.getState().setApiKey("  sk-live-secret  ");
+  assert.equal(await useSettings.getState().setApiKey("  sk-live-secret  "), true);
   useSettings.getState().setAppearance("dark");
   assert.equal(useSettings.getState().apiKey, "sk-live-secret");
   assert.equal(useSettings.getState().apiKeyHydrated, true);
@@ -156,7 +154,7 @@ async function testPartializeAndSetApiKey() {
   await flushAll(env.load);
 
   // SecureStore receives trimmed key with WHEN_UNLOCKED_THIS_DEVICE_ONLY
-  assert.equal(env.secure.get("dark-study.ai-api-key"), "sk-live-secret");
+  assert.equal(env.secure.get(defaultSlot(env)), "sk-live-secret");
   assert.deepEqual(env.secureCalls.set[env.secureCalls.set.length - 1].opts, {
     keychainAccessible: 5,
   });
@@ -171,10 +169,10 @@ async function testPartializeAndSetApiKey() {
   assert.equal(Object.hasOwn(parsed.state, "apiKeyHydrated"), false);
 
   // Clearing apiKey deletes from SecureStore and still never leaks into AsyncStorage
-  useSettings.getState().setApiKey("   ");
+  assert.equal(await useSettings.getState().setApiKey("   "), true);
   assert.equal(useSettings.getState().apiKey, "");
   await flushAll(env.load);
-  assert.equal(env.secure.has("dark-study.ai-api-key"), false);
+  assert.equal(env.secure.has(defaultSlot(env)), false);
   const rawAfterClear = env.disk.get("dark-study-settings");
   const parsedAfterClear = JSON.parse(rawAfterClear);
   assert.equal(Object.hasOwn(parsedAfterClear.state, "apiKey"), false);
@@ -208,11 +206,11 @@ async function testLegacyMigrationFromMainKey() {
   assert.equal(useSettings.getState().apiKey, "sk-legacy-plaintext");
   assert.equal(useSettings.getState().apiKeyHydrated, true);
   assert.equal(useSettings.getState().appearance, "dark");
-  assert.equal(useSettings.getState().material, "clear");
+  assert.equal(useSettings.getState().material, "prism");
   assert.equal(useSettings.getState().whalePhrase, "旧口令");
 
   // Migrated into SecureStore
-  assert.equal(env.secure.get("dark-study.ai-api-key"), "sk-legacy-plaintext");
+  assert.equal(env.secure.get(defaultSlot(env)), "sk-legacy-plaintext");
 
   // Scrubbed from AsyncStorage
   const raw = env.disk.get("dark-study-settings");
@@ -222,7 +220,7 @@ async function testLegacyMigrationFromMainKey() {
   assert.equal(Object.hasOwn(parsed.state, "apiKey"), false);
   assert.equal(Object.hasOwn(parsed.state, "apiKeyHydrated"), false);
   assert.equal(parsed.state.appearance, "dark");
-  assert.equal(parsed.state.material, "clear");
+  assert.equal(parsed.state.material, "prism");
 }
 
 async function testLegacyMigrationFromCourseflowFallback() {
@@ -250,7 +248,7 @@ async function testLegacyMigrationFromCourseflowFallback() {
   assert.equal(useSettings.getState().apiKey, "sk-courseflow-old");
   assert.equal(useSettings.getState().apiKeyHydrated, true);
   assert.equal(useSettings.getState().showWeekend, false);
-  assert.equal(env.secure.get("dark-study.ai-api-key"), "sk-courseflow-old");
+  assert.equal(env.secure.get(defaultSlot(env)), "sk-courseflow-old");
 
   const raw = env.disk.get("dark-study-settings");
   assert(raw && !raw.includes("sk-courseflow-old"));
@@ -307,23 +305,26 @@ async function testStaleHydrateDoesNotClobberNewerSetApiKey() {
     initialSecure: [["dark-study.ai-api-key", "sk-stale-old"]],
   });
 
-  const pendingRead = createDeferred();
-  env.setGetOverride(async () => pendingRead.promise);
-
   const { useSettings } = env.load("src/store/useSettings.ts");
   await useSettings.persist.rehydrate();
+  await useSettings.getState().hydrateApiKey();
+
+  const pendingRead = createDeferred();
+  env.setGetOverride(async (slot) =>
+    slot === defaultSlot(env) ? pendingRead.promise : null,
+  );
 
   // Explicitly start a slow hydrateApiKey while SecureStore.getItemAsync is in flight
   const slowHydrate = useSettings.getState().hydrateApiKey();
   await new Promise((r) => setTimeout(r, 0));
 
   // User saves a newer key while the async read is still pending
-  useSettings.getState().setApiKey("  sk-fresh-user-key  ");
-  assert.equal(useSettings.getState().apiKey, "sk-fresh-user-key");
+  const newSave = useSettings.getState().setApiKey("  sk-fresh-user-key  ");
 
   // Stale async read finally resolves with the old key
   pendingRead.resolve("sk-stale-old");
   await slowHydrate;
+  assert.equal(await newSave, true);
   await flushAll(env.load);
 
   assert.equal(
@@ -332,7 +333,7 @@ async function testStaleHydrateDoesNotClobberNewerSetApiKey() {
     "stale async hydrateApiKey must never clobber a newer setApiKey call",
   );
   assert.equal(
-    env.secure.get("dark-study.ai-api-key"),
+    env.secure.get(defaultSlot(env)),
     "sk-fresh-user-key",
     "SecureStore must hold the newer user key",
   );
@@ -367,12 +368,10 @@ async function testLegacyMigrationPreservesExistingSecureStoreKey() {
     "existing SecureStore key must win over stale un-scrubbed legacy key",
   );
   assert.equal(useSettings.getState().apiKeyHydrated, true);
-  assert.equal(env.secure.get("dark-study.ai-api-key"), "sk-newer-secure");
-  assert.equal(
-    env.secureCalls.set.length,
-    0,
-    "migration must not overwrite an existing non-empty SecureStore key",
-  );
+  assert.equal(env.secure.get(defaultSlot(env)), "sk-newer-secure");
+  assert.equal(env.secureCalls.set.length, 1);
+  assert.equal(env.secure.get("dark-study.ai-api-key"), undefined);
+  assert.equal(env.secureCalls.set[0].value, "sk-newer-secure");
 
   const raw = env.disk.get("dark-study-settings");
   assert(raw && !raw.includes("sk-older-legacy"), "stale legacy plaintext key must still be scrubbed");
@@ -419,7 +418,7 @@ async function testConcurrentHydratePreservesLegacyKeyOnMigrationFailure() {
     "concurrent hydrateApiKey must not wipe preserved legacy key when migration fails",
   );
   assert.equal(useSettings.getState().apiKeyHydrated, true);
-  assert.equal(env.secure.has("dark-study.ai-api-key"), false);
+  assert.equal(env.secure.has(defaultSlot(env)), false);
   assert(
     env.disk.get("dark-study-settings").includes("sk-legacy-preserved"),
     "failed migration must not scrub AsyncStorage before SecureStore write succeeds",
@@ -431,7 +430,7 @@ async function testConcurrentHydratePreservesLegacyKeyOnMigrationFailure() {
   await flushAll(env.load);
 
   assert.equal(useSettings.getState().apiKey, "sk-legacy-preserved");
-  assert.equal(env.secure.get("dark-study.ai-api-key"), "sk-legacy-preserved");
+  assert.equal(env.secure.get(defaultSlot(env)), "sk-legacy-preserved");
   const scrubbedRaw = env.disk.get("dark-study-settings");
   assert(!scrubbedRaw.includes("sk-legacy-preserved"));
   assert.equal(Object.hasOwn(JSON.parse(scrubbedRaw).state, "apiKey"), false);
@@ -453,13 +452,85 @@ async function testSetApiKeyRejectsSafelyWithoutUnhandledRejection() {
       throw new Error("simulated keychain write failure");
     });
 
-    useSettings.getState().setApiKey("sk-error-safe");
-    assert.equal(useSettings.getState().apiKey, "sk-error-safe");
+    assert.equal(await useSettings.getState().setApiKey("fixture-write-failure"), false);
+    assert.equal(useSettings.getState().apiKey, "");
     await flushAll(env.load);
     assert.equal(unhandled, null, "setApiKey must catch SecureStore errors safely");
   } finally {
     process.off("unhandledRejection", onUnhandled);
   }
+}
+
+async function testProviderAndEndpointIsolation() {
+  const env = createEnv({
+    initialDisk: [["dark-study-settings", JSON.stringify({
+      version: 0,
+      state: { aiProvider: "siliconflow", aiBaseUrl: "" },
+    })]],
+    initialSecure: [["dark-study.ai-api-key", "fixture-old"]],
+  });
+  const { useSettings } = env.load("src/store/useSettings.ts");
+  const { getAiCredentialSlot } = env.load("src/services/aiCredentials.ts");
+  const hydrate = () => useSettings.getState().hydrateApiKey();
+  await useSettings.persist.rehydrate();
+  await hydrate();
+  assert.equal(useSettings.getState().apiKey, "");
+  assert.equal(useSettings.getState().legacyAiKeyAvailable, true);
+
+  useSettings.getState().setAiProvider("deepseek");
+  await hydrate();
+  assert.equal(useSettings.getState().apiKey, "");
+  assert.equal(await useSettings.getState().recoverLegacyAiApiKey(getAiCredentialSlot()), true);
+  assert.equal(useSettings.getState().apiKey, "fixture-old");
+  assert.equal(env.secure.has("dark-study.ai-api-key"), false);
+
+  useSettings.getState().setAiProvider("siliconflow");
+  assert.equal(useSettings.getState().apiKey, "");
+  await hydrate();
+  assert.equal(useSettings.getState().apiKey, "");
+  assert.equal(await useSettings.getState().setApiKey("fixture-sf"), true);
+
+  const { chat, testDeepSeekConnection } = env.load("src/services/deepseek.ts");
+  const originalFetch = global.fetch;
+  let calls = 0;
+  global.fetch = async () => {
+    calls += 1;
+    throw new Error("unexpected network call");
+  };
+  try {
+    await assert.rejects(chat([{ role: "user", content: "import" }], "fixture-old"), /服务商或接口已更改/);
+    await assert.rejects(testDeepSeekConnection("fixture-old"), /服务商或接口已更改/);
+    assert.equal(calls, 0);
+  } finally {
+    global.fetch = originalFetch;
+  }
+
+  useSettings.getState().setAiBaseUrl("https://gateway.example/v1");
+  assert.equal(useSettings.getState().apiKey, "");
+  await hydrate();
+  assert.equal(useSettings.getState().apiKey, "");
+  await useSettings.getState().setApiKey("fixture-gateway");
+  useSettings.getState().setAiBaseUrl("");
+  await hydrate();
+  assert.equal(useSettings.getState().apiKey, "fixture-sf");
+
+  useSettings.getState().setAiProvider("deepseek");
+  await hydrate();
+  assert.equal(useSettings.getState().apiKey, "fixture-old");
+  assert.equal(await useSettings.getState().setApiKey(""), true);
+  useSettings.getState().setAiProvider("siliconflow");
+  await hydrate();
+  assert.equal(useSettings.getState().apiKey, "fixture-sf");
+  await flushAll(env.load);
+
+  const restart = createEnv({ initialDisk: env.disk, initialSecure: env.secure });
+  const restartedSettings = restart.load("src/store/useSettings.ts").useSettings;
+  await restartedSettings.persist.rehydrate();
+  await restartedSettings.getState().hydrateApiKey();
+  assert.equal(restartedSettings.getState().apiKey, "fixture-sf");
+  restartedSettings.getState().setAiBaseUrl("https://gateway.example/v1/");
+  await restartedSettings.getState().hydrateApiKey();
+  assert.equal(restartedSettings.getState().apiKey, "fixture-gateway");
 }
 
 async function run() {
@@ -472,8 +543,9 @@ async function run() {
   await testLegacyMigrationPreservesExistingSecureStoreKey();
   await testConcurrentHydratePreservesLegacyKeyOnMigrationFailure();
   await testSetApiKeyRejectsSafelyWithoutUnhandledRejection();
+  await testProviderAndEndpointIsolation();
   console.log(
-    "PASS: AI API key SecureStore service, partialize exclusion, legacy migration & scrubbing, race-condition guard, and error safety verified",
+    "PASS: AI API key SecureStore service, partialize exclusion, legacy migration & scrubbing, scope isolation, race-condition guard, and error safety verified",
   );
 }
 

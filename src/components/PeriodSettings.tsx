@@ -1,19 +1,46 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
-import { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  Alert,
-  Platform,
   Pressable,
+  ScrollView,
+  StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
+import Animated, {
+  FadeIn,
+  LinearTransition,
+  useReducedMotion,
+} from "react-native-reanimated";
 
-import { GlassContainer } from "@/components/GlassContainer";
+import { PasteImportModal } from "@/components/PasteImportModal";
+import { PeriodPresetNameSheet } from "@/components/PeriodPresetNameSheet";
+import {
+  prismAlert,
+  PrismButton,
+  PrismCard,
+  PrismChip,
+  PrismListGroup,
+  PrismRow,
+  PrismSheet,
+  PrismTextField,
+  PrismTimePickerSheet,
+  SelectionCheck,
+  usePrismNestedFill,
+} from "@/components/prism";
+import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import { DEFAULT_PERIODS } from "@/constants/sample";
-import { useActiveSchedule, useStore } from "@/store/useStore";
-import type { Period } from "@/types";
+import {
+  runTextImportTask,
+  startMediaImport,
+  type ImportFrom,
+} from "@/services/importRunner";
+import { useStore } from "@/store/useStore";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
+import type { Period, PeriodPreset } from "@/types";
+import { selectHaptic, successHaptic, tapHaptic } from "@/utils/haptics";
 import { normalizeClockInput, timeToMinutes } from "@/utils/time";
 
 function minsToClock(total: number): string {
@@ -32,7 +59,7 @@ function buildReindexed(list: Period[]): Period[] {
 }
 
 /** 常见高校作息一键模板，避免手工逐条填起止时间 */
-const PERIOD_PRESETS: { label: string; periods: Period[] }[] = [
+const BUILTIN_PERIOD_TEMPLATES: { label: string; periods: Period[] }[] = [
   { label: "标准 12 节 (08:00起)", periods: DEFAULT_PERIODS },
   {
     label: "12 节 (08:30起)",
@@ -91,40 +118,185 @@ const PERIOD_PRESETS: { label: string; periods: Period[] }[] = [
   },
 ];
 
-export function PeriodSettings() {
-  const schedule = useActiveSchedule();
-  return (
-    <PeriodEditor
-      key={`${schedule.id}:${JSON.stringify(schedule.periods)}`}
-      scheduleId={schedule.id}
-      periods={schedule.periods}
-    />
-  );
+const IMPORT_METHODS = [
+  { key: "image" as const, icon: "image-outline" as const, label: "相册识图" },
+  { key: "camera" as const, icon: "camera-outline" as const, label: "拍照识别" },
+  { key: "text" as const, icon: "document-text-outline" as const, label: "文档导入" },
+  { key: "paste" as const, icon: "clipboard-outline" as const, label: "粘贴文本" },
+];
+
+function summarizePeriods(periods: readonly Period[]): string {
+  if (!periods.length) return "未配置节次";
+  return `共 ${periods.length} 节 · ${periods[0].startTime} – ${periods[periods.length - 1].endTime}`;
 }
 
-function PeriodEditor({
-  scheduleId,
-  periods,
-}: {
-  scheduleId: string;
-  periods: Period[];
-}) {
-  const schedulesCount = useStore((s) => s.schedules.length);
-  const [expanded, setExpanded] = useState(false);
-  const [draft, setDraft] = useState(() => periods.map((p) => ({ ...p })));
-  const [editing, setEditing] = useState(false);
+/**
+ * 模块三 · 作息时间表（独立功能模块）：
+ * - 支持「所有学期」默认或指定单个学期的同款学期选择器
+ * - 支持多套命名作息方案（切换、新建、重命名、删除）
+ * - 二级液态玻璃弹窗展示完整作息表与点击时间选择编辑
+ * - 内置作息表识别导入（相册 / 拍照 / 文档 / 粘贴）
+ */
+export function PeriodSettings() {
+  const { colorScheme } = usePrismTheme();
+  const blockFill = usePrismNestedFill("block");
+  const insetFill = usePrismNestedFill("inset");
+  const reducedMotion = useReducedMotion();
 
-  const update = (
+  const sectionLabelSize = useScaledFont(12.5);
+  const hintSize = useScaledFont(11.5);
+
+  const schedules = useStore((s) => s.schedules);
+  const periodPresets = useStore((s) => s.periodPresets);
+  const defaultPeriodPresetId = useStore((s) => s.defaultPeriodPresetId);
+  const addPeriodPreset = useStore((s) => s.addPeriodPreset);
+  const renamePeriodPreset = useStore((s) => s.renamePeriodPreset);
+  const removePeriodPreset = useStore((s) => s.removePeriodPreset);
+  const updatePeriodPreset = useStore((s) => s.updatePeriodPreset);
+  const applyPeriodPreset = useStore((s) => s.applyPeriodPreset);
+
+  // "all" = 所有学期（默认），或具体课表 id
+  const [scope, setScope] = useState<"all" | string>("all");
+  const effectiveScope =
+    scope === "all" || schedules.some((s) => s.id === scope) ? scope : "all";
+
+  const scopedSchedule = useMemo(
+    () =>
+      effectiveScope === "all"
+        ? undefined
+        : schedules.find((s) => s.id === effectiveScope),
+    [effectiveScope, schedules],
+  );
+
+  const activePresetId = useMemo(() => {
+    if (effectiveScope === "all") {
+      return (
+        periodPresets.find((p) => p.id === defaultPeriodPresetId)?.id ??
+        periodPresets[0]?.id ??
+        ""
+      );
+    }
+    const matched =
+      scopedSchedule?.periodPresetId
+        ? periodPresets.find((p) => p.id === scopedSchedule.periodPresetId)
+        : undefined;
+    return matched?.id ?? defaultPeriodPresetId ?? periodPresets[0]?.id ?? "";
+  }, [defaultPeriodPresetId, effectiveScope, periodPresets, scopedSchedule]);
+
+  const activePreset = useMemo(
+    () => periodPresets.find((p) => p.id === activePresetId) ?? periodPresets[0],
+    [activePresetId, periodPresets],
+  );
+
+  // 二级详情与编辑弹窗
+  const [detailPresetId, setDetailPresetId] = useState<string | null>(null);
+  const detailPreset = useMemo(
+    () => periodPresets.find((p) => p.id === detailPresetId) ?? null,
+    [detailPresetId, periodPresets],
+  );
+  const [draft, setDraft] = useState<Period[]>([]);
+  const [editing, setEditing] = useState(false);
+  const [timeTarget, setTimeTarget] = useState<{
+    index: number;
+    field: "startTime" | "endTime";
+  } | null>(null);
+
+  // 作息方案命名弹窗（新建 / 重命名）
+  const [nameModal, setNameModal] = useState<{
+    mode: "create" | "rename";
+    id?: string;
+  } | null>(null);
+  const [nameInput, setNameInput] = useState("");
+  const [pasteOpen, setPasteOpen] = useState(false);
+
+  const scopeLabel =
+    effectiveScope === "all"
+      ? "所有学期"
+      : (scopedSchedule?.name ?? "当前学期");
+
+  const openDetailSheet = (preset: PeriodPreset, startInEdit = false) => {
+    tapHaptic();
+    setDraft(preset.periods.map((p) => ({ ...p })));
+    setEditing(startInEdit);
+    setTimeTarget(null);
+    setDetailPresetId(preset.id);
+  };
+
+  const handleSelectPreset = (preset: PeriodPreset) => {
+    selectHaptic();
+    const res = applyPeriodPreset(preset.id, effectiveScope);
+    if (res.skipped.length) {
+      prismAlert(
+        "部分课表未应用新作息",
+        `已跳过课程节次超出 ${preset.periods.length} 节的课表：\n${res.skipped.join("\n")}`,
+      );
+    }
+  };
+
+  const openCreatePreset = () => {
+    selectHaptic();
+    setNameInput("");
+    setNameModal({ mode: "create" });
+  };
+
+  const openRenamePreset = (preset: PeriodPreset) => {
+    selectHaptic();
+    setNameInput(preset.name);
+    setNameModal({ mode: "rename", id: preset.id });
+  };
+
+  const submitPresetName = () => {
+    const clean = nameInput.trim();
+    if (!clean || !nameModal) return;
+    if (nameModal.mode === "create") {
+      const basePeriods = activePreset?.periods ?? DEFAULT_PERIODS;
+      const newId = addPeriodPreset(clean, basePeriods);
+      applyPeriodPreset(newId, effectiveScope);
+    } else if (nameModal.id) {
+      renamePeriodPreset(nameModal.id, clean);
+    }
+    setNameModal(null);
+  };
+
+  const confirmDeletePreset = (preset: PeriodPreset) => {
+    prismAlert(
+      "删除作息方案",
+      `确定删除「${preset.name}」？已使用该作息的课表会保留当前节次时间不受影响。`,
+      [
+        { text: "取消", style: "cancel" },
+        {
+          text: "删除",
+          style: "destructive",
+          onPress: () => removePeriodPreset(preset.id),
+        },
+      ],
+    );
+  };
+
+  const handlePickImport = (from: ImportFrom) => {
+    selectHaptic();
+    if (from === "paste") {
+      setPasteOpen(true);
+      return;
+    }
+    void startMediaImport("periods", from, {
+      periodScope: effectiveScope,
+      periodPresetId: activePreset?.id,
+    });
+  };
+
+  const updateDraftField = (
     i: number,
     key: "label" | "startTime" | "endTime",
     value: string,
-  ) =>
+  ) => {
     setDraft((prev) =>
       prev.map((p, j) => (j === i ? { ...p, [key]: value } : p)),
     );
+  };
 
-  /** 在指定索引后插入一节，按相邻时长自动估算时间 */
   const insertAfter = (afterIndex: number) => {
+    selectHaptic();
     setDraft((prev) => {
       const ref = prev[afterIndex];
       const next = prev[afterIndex + 1];
@@ -164,14 +336,14 @@ function PeriodEditor({
     });
   };
 
-  /** 删除任意指定节次并重新连续编号 */
   const removeAt = (index: number) => {
     if (draft.length <= 1) return;
+    selectHaptic();
     setDraft((prev) => buildReindexed(prev.filter((_, i) => i !== index)));
   };
 
-  /** 批量平移全部节次的起止时间（例如学校统一提前/推迟 10 分钟） */
   const shiftAll = (deltaMinutes: number) => {
+    selectHaptic();
     setDraft((prev) =>
       prev.map((p) => {
         const sNorm = normalizeClockInput(p.startTime);
@@ -191,268 +363,724 @@ function PeriodEditor({
     );
   };
 
-  const syncAllSchedules = () => {
-    Alert.alert(
-      "同步作息到全部课表？",
-      "将当前课表的作息时间应用到其余所有课表。若某份课表的课程节次超出当前节数，该课表会自动跳过并提示。",
-      [
-        { text: "取消", style: "cancel" },
-        {
-          text: "同步",
-          onPress: () => {
-            const res = useStore.getState().applyPeriodsToAllSchedules();
-            const lines = [`已同步 ${res.updated} 份课表`];
-            if (res.skipped.length) {
-              lines.push(
-                `跳过 ${res.skipped.length} 份：\n${res.skipped.join("\n")}`,
-              );
-            }
-            Alert.alert("同步结果", lines.join("\n\n"));
-          },
-        },
-      ],
-    );
+  const saveDetailDraft = () => {
+    if (!detailPreset) return;
+    try {
+      const normalized = draft.map((p, idx) => ({
+        ...p,
+        index: idx + 1,
+        label: p.label.trim() || `第${idx + 1}节`,
+        startTime: normalizeClockInput(p.startTime),
+        endTime: normalizeClockInput(p.endTime),
+      }));
+      const res = updatePeriodPreset(detailPreset.id, normalized, effectiveScope);
+      successHaptic();
+      setEditing(false);
+      if (res.skipped.length) {
+        prismAlert(
+          "已保存作息（部分课表跳过）",
+          `已跳过课程节次超出新节数的课表：\n${res.skipped.join("\n")}`,
+        );
+      } else {
+        prismAlert("作息保存成功啦~~~", `已作用于「${scopeLabel}」`, [
+          { text: "好的" },
+        ]);
+      }
+    } catch (error) {
+      prismAlert(
+        "无法保存作息",
+        error instanceof Error ? error.message : "作息时间无效",
+      );
+    }
   };
 
-  const summaryRange =
-    periods.length > 0
-      ? `${periods[0].startTime} – ${periods[periods.length - 1].endTime}`
-      : "未配置";
-
-  const clockKeyboard =
-    Platform.OS === "ios" ? "numbers-and-punctuation" : "default";
-
   return (
-    <View style={{ marginBottom: 14 }}>
-      <GlassContainer radius={24} intensity={42} borderOpacity={0.22}>
-        <View className="px-4 py-4">
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setExpanded((v) => !v)}
-            className="flex-row items-center justify-between"
+    <PrismListGroup header="作息时间表">
+      {/* 学期作用域选择器（默认「所有学期」） */}
+      <View style={styles.scopeWrap}>
+        <Text
+          style={[
+            styles.subSectionLabel,
+            { fontSize: sectionLabelSize, color: colorScheme.onSurfaceVariant },
+          ]}
+        >
+          适用学期
+        </Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.scopeChips}
+        >
+          <PrismChip
+            label="所有学期"
+            size="sm"
+            selected={effectiveScope === "all"}
+            onPress={() => {
+              selectHaptic();
+              setScope("all");
+            }}
+          />
+          {schedules.map((sched) => (
+            <PrismChip
+              key={sched.id}
+              label={sched.name}
+              size="sm"
+              selected={effectiveScope === sched.id}
+              onPress={() => {
+                selectHaptic();
+                setScope(sched.id);
+              }}
+            />
+          ))}
+        </ScrollView>
+      </View>
+
+      {/* 多套命名作息方案 */}
+      {periodPresets.map((preset) => {
+        const isActive = preset.id === activePreset?.id;
+        return (
+          <PrismRow
+            key={preset.id}
+            title={preset.name}
+            subtitle={summarizePeriods(preset.periods)}
+            onPress={() => handleSelectPreset(preset)}
+            trailing={
+              <View style={styles.presetActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`查看或编辑作息 ${preset.name}`}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    openDetailSheet(preset, false);
+                  }}
+                  style={[styles.miniBtn, { backgroundColor: blockFill }]}
+                >
+                  <Ionicons
+                    name="time-outline"
+                    size={14}
+                    color={colorScheme.primary}
+                  />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`重命名作息 ${preset.name}`}
+                  onPress={(e) => {
+                    e.stopPropagation();
+                    openRenamePreset(preset);
+                  }}
+                  style={[styles.miniBtn, { backgroundColor: blockFill }]}
+                >
+                  <Ionicons
+                    name="pencil"
+                    size={14}
+                    color={colorScheme.onSurfaceVariant}
+                  />
+                </Pressable>
+                {periodPresets.length > 1 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`删除作息 ${preset.name}`}
+                    onPress={(e) => {
+                      e.stopPropagation();
+                      confirmDeletePreset(preset);
+                    }}
+                    style={[
+                      styles.miniBtn,
+                      { backgroundColor: rgba(colorScheme.destructive, 0.12) },
+                    ]}
+                  >
+                    <Ionicons
+                      name="trash-outline"
+                      size={14}
+                      color={colorScheme.destructive}
+                    />
+                  </Pressable>
+                ) : null}
+                {isActive ? <SelectionCheck size={19} /> : null}
+              </View>
+            }
+          />
+        );
+      })}
+
+      {/* 快捷操作：打开完整作息窗口 / 新建作息方案 */}
+      <View style={styles.actionButtonsWrap}>
+        <View style={styles.actionRow}>
+          <PrismButton
+            label="查看 / 编辑完整作息表"
+            icon="calendar-number-outline"
+            variant="tonal"
+            size="section"
+            onPress={() => {
+              if (activePreset) openDetailSheet(activePreset, false);
+            }}
+            style={styles.flexOne}
+          />
+          <PrismButton
+            label="新建方案"
+            icon="add"
+            variant="tonal"
+            size="section"
+            onPress={openCreatePreset}
+          />
+        </View>
+
+        {/* 整合进作息模块的「作息表识别导入」 */}
+        <View style={styles.importBlock}>
+          <Text
+            style={[
+              styles.subSectionLabel,
+              { fontSize: sectionLabelSize, color: colorScheme.onSurfaceVariant },
+            ]}
           >
-            <View className="flex-1 pr-2">
-              <Text className="text-[14px] font-bold text-slate-800 dark:text-white">
-                作息时间表
-              </Text>
-              <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                共 {periods.length} 节 · {summaryRange}（点击
-                {expanded ? "收起" : "展开查看 / 编辑"}）
+            识别导入作息表
+          </Text>
+          <View style={styles.importGrid}>
+            {IMPORT_METHODS.map((item) => (
+              <PrismCard
+                key={item.key}
+                radius={AppCorner.md}
+                padding={10}
+                haptic
+                onPress={() => handlePickImport(item.key)}
+                style={styles.importTile}
+                contentStyle={styles.importTileContent}
+              >
+                <Ionicons
+                  name={item.icon}
+                  size={18}
+                  color={colorScheme.primary}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.importTileLabel, { color: colorScheme.onSurface }]}
+                >
+                  {item.label}
+                </Text>
+              </PrismCard>
+            ))}
+          </View>
+        </View>
+      </View>
+
+      {/* 二级窗口：完整作息时间表展示与编辑（含动效与主题时间选择器） */}
+      <PrismSheet
+        fillHeight
+        maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
+        visible={detailPreset !== null}
+        onClose={() => {
+          setDetailPresetId(null);
+          setEditing(false);
+          setTimeTarget(null);
+        }}
+        title={detailPreset ? `${detailPreset.name} · 作息时间表` : "作息时间表"}
+        headerRight={
+          detailPreset ? (
+            <PrismButton
+              label={editing ? "完成" : "编辑"}
+              variant={editing ? "filled" : "tonal"}
+              size="compact"
+              onPress={() => {
+                if (editing) {
+                  saveDetailDraft();
+                } else {
+                  selectHaptic();
+                  setDraft(detailPreset.periods.map((p) => ({ ...p })));
+                  setEditing(true);
+                }
+              }}
+            />
+          ) : undefined
+        }
+      >
+        {detailPreset ? (
+          <View style={styles.detailRoot}>
+            <View
+              style={[
+                styles.detailScopeBanner,
+                { backgroundColor: rgba(colorScheme.primary, 0.1) },
+              ]}
+            >
+              <Ionicons
+                name="layers-outline"
+                size={15}
+                color={colorScheme.primary}
+              />
+              <Text
+                style={[styles.detailScopeText, { color: colorScheme.primary }]}
+              >
+                当前作用域：{scopeLabel} · 共{" "}
+                {(editing ? draft : detailPreset.periods).length} 节
               </Text>
             </View>
-            <Ionicons
-              name={expanded ? "chevron-up" : "chevron-down"}
-              size={16}
-              color="#94A3B8"
-            />
-          </Pressable>
 
-          {expanded ? (
-            <View className="mt-3">
-              <Text className="mb-3 text-xs leading-4 text-slate-500 dark:text-slate-400">
-                修改后课表、助手、小组件与上课提醒同步更新；单独设置了精确时间的调课会保留该时间。
-              </Text>
-
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.detailScrollContent}
+            >
               {editing ? (
-                <View className="mb-3 gap-2.5">
-                  <View>
-                    <Text className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      一键套用常见作息模板
-                    </Text>
-                    <View className="flex-row flex-wrap gap-1.5">
-                      {PERIOD_PRESETS.map((preset) => (
-                        <Pressable
-                          key={preset.label}
-                          onPress={() =>
-                            setDraft(preset.periods.map((p) => ({ ...p })))
-                          }
-                          className="rounded-lg border border-slate-300/35 bg-white/30 px-2.5 py-1.5 dark:border-white/10 dark:bg-white/[0.06]"
-                        >
-                          <Text className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                            {preset.label}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
-                  </View>
+                <Animated.View
+                  entering={reducedMotion ? undefined : FadeIn.duration(180)}
+                  style={styles.editToolsBox}
+                >
+                  <Text
+                    style={[
+                      styles.toolLabel,
+                      { fontSize: hintSize, color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    一键套用高校模板
+                  </Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.scopeChips}
+                  >
+                    {BUILTIN_PERIOD_TEMPLATES.map((preset) => (
+                      <PrismChip
+                        key={preset.label}
+                        size="sm"
+                        label={preset.label}
+                        onPress={() => {
+                          selectHaptic();
+                          setDraft(preset.periods.map((p) => ({ ...p })));
+                        }}
+                      />
+                    ))}
+                  </ScrollView>
 
-                  <View>
-                    <Text className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                      整表时间快速平移
-                    </Text>
-                    <View className="flex-row flex-wrap gap-1.5">
-                      {[-30, -10, -5, 5, 10, 30].map((delta) => (
-                        <Pressable
-                          key={delta}
-                          onPress={() => shiftAll(delta)}
-                          className="rounded-lg bg-sky-500/12 px-2.5 py-1.5"
-                        >
-                          <Text className="text-[10.5px] font-semibold text-sky-700 dark:text-sky-300">
-                            {delta > 0 ? `+${delta}分` : `${delta}分`}
-                          </Text>
-                        </Pressable>
-                      ))}
-                    </View>
+                  <Text
+                    style={[
+                      styles.toolLabel,
+                      {
+                        marginTop: 10,
+                        fontSize: hintSize,
+                        color: colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    整表时间快速平移
+                  </Text>
+                  <View style={styles.shiftWrap}>
+                    {[-30, -10, -5, 5, 10, 30].map((delta) => (
+                      <PrismChip
+                        key={delta}
+                        size="sm"
+                        label={`${delta > 0 ? "+" : ""}${delta}分`}
+                        onPress={() => shiftAll(delta)}
+                      />
+                    ))}
                   </View>
-                </View>
+                </Animated.View>
               ) : null}
 
-              {(editing ? draft : periods).map((p, i) => (
-                <View
+              {(editing ? draft : detailPreset.periods).map((p, i) => (
+                <Animated.View
                   key={`${p.index}-${i}`}
-                  className="mb-2 flex-row items-center gap-1.5"
+                  layout={
+                    reducedMotion
+                      ? undefined
+                      : LinearTransition.springify().damping(18).stiffness(220)
+                  }
+                  style={[styles.periodRowCard, { backgroundColor: insetFill }]}
                 >
-                  <Text className="w-5 text-center text-xs font-semibold text-slate-400">
-                    {p.index}
-                  </Text>
+                  <View
+                    style={[
+                      styles.periodIndexBadge,
+                      { backgroundColor: rgba(colorScheme.primary, 0.14) },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.periodIndexText,
+                        { color: colorScheme.primary },
+                      ]}
+                    >
+                      {p.index}
+                    </Text>
+                  </View>
+
                   {editing ? (
-                    <>
-                      <TextInput
+                    <View style={styles.periodEditRow}>
+                      <PrismTextField
+                        compact
                         accessibilityLabel={`第${p.index}节名称`}
                         value={p.label}
-                        onChangeText={(v) => update(i, "label", v)}
-                        className="flex-1 rounded-xl border border-slate-300/30 bg-white/40 px-2 py-2 text-xs text-slate-800 dark:border-white/10 dark:bg-white/[0.06] dark:text-white"
+                        onChangeText={(v) => updateDraftField(i, "label", v)}
+                        style={styles.periodLabelField}
                       />
-                      <TextInput
-                        accessibilityLabel={`第${p.index}节开始时间`}
-                        value={p.startTime}
-                        onChangeText={(v) => update(i, "startTime", v)}
-                        placeholder="08:00"
-                        placeholderTextColor="#94A3B8"
-                        keyboardType={clockKeyboard}
-                        maxLength={5}
-                        className="w-[66px] rounded-xl border border-slate-300/30 bg-white/40 px-1.5 py-2 text-center text-xs text-slate-800 dark:border-white/10 dark:bg-white/[0.06] dark:text-white"
-                      />
-                      <TextInput
-                        accessibilityLabel={`第${p.index}节结束时间`}
-                        value={p.endTime}
-                        onChangeText={(v) => update(i, "endTime", v)}
-                        placeholder="08:45"
-                        placeholderTextColor="#94A3B8"
-                        keyboardType={clockKeyboard}
-                        maxLength={5}
-                        className="w-[66px] rounded-xl border border-slate-300/30 bg-white/40 px-1.5 py-2 text-center text-xs text-slate-800 dark:border-white/10 dark:bg-white/[0.06] dark:text-white"
-                      />
+
                       <Pressable
-                        accessibilityLabel={`在第${p.index}节后插入一节`}
-                        hitSlop={4}
-                        onPress={() => insertAfter(i)}
-                        className="h-7 w-7 items-center justify-center rounded-full bg-sky-500/15"
+                        accessibilityRole="button"
+                        accessibilityLabel={`选择第${p.index}节开始时间`}
+                        onPress={() => {
+                          selectHaptic();
+                          setTimeTarget({ index: i, field: "startTime" });
+                        }}
+                        style={[
+                          styles.timePillBtn,
+                          { backgroundColor: blockFill },
+                        ]}
                       >
-                        <Ionicons name="add" size={14} color="#38BDF8" />
+                        <Text
+                          style={[
+                            styles.timePillText,
+                            { color: colorScheme.primary },
+                          ]}
+                        >
+                          {p.startTime}
+                        </Text>
                       </Pressable>
+
+                      <Text style={{ color: colorScheme.onSurfaceVariant }}>
+                        –
+                      </Text>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`选择第${p.index}节结束时间`}
+                        onPress={() => {
+                          selectHaptic();
+                          setTimeTarget({ index: i, field: "endTime" });
+                        }}
+                        style={[
+                          styles.timePillBtn,
+                          { backgroundColor: blockFill },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.timePillText,
+                            { color: colorScheme.primary },
+                          ]}
+                        >
+                          {p.endTime}
+                        </Text>
+                      </Pressable>
+
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`在第${p.index}节后插入一节`}
+                        onPress={() => insertAfter(i)}
+                        style={[styles.miniBtn, { backgroundColor: blockFill }]}
+                      >
+                        <Ionicons
+                          name="add"
+                          size={15}
+                          color={colorScheme.primary}
+                        />
+                      </Pressable>
+
                       {draft.length > 1 ? (
                         <Pressable
+                          accessibilityRole="button"
                           accessibilityLabel={`删除第${p.index}节`}
-                          hitSlop={4}
                           onPress={() => removeAt(i)}
-                          className="h-7 w-7 items-center justify-center rounded-full bg-rose-500/12"
+                          style={[
+                            styles.miniBtn,
+                            { backgroundColor: rgba(colorScheme.destructive, 0.12) },
+                          ]}
                         >
-                          <Ionicons name="trash-outline" size={12} color="#F43F5E" />
+                          <Ionicons
+                            name="trash-outline"
+                            size={14}
+                            color={colorScheme.destructive}
+                          />
                         </Pressable>
                       ) : null}
-                    </>
+                    </View>
                   ) : (
-                    <View className="flex-1 flex-row items-center justify-between rounded-xl bg-white/20 px-3 py-2 dark:bg-white/[0.04]">
-                      <Text className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => {
+                        selectHaptic();
+                        setDraft(detailPreset.periods.map((item) => ({ ...item })));
+                        setEditing(true);
+                      }}
+                      style={styles.periodViewRow}
+                    >
+                      <Text
+                        style={[
+                          styles.periodViewLabel,
+                          { color: colorScheme.onSurface },
+                        ]}
+                      >
                         {p.label}
                       </Text>
-                      <Text className="text-xs text-slate-500 dark:text-slate-400">
-                        {p.startTime} – {p.endTime}
-                      </Text>
-                    </View>
+                      <View style={styles.periodViewRight}>
+                        <Text
+                          style={[
+                            styles.periodViewTime,
+                            { color: colorScheme.primary },
+                          ]}
+                        >
+                          {p.startTime} – {p.endTime}
+                        </Text>
+                        <Ionicons
+                          name="create-outline"
+                          size={14}
+                          color={colorScheme.onSurfaceVariant}
+                        />
+                      </View>
+                    </Pressable>
                   )}
-                </View>
+                </Animated.View>
               ))}
 
               {editing ? (
-                <View className="mb-3 flex-row gap-4">
-                  <Pressable onPress={() => insertAfter(draft.length - 1)}>
-                    <Text className="py-2 text-xs font-semibold text-sky-600 dark:text-sky-300">
-                      + 末尾添加节次（自动顺延）
-                    </Text>
-                  </Pressable>
-                </View>
+                <PrismButton
+                  label="末尾添加节次（自动顺延）"
+                  icon="add-circle-outline"
+                  variant="tonal"
+                  size="section"
+                  fullWidth
+                  onPress={() => insertAfter(draft.length - 1)}
+                />
               ) : null}
+            </ScrollView>
 
-              <View className="mt-1 flex-row flex-wrap gap-2.5">
-                <Pressable
-                  onPress={() => {
-                    if (!editing) {
-                      setEditing(true);
-                      return;
-                    }
-                    try {
-                      if (useStore.getState().activeScheduleId !== scheduleId) {
-                        throw new Error("课表已切换，请重新编辑");
-                      }
-                      const normalized = draft.map((p, idx) => ({
-                        ...p,
-                        index: idx + 1,
-                        label: p.label.trim() || `第${idx + 1}节`,
-                        startTime: normalizeClockInput(p.startTime),
-                        endTime: normalizeClockInput(p.endTime),
-                      }));
-                      useStore.getState().setPeriods(normalized);
-                      setEditing(false);
-                      Alert.alert("作息已保存");
-                    } catch (error) {
-                      Alert.alert(
-                        "无法保存作息",
-                        error instanceof Error ? error.message : "作息时间无效",
-                      );
-                    }
-                  }}
-                  className="rounded-xl bg-sky-500/20 px-3.5 py-2.5"
-                >
-                  <Text className="text-xs font-bold text-sky-700 dark:text-sky-300">
-                    {editing ? "保存作息" : "编辑作息"}
-                  </Text>
-                </Pressable>
-                {editing ? (
-                  <Pressable
+            <View style={styles.detailFooter}>
+              {editing ? (
+                <View style={styles.actionRow}>
+                  <PrismButton
+                    label="取消"
+                    variant="tonal"
+                    size="md"
                     onPress={() => {
-                      setDraft(periods.map((p) => ({ ...p })));
+                      setDraft(detailPreset.periods.map((p) => ({ ...p })));
                       setEditing(false);
                     }}
-                    className="px-3 py-2.5"
-                  >
-                    <Text className="text-xs text-slate-500 dark:text-slate-400">
-                      取消
-                    </Text>
-                  </Pressable>
-                ) : (
-                  <>
-                    <Pressable
-                      onPress={() =>
-                        router.push({
-                          pathname: "/import",
-                          params: { focus: "periods" },
-                        })
-                      }
-                      className="rounded-xl bg-violet-500/18 px-3.5 py-2.5"
-                    >
-                      <Text className="text-xs font-bold text-violet-700 dark:text-violet-300">
-                        导入作息表
-                      </Text>
-                    </Pressable>
-                    {schedulesCount > 1 ? (
-                      <Pressable
-                        onPress={syncAllSchedules}
-                        className="rounded-xl bg-slate-400/15 px-3.5 py-2.5"
-                      >
-                        <Text className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                          同步到全部课表
-                        </Text>
-                      </Pressable>
-                    ) : null}
-                  </>
-                )}
-              </View>
+                    style={styles.flexOne}
+                  />
+                  <PrismButton
+                    label="保存并应用"
+                    variant="filled"
+                    size="md"
+                    onPress={saveDetailDraft}
+                    style={styles.flexOne}
+                  />
+                </View>
+              ) : (
+                <PrismButton
+                  label="编辑作息节次"
+                  icon="create-outline"
+                  variant="filled"
+                  size="md"
+                  fullWidth
+                  onPress={() => {
+                    selectHaptic();
+                    setDraft(detailPreset.periods.map((p) => ({ ...p })));
+                    setEditing(true);
+                  }}
+                />
+              )}
             </View>
-          ) : null}
-        </View>
-      </GlassContainer>
-    </View>
+          </View>
+        ) : null}
+      </PrismSheet>
+
+      {/* 主题同款时间选择器 */}
+      <PrismTimePickerSheet
+        visible={timeTarget !== null}
+        title={
+          timeTarget
+            ? `第 ${draft[timeTarget.index]?.index ?? timeTarget.index + 1} 节${timeTarget.field === "startTime" ? "开始时间" : "结束时间"}`
+            : "选择时间"
+        }
+        value={
+          timeTarget
+            ? (draft[timeTarget.index]?.[timeTarget.field] ?? "08:00")
+            : "08:00"
+        }
+        onConfirm={(clock) => {
+          if (timeTarget) {
+            updateDraftField(timeTarget.index, timeTarget.field, clock);
+          }
+        }}
+        onClose={() => setTimeTarget(null)}
+      />
+
+      {/* 新建 / 重命名作息方案弹窗 */}
+      <PeriodPresetNameSheet
+        visible={nameModal !== null}
+        mode={nameModal?.mode ?? "create"}
+        value={nameInput}
+        onChangeText={setNameInput}
+        onSubmit={submitPresetName}
+        onClose={() => setNameModal(null)}
+      />
+
+      {pasteOpen ? (
+        <PasteImportModal
+          visible
+          kind="periods"
+          onClose={() => setPasteOpen(false)}
+          onSubmit={(text) => {
+            setPasteOpen(false);
+            void runTextImportTask("periods", text, {
+              sourceLabel: "粘贴文本",
+              periodScope: effectiveScope,
+              periodPresetId: activePreset?.id,
+            });
+          }}
+        />
+      ) : null}
+    </PrismListGroup>
   );
 }
+
+const styles = StyleSheet.create({
+  scopeWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 10,
+    gap: 8,
+  },
+  subSectionLabel: {
+    fontWeight: "600",
+  },
+  scopeChips: {
+    gap: 6,
+  },
+  presetActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  miniBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: AppCorner.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  actionButtonsWrap: {
+    padding: 16,
+    gap: 14,
+  },
+  actionRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  importBlock: {
+    gap: 8,
+  },
+  importGrid: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  importTile: {
+    flex: 1,
+  },
+  importTileContent: {
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  importTileLabel: {
+    marginTop: 5,
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  detailRoot: {
+    flex: 1,
+    paddingHorizontal: 16,
+  },
+  detailScopeBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: AppCorner.md,
+    marginBottom: 10,
+  },
+  detailScopeText: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  detailScrollContent: {
+    gap: 8,
+    paddingBottom: 14,
+  },
+  editToolsBox: {
+    marginBottom: 4,
+  },
+  toolLabel: {
+    fontWeight: "600",
+    marginBottom: 6,
+  },
+  shiftWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  periodRowCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+  },
+  periodIndexBadge: {
+    width: 26,
+    height: 26,
+    borderRadius: AppCorner.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  periodIndexText: {
+    fontSize: 12,
+    fontWeight: "800",
+  },
+  periodEditRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  periodLabelField: {
+    flex: 1,
+    minWidth: 60,
+  },
+  timePillBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: AppCorner.sm,
+  },
+  timePillText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  periodViewRow: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 4,
+  },
+  periodViewLabel: {
+    fontSize: 13.5,
+    fontWeight: "600",
+  },
+  periodViewRight: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  periodViewTime: {
+    fontSize: 13,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  detailFooter: {
+    paddingTop: 10,
+    paddingBottom: 6,
+  },
+});

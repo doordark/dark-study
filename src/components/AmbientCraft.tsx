@@ -1,10 +1,13 @@
-import { LinearGradient } from "expo-linear-gradient";
-import { useColorScheme } from "nativewind";
+import { EasterEggGlassModal } from "@/components/prism/EasterEggGlassModal";
+import { PrismButton } from "@/components/prism/PrismButton";
+import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
+import { useAnimationActive } from "@/hooks/useAnimationActive";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  Modal,
+  AppState,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -21,7 +24,6 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, {
   Circle,
   Defs,
@@ -94,20 +96,8 @@ function CraftButton({
   accent?: boolean;
   disabled?: boolean;
 }) {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      style={[
-        s.button,
-        accent && s.buttonAccent,
-        disabled && s.buttonDisabled,
-      ]}
-    >
-      <Text style={[s.buttonText, accent && s.buttonAccentText]}>{label}</Text>
-    </Pressable>
-  );
+  return <PrismButton label={label} onPress={onPress} variant={accent ? "filled" : "tonal"}
+    size="compact" style={{ minHeight: 44, justifyContent: "center" }} disabled={disabled} haptic={false} fullWidth />;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -116,7 +106,10 @@ function CraftButton({
 
 function MusicBoxCraft({ version }: { version?: string }) {
   const reducedMotion = useReducedMotion();
+  const { colorScheme, isDark } = usePrismTheme();
+  const keyFill = usePrismNestedFill("inset");
   const sfxOn = useSoundEffects((state) => state.on);
+  const s = useCraftStyles();
   const svgUid = useId().replace(/[^\w-]/g, "");
 
   const [activeNote, setActiveNote] = useState<number | null>(null);
@@ -139,6 +132,13 @@ function MusicBoxCraft({ version }: { version?: string }) {
     setPlayingMode(null);
     setActiveNote(null);
   }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active" && timerRef.current != null) stopPlayback();
+    });
+    return () => subscription.remove();
+  }, [stopPlayback]);
 
   useEffect(() => {
     if (playingMode && !reducedMotion) {
@@ -255,7 +255,7 @@ function MusicBoxCraft({ version }: { version?: string }) {
                   stopColor={activeMeta ? activeMeta.color : "#F7D48D"}
                   stopOpacity={activeMeta ? 0.52 : 0.24}
                 />
-                <Stop offset="100%" stopColor="#101F35" stopOpacity={0} />
+                <Stop offset="100%" stopColor="transparent" stopOpacity={0} />
               </RadialGradient>
             </Defs>
             <Circle cx={66} cy={66} r={60} fill={`url(#mb-glow-${svgUid})`} />
@@ -263,7 +263,7 @@ function MusicBoxCraft({ version }: { version?: string }) {
               cx={66}
               cy={66}
               r={46}
-              fill="#152943"
+              fill={colorScheme.surfaceContainer}
               stroke="#C9A86B"
               strokeWidth={1.6}
               strokeDasharray="4 4"
@@ -293,7 +293,7 @@ function MusicBoxCraft({ version }: { version?: string }) {
               );
             })}
             <Circle cx={66} cy={66} r={10} fill="#E9CFA0" />
-            <Circle cx={66} cy={66} r={4.5} fill="#162944" />
+            <Circle cx={66} cy={66} r={4.5} fill={colorScheme.surfaceContainerHigh} />
           </Svg>
         </Animated.View>
         <Text style={s.stageCaption}>
@@ -318,13 +318,13 @@ function MusicBoxCraft({ version }: { version?: string }) {
               style={[
                 s.chimeKey,
                 {
-                  borderColor: lit ? n.color : "rgba(186,230,253,0.22)",
-                  backgroundColor: lit ? n.glow : "rgba(22,40,66,0.9)",
+                  borderColor: lit ? n.color : rgba(colorScheme.onSurface, 0.14),
+                  backgroundColor: lit ? rgba(n.color, isDark ? 0.32 : 0.45) : keyFill,
                 },
               ]}
             >
               <View style={[s.keyGem, { backgroundColor: n.color }]} />
-              <Text style={[s.keyNum, lit && { color: "#FFFFFF" }]}>
+              <Text style={s.keyNum}>
                 {n.numeral}
               </Text>
               <Text style={s.keySolfege}>{n.solfege}</Text>
@@ -428,7 +428,10 @@ function MusicBoxCraft({ version }: { version?: string }) {
 /* -------------------------------------------------------------------------- */
 
 function LanternCraft() {
+  const foreground = useAnimationActive();
+  const { colorScheme, isDark } = usePrismTheme();
   const reducedMotion = useReducedMotion();
+  const s = useCraftStyles();
   const svgUid = useId().replace(/[^\w-]/g, "");
 
   const [fireflies, setFireflies] = useState<FireflyOrb[]>(() =>
@@ -458,6 +461,7 @@ function LanternCraft() {
       haloScale.set(withTiming(1, { duration: 280 }));
       return;
     }
+    if (!foreground) return;
     const id = setInterval(() => {
       const nextMs = Date.now() - breathStartRef.current;
       setElapsedMs(nextMs);
@@ -478,7 +482,7 @@ function LanternCraft() {
       }
     }, 100);
     return () => clearInterval(id);
-  }, [breathing, reducedMotion, haloScale]);
+  }, [breathing, foreground, reducedMotion, haloScale]);
 
   useEffect(
     () => () => {
@@ -575,16 +579,7 @@ function LanternCraft() {
 
       {/* Interactive glowing jar */}
       <View style={s.jarWrap}>
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            s.jarHalo,
-            {
-              opacity: 0.16 + warmth * 0.34,
-            },
-            haloStyle,
-          ]}
-        />
+        <Animated.View style={haloStyle}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`萤火罐，当前 ${fireflies.length} 颗萤火，轻点可收集新的微光`}
@@ -599,11 +594,11 @@ function LanternCraft() {
                   stopColor="#FDE68A"
                   stopOpacity={0.14 + warmth * 0.36}
                 />
-                <Stop offset="100%" stopColor="#12233B" stopOpacity={0} />
+                <Stop offset="100%" stopColor="transparent" stopOpacity={0} />
               </RadialGradient>
               <SvgLinearGradient id={`jar-glass-${svgUid}`} x1="0" y1="0" x2="1" y2="1">
-                <Stop offset="0%" stopColor="#E0F2FE" stopOpacity={0.22} />
-                <Stop offset="50%" stopColor="#94A3B8" stopOpacity={0.06} />
+                <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={isDark ? 0.19 : 0.64} />
+                <Stop offset="50%" stopColor={colorScheme.primary} stopOpacity={0.07} />
                 <Stop offset="100%" stopColor="#FDE68A" stopOpacity={0.14} />
               </SvgLinearGradient>
             </Defs>
@@ -629,14 +624,14 @@ function LanternCraft() {
               height={11}
               rx={5.5}
               fill="rgba(226,232,240,0.22)"
-              stroke="rgba(226,232,240,0.52)"
+              stroke={rgba(colorScheme.primary, 0.35)}
               strokeWidth={1.3}
             />
             {/* Jar silhouette */}
             <Path
               d="M 68 43 Q 66 56 48 70 Q 38 80 38 102 L 38 164 Q 38 190 66 190 L 134 190 Q 162 190 162 164 L 162 102 Q 162 80 152 70 Q 134 56 132 43 Z"
               fill={`url(#jar-glass-${svgUid})`}
-              stroke="rgba(203,213,225,0.45)"
+              stroke={rgba(colorScheme.primary, isDark ? 0.56 : 0.42)}
               strokeWidth={1.6}
             />
             {/* Specular highlight */}
@@ -678,6 +673,7 @@ function LanternCraft() {
             </Svg>
           </Animated.View>
         </Pressable>
+        </Animated.View>
 
         <Text accessibilityLiveRegion="polite" style={s.stageCaption}>
           {breathing
@@ -725,6 +721,8 @@ function FortuneCraft({
   termCount?: number;
 }) {
   const reducedMotion = useReducedMotion();
+  const { colorScheme } = usePrismTheme();
+  const s = useCraftStyles();
   const svgUid = useId().replace(/[^\w-]/g, "");
 
   const [shakes, setShakes] = useState(0);
@@ -871,7 +869,7 @@ function FortuneCraft({
                 <Defs>
                   <RadialGradient id={`ast-glow-${svgUid}`} cx="50%" cy="46%" r="48%">
                     <Stop offset="0%" stopColor="#F7D48D" stopOpacity={0.28} />
-                    <Stop offset="100%" stopColor="#101F35" stopOpacity={0} />
+                    <Stop offset="100%" stopColor="transparent" stopOpacity={0} />
                   </RadialGradient>
                 </Defs>
                 {/* Astrolabe halo behind bamboo cylinder */}
@@ -928,7 +926,7 @@ function FortuneCraft({
                 {/* Bamboo cylinder body */}
                 <Path
                   d="M 64 76 L 70 154 Q 71 162 98 162 Q 125 162 126 154 L 132 76 Z"
-                  fill="#7C563B"
+                  fill={rgba(colorScheme.primary, 0.34)}
                   stroke="#C9A86B"
                   strokeWidth={1.5}
                 />
@@ -937,7 +935,7 @@ function FortuneCraft({
                   cy={76}
                   rx={34}
                   ry={9}
-                  fill="#5A3D29"
+                  fill={colorScheme.surfaceContainerHighest}
                   stroke="#E5C98E"
                   strokeWidth={1.4}
                 />
@@ -999,10 +997,6 @@ export function AmbientCraftModal({
   context,
   onClose,
 }: AmbientCraftModalProps) {
-  const insets = useSafeAreaInsets();
-  const { colorScheme } = useColorScheme();
-  const isDark = colorScheme !== "light";
-
   if (!visible) return null;
 
   const handleClose = () => {
@@ -1012,427 +1006,305 @@ export function AmbientCraftModal({
   };
 
   return (
-    <Modal
-      visible
-      transparent
-      animationType="fade"
-      onRequestClose={handleClose}
-      statusBarTranslucent
-    >
-      <View
-        style={[
-          s.backdrop,
-          {
-            backgroundColor: isDark
-              ? "rgba(3,10,24,0.88)"
-              : "rgba(15,23,42,0.74)",
-            paddingTop: insets.top + 12,
-            paddingBottom: insets.bottom + 12,
-          },
-        ]}
-      >
-        <View
-          style={[
-            s.panel,
-            {
-              borderColor: isDark ? "#34516B" : "#4A6A88",
-            },
-          ]}
-        >
-          <LinearGradient
-            colors={
-              isDark
-                ? ["#12243E", "#0E1C31", "#0C182B"]
-                : ["#193152", "#142742", "#101F35"]
-            }
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={StyleSheet.absoluteFill}
-          />
-          <View style={s.closeBar}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="关闭并返回"
-              onPress={handleClose}
-              style={s.closeBtn}
-            >
-              <Text style={s.closeText}>×</Text>
-            </Pressable>
-          </View>
-          <ScrollView
-            contentContainerStyle={s.content}
-            showsVerticalScrollIndicator={false}
-          >
-            {kind === "musicbox" ? (
-              <MusicBoxCraft version={context?.version} />
-            ) : kind === "lantern" ? (
-              <LanternCraft />
-            ) : (
-              <FortuneCraft
-                earnedCredits={context?.earnedCredits}
-                termCount={context?.termCount}
-              />
-            )}
-            <CraftButton label="收好这份心意，返回" onPress={handleClose} />
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    <EasterEggGlassModal onClose={handleClose} footerLabel="收好这份心意，返回">
+      {kind === "musicbox" ? (
+        <MusicBoxCraft version={context?.version} />
+      ) : kind === "lantern" ? (
+        <LanternCraft />
+      ) : (
+        <FortuneCraft earnedCredits={context?.earnedCredits} termCount={context?.termCount} />
+      )}
+    </EasterEggGlassModal>
   );
 }
 
-const s = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    justifyContent: "center",
-    paddingHorizontal: 18,
-  },
-  panel: {
-    width: "100%",
-    maxWidth: 420,
-    maxHeight: "100%",
-    alignSelf: "center",
-    borderRadius: 30,
-    backgroundColor: "#101F35",
-    borderWidth: 1,
-    overflow: "hidden",
-  },
-  closeBar: {
-    alignItems: "flex-end",
-    paddingRight: 8,
-    paddingTop: 4,
-  },
-  closeBtn: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  closeText: {
-    color: "#B9CDDD",
-    fontSize: 28,
-  },
-  content: {
-    paddingHorizontal: 22,
-    paddingBottom: 24,
-    gap: 15,
-  },
-  eyebrow: {
-    color: "#90BBCC",
-    fontSize: 10,
-    letterSpacing: 1.5,
-    textAlign: "center",
-  },
-  title: {
-    color: "#F8EDCE",
-    fontSize: 24,
-    fontWeight: "800",
-    textAlign: "center",
-  },
-  body: {
-    color: "#B9CDDD",
-    fontSize: 12.5,
-    lineHeight: 21,
-    textAlign: "center",
-  },
-  stageBox: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 4,
-  },
-  stageCaption: {
-    color: "#D9E7F2",
-    fontSize: 11.5,
-    textAlign: "center",
-  },
-  keysRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 6,
-  },
-  chimeKey: {
-    flex: 1,
-    minHeight: 68,
-    borderRadius: 14,
-    borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 8,
-    gap: 4,
-  },
-  keyGem: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-  },
-  keyNum: {
-    color: "#E2E8F0",
-    fontSize: 14,
-    fontWeight: "800",
-  },
-  keySolfege: {
-    color: "#94A3B8",
-    fontSize: 9.5,
-    fontWeight: "600",
-  },
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "center",
-    gap: 8,
-  },
-  chip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(148,163,184,0.3)",
-    backgroundColor: "rgba(255,255,255,0.06)",
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  chipActive: {
-    borderColor: "#F7D48D",
-    backgroundColor: "rgba(247,212,141,0.18)",
-  },
-  chipText: {
-    color: "#CBD5E1",
-    fontSize: 11.5,
-    fontWeight: "600",
-  },
-  chipTextActive: {
-    color: "#FDE68A",
-  },
-  tapeBox: {
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "rgba(186,230,253,0.16)",
-    backgroundColor: "rgba(255,255,255,0.04)",
-    padding: 12,
-    gap: 10,
-  },
-  tapeHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  tapeLabel: {
-    color: "#9BB4C9",
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  tapeClear: {
-    color: "#7DD3FC",
-    fontSize: 11,
-    fontWeight: "600",
-  },
-  tapeSlots: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    gap: 6,
-  },
-  tapeDot: {
-    flex: 1,
-    height: 28,
-    borderRadius: 9,
-    borderWidth: 1,
-    borderColor: "rgba(148,163,184,0.25)",
-    backgroundColor: "rgba(15,23,42,0.45)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tapeDotText: {
-    color: "#0F172A",
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  tapeDotEmptyText: {
-    color: "#64748B",
-    fontWeight: "600",
-  },
-  muteNote: {
-    color: "#8FA8BF",
-    fontSize: 10.5,
-    textAlign: "center",
-  },
-  jarWrap: {
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 4,
-  },
-  jarHalo: {
-    position: "absolute",
-    width: 196,
-    height: 196,
-    borderRadius: 98,
-    backgroundColor: "#FDE68A",
-  },
-  jarTouch: {
-    width: 200,
-    height: 210,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  jarOrbsLayer: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    width: 200,
-    height: 210,
-  },
-  tubeTouch: {
-    width: 196,
-    height: 176,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  actionHalf: {
-    flex: 1,
-  },
-  button: {
-    minHeight: 44,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    backgroundColor: "#243B53",
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "#43607A",
-  },
-  buttonAccent: {
-    backgroundColor: "#35536F",
-    borderColor: "#E5C687",
-  },
-  buttonDisabled: {
-    opacity: 0.45,
-  },
-  buttonText: {
-    color: "#E0EDEE",
-    fontSize: 12.5,
-    fontWeight: "600",
-    textAlign: "center",
-  },
-  buttonAccentText: {
-    color: "#FDECC8",
-    fontWeight: "700",
-  },
-  paperCard: {
-    backgroundColor: "#F3E7C9",
-    borderRadius: 16,
-    padding: 16,
-    gap: 6,
-  },
-  paperEyebrow: {
-    color: "#8C6F47",
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  paperBody: {
-    color: "#3F4942",
-    fontSize: 13,
-    lineHeight: 22,
-  },
-  fortunePaper: {
-    backgroundColor: "#F5EAD0",
-    borderRadius: 18,
-    padding: 18,
-    gap: 12,
-  },
-  fortuneTopRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  fortuneMeta: {
-    color: "#7B6649",
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 1,
-  },
-  tierPill: {
-    borderRadius: 999,
-    backgroundColor: "rgba(180,83,9,0.14)",
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-  },
-  tierText: {
-    color: "#9A3412",
-    fontSize: 11,
-    fontWeight: "800",
-  },
-  fortuneTitle: {
-    color: "#22384F",
-    fontSize: 22,
-    fontWeight: "800",
-    letterSpacing: 2,
-    textAlign: "center",
-  },
-  fortuneRule: {
-    borderTopWidth: 1,
-    borderColor: "#C7B797",
-    borderStyle: "dashed",
-  },
-  fortunePoem: {
-    color: "#3A443D",
-    fontSize: 14,
-    lineHeight: 25,
-    textAlign: "center",
-    fontWeight: "600",
-  },
-  fortuneAdvice: {
-    gap: 5,
-    paddingTop: 2,
-  },
-  adviceLine: {
-    color: "#52564D",
-    fontSize: 12,
-    lineHeight: 19,
-  },
-  adviceTagGood: {
-    color: "#15803D",
-    fontWeight: "800",
-  },
-  adviceTagWarn: {
-    color: "#B45309",
-    fontWeight: "800",
-  },
-  adviceTagToken: {
-    color: "#0369A1",
-    fontWeight: "800",
-  },
-  fortuneFooterRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  whisperText: {
-    flex: 1,
-    color: "#6C5F49",
-    fontSize: 11.5,
-    lineHeight: 18,
-  },
-  waxSeal: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    borderWidth: 2,
-    borderColor: "#B4453C",
-    backgroundColor: "rgba(180,69,60,0.12)",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 4,
-  },
-  waxSealText: {
-    color: "#A83B32",
-    fontSize: 11,
-    fontWeight: "800",
-    lineHeight: 14,
-    textAlign: "center",
-  },
-});
+function useCraftStyles() {
+  const { colorScheme: theme, isDark } = usePrismTheme();
+  const paper = isDark ? rgba(theme.surfaceContainerHighest, 0.88) : rgba("#FFF5DC", 0.84);
+  const edge = rgba(theme.onSurface, 0.13);
+  return useMemo(() => StyleSheet.create({
+    eyebrow: {
+      color: theme.primary,
+      fontSize: 10,
+      letterSpacing: 1.5,
+      textAlign: "center",
+    },
+    title: {
+      color: theme.onSurface,
+      fontSize: 24,
+      fontWeight: "800",
+      textAlign: "center",
+    },
+    body: {
+      color: theme.onSurfaceVariant,
+      fontSize: 12.5,
+      lineHeight: 21,
+      textAlign: "center",
+    },
+    stageBox: {
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      paddingVertical: 4,
+    },
+    stageCaption: {
+      color: theme.onSurfaceVariant,
+      fontSize: 11.5,
+      textAlign: "center",
+    },
+    keysRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 6,
+    },
+    chimeKey: {
+      flex: 1,
+      minHeight: 68,
+      borderRadius: 14,
+      borderWidth: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingVertical: 8,
+      gap: 4,
+    },
+    keyGem: {
+      width: 7,
+      height: 7,
+      borderRadius: 4,
+    },
+    keyNum: {
+      color: theme.onSurface,
+      fontSize: 14,
+      fontWeight: "800",
+    },
+    keySolfege: {
+      color: theme.onSurfaceVariant,
+      fontSize: 9.5,
+      fontWeight: "600",
+    },
+    chipRow: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      justifyContent: "center",
+      gap: 8,
+    },
+    chip: {
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: edge,
+      backgroundColor: rgba(theme.onSurface, 0.06),
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    chipActive: {
+      borderColor: theme.primary,
+      backgroundColor: rgba(theme.primary, 0.16),
+    },
+    chipText: {
+      color: theme.onSurfaceVariant,
+      fontSize: 11.5,
+      fontWeight: "600",
+    },
+    chipTextActive: {
+      color: theme.primary,
+    },
+    tapeBox: {
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: edge,
+      backgroundColor: rgba(theme.surfaceBright, 0.42),
+      padding: 12,
+      gap: 10,
+    },
+    tapeHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    tapeLabel: {
+      color: theme.onSurfaceVariant,
+      fontSize: 11,
+      fontWeight: "600",
+    },
+    tapeClear: {
+      color: theme.primary,
+      fontSize: 11,
+      fontWeight: "600",
+    },
+    tapeSlots: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 6,
+    },
+    tapeDot: {
+      flex: 1,
+      height: 28,
+      borderRadius: 9,
+      borderWidth: 1,
+      borderColor: edge,
+      backgroundColor: rgba(theme.onSurface, 0.06),
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    tapeDotText: {
+      color: "#0F172A",
+      fontSize: 11,
+      fontWeight: "800",
+    },
+    tapeDotEmptyText: {
+      color: theme.onSurfaceVariant,
+      fontWeight: "600",
+    },
+    muteNote: {
+      color: theme.onSurfaceVariant,
+      fontSize: 10.5,
+      textAlign: "center",
+    },
+    jarWrap: {
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 8,
+      paddingVertical: 4,
+    },
+    jarTouch: {
+      width: 200,
+      height: 210,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    jarOrbsLayer: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      width: 200,
+      height: 210,
+    },
+    tubeTouch: {
+      width: 196,
+      height: 176,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    actionRow: {
+      flexDirection: "row",
+      gap: 10,
+    },
+    actionHalf: {
+      flex: 1,
+    },
+    paperCard: {
+      backgroundColor: paper,
+      borderRadius: 16,
+      padding: 16,
+      gap: 6,
+    },
+    paperEyebrow: {
+      color: theme.onSurfaceVariant,
+      fontSize: 11,
+      fontWeight: "700",
+    },
+    paperBody: {
+      color: theme.onSurface,
+      fontSize: 13,
+      lineHeight: 22,
+    },
+    fortunePaper: {
+      backgroundColor: paper,
+      borderRadius: 18,
+      padding: 18,
+      gap: 12,
+    },
+    fortuneTopRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    fortuneMeta: {
+      color: theme.onSurfaceVariant,
+      fontSize: 12,
+      fontWeight: "700",
+      letterSpacing: 1,
+    },
+    tierPill: {
+      borderRadius: 999,
+      backgroundColor: "rgba(180,83,9,0.14)",
+      paddingHorizontal: 10,
+      paddingVertical: 3,
+    },
+    tierText: {
+      color: isDark ? "#F3B38A" : "#9A3412",
+      fontSize: 11,
+      fontWeight: "800",
+    },
+    fortuneTitle: {
+      color: theme.onSurface,
+      fontSize: 22,
+      fontWeight: "800",
+      letterSpacing: 2,
+      textAlign: "center",
+    },
+    fortuneRule: {
+      borderTopWidth: 1,
+      borderColor: "#C7B797",
+      borderStyle: "dashed",
+    },
+    fortunePoem: {
+      color: theme.onSurface,
+      fontSize: 14,
+      lineHeight: 25,
+      textAlign: "center",
+      fontWeight: "600",
+    },
+    fortuneAdvice: {
+      gap: 5,
+      paddingTop: 2,
+    },
+    adviceLine: {
+      color: theme.onSurfaceVariant,
+      fontSize: 12,
+      lineHeight: 19,
+    },
+    adviceTagGood: {
+      color: isDark ? "#92D9A8" : "#15803D",
+      fontWeight: "800",
+    },
+    adviceTagWarn: {
+      color: isDark ? "#FFC387" : "#B45309",
+      fontWeight: "800",
+    },
+    adviceTagToken: {
+      color: isDark ? "#9CD8FB" : "#0369A1",
+      fontWeight: "800",
+    },
+    fortuneFooterRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: 10,
+    },
+    whisperText: {
+      flex: 1,
+      color: theme.onSurfaceVariant,
+      fontSize: 11.5,
+      lineHeight: 18,
+    },
+    waxSeal: {
+      width: 54,
+      height: 54,
+      borderRadius: 27,
+      borderWidth: 2,
+      borderColor: "#B4453C",
+      backgroundColor: "rgba(180,69,60,0.12)",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 4,
+    },
+    waxSealText: {
+      color: isDark ? "#FFAAA2" : "#A83B32",
+      fontSize: 11,
+      fontWeight: "800",
+      lineHeight: 14,
+      textAlign: "center",
+    },
+  }), [edge, isDark, paper, theme]);
+}

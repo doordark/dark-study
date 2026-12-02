@@ -8,6 +8,7 @@ export interface FarmReturnItems {
   mature: number[];
   orders: CropKind[];
   reports: number;
+  focusReward?: { minutes: number; coins: number } | null;
 }
 
 export function FarmReturnSummary({ items, hidden, manuallyOpen, onClose, onCrops, onOrders, onReports, onVisibleChange }: {
@@ -15,9 +16,10 @@ export function FarmReturnSummary({ items, hidden, manuallyOpen, onClose, onCrop
   onCrops: (plot: number) => void; onOrders: () => void; onReports: () => void;
   onVisibleChange?: (shown: boolean) => void;
 }) {
-  const [showOnArrival] = useState(() => Boolean(items.mature.length || items.orders.length || items.reports));
+  const hasFocus = Boolean(items.focusReward && items.focusReward.minutes > 0);
+  const [showOnArrival] = useState(() => Boolean(items.mature.length || items.orders.length || items.reports || hasFocus));
   const [dismissed, setDismissed] = useState(false);
-  const empty = !items.mature.length && !items.orders.length && !items.reports;
+  const empty = !items.mature.length && !items.orders.length && !items.reports && !hasFocus;
   const shown = !(hidden || (!manuallyOpen && (dismissed || !showOnArrival || empty)));
   useEffect(() => {
     onVisibleChange?.(shown);
@@ -28,6 +30,12 @@ export function FarmReturnSummary({ items, hidden, manuallyOpen, onClose, onCrop
     onClose();
   };
   const rows = [
+    items.focusReward && items.focusReward.minutes > 0 ? {
+      key: "focus",
+      icon: <FarmUiIcon name="coin" size={18} />,
+      text: `今日专注 ${items.focusReward.minutes} 分钟 · 农场获 +${items.focusReward.coins} dark币与生长加速`,
+      action: onReports,
+    } : null,
     items.mature.length ? {
       key: "mature",
       icon: <CropSprite kind="star" size={18} />,

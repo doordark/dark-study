@@ -39,8 +39,8 @@ export function FarmNPCHeader({
   onClose: () => void;
 }) {
   return (
-    <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, gap: 10 }}>
-      <FarmPortraitFrame size={52}>
+    <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, gap: 12 }}>
+      <FarmPortraitFrame size={64}>
         {portrait}
       </FarmPortraitFrame>
       <View style={{ flex: 1, minWidth: 0 }}>

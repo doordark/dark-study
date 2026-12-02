@@ -2,6 +2,7 @@ import { PERSONALITIES } from './farmPersonality';
 import { restoreAssignment, type FarmAssignment } from './farmAssignment';
 import {
   applyFarmEmotionDelta,
+  decayFarmEmotion,
   describeFarmEmotion,
   evaluateNpcSocialImpact,
   isNpcRefusingChat,
@@ -260,9 +261,8 @@ function restoreGiftPayload(raw: unknown): FarmVerifiedGiftPayload | undefined {
   };
 }
 
-export function restoreFarmMemories(raw?: unknown): FarmMemories {
+export function restoreFarmMemories(raw?: unknown, now = Date.now()): FarmMemories {
   const value = object(raw);
-  const now = Date.now();
   return Object.fromEntries(RESIDENT_IDS.map(id => {
     const record = object(value[id]);
     const turns = Array.isArray(record.turns) ? record.turns.slice(-MAX_TURNS).flatMap(entry => {
@@ -283,18 +283,22 @@ export function restoreFarmMemories(raw?: unknown): FarmMemories {
     const affinity = typeof record.affinity === 'number' && Number.isFinite(record.affinity)
       ? Math.min(MAX_AFFINITY, Math.max(0, Math.round(record.affinity))) : 0;
     const mood = Object.values(SOCIAL_MOODS).find(item => item === record.mood);
-    const emotion = record.emotion && typeof record.emotion === 'object' && !Array.isArray(record.emotion)
+    const savedEmotion = record.emotion && typeof record.emotion === 'object' && !Array.isArray(record.emotion)
       ? normalizeFarmEmotion(record.emotion, id, mood, now)
       : undefined;
+    const emotion = savedEmotion && decayFarmEmotion(savedEmotion, id, now);
+    const resolvedMood = emotion
+      ? (emotion === savedEmotion && mood) || describeFarmEmotion(emotion, now).legacyMood
+      : (mood === '生气' || mood === '不悦' ? undefined : mood);
     const assignment = restoreAssignment(record.assignment);
     const persona = restorePersonaMemoryFields(record);
-    return [id, { turns, affinity, ...(emotion ? { emotion } : {}), ...(mood ? { mood } : {}), ...(assignment ? { assignment } : {}), ...persona }];
+    return [id, { turns, affinity, ...(emotion ? { emotion } : {}), ...(resolvedMood ? { mood: resolvedMood } : {}), ...(assignment ? { assignment } : {}), ...persona }];
   })) as FarmMemories;
 }
 
 /** 快捷读取并兜底居民的 4 维情绪数值 */
 export function getResidentEmotion(memory: ResidentMemory | undefined, id: ResidentId, now = Date.now()): FarmEmotionState {
-  return normalizeFarmEmotion(memory?.emotion, id, memory?.mood, now);
+  return decayFarmEmotion(normalizeFarmEmotion(memory?.emotion, id, memory?.mood, now), id, now);
 }
 
 /** 对单个居民的记忆施加一次情绪数值变动，并同步兼容旧 mood 字段 */
@@ -306,7 +310,7 @@ export function shiftResidentMemoryEmotion(
 ): ResidentMemory {
   const current = getResidentEmotion(memory, id, now);
   const nextEmotion = applyFarmEmotionDelta(current, id, delta, now);
-  const desc = describeFarmEmotion(nextEmotion);
+  const desc = describeFarmEmotion(nextEmotion, now);
   return {
     ...memory,
     emotion: nextEmotion,

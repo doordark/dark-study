@@ -1,4 +1,5 @@
 const writers = new Set<{ flush: () => Promise<void> }>();
+const flushed = Promise.resolve();
 let suspended = false;
 export const areWritesSuspended = () => suspended;
 export async function withPendingWritesSuspended<T>(action: () => Promise<T>) {
@@ -17,16 +18,27 @@ export function createCoalescedWriter<T>(write: (value: T) => Promise<void>, del
   const listeners = new Set<(error: unknown) => void>();
   const flush = (): Promise<void> => {
     clearTimeout(timer); timer = undefined;
-    if (!running) running = (async () => {
-      while (pending) {
-        const next = pending; pending = undefined;
-        try { await write(next.value); lastError = undefined; listeners.forEach(listener => listener(undefined)); }
-        catch (error) { pending ??= next; lastError = error; listeners.forEach(listener => listener(error)); throw error; }
+    if (running) return running;
+    if (!pending) return flushed;
+    // Start on the next microtask so synchronous updates can share one drain.
+    running = Promise.resolve().then(async () => {
+      try {
+        while (pending) {
+          const next = pending; pending = undefined;
+          try { await write(next.value); lastError = undefined; listeners.forEach(listener => listener(undefined)); }
+          catch (error) { pending ??= next; lastError = error; listeners.forEach(listener => listener(error)); throw error; }
+        }
+      } finally {
+        running = undefined;
+        if (!pending) {
+          clearTimeout(timer); timer = undefined;
+          writers.delete(writer);
+        }
       }
-    })().finally(() => { running = undefined; });
-    // A new value can arrive between the drain loop and promise cleanup.
-    // A flush barrier must also drain that value before a restore starts.
-    return running.then(() => pending ? flush() : undefined);
+    });
+    // Store actions may ignore this promise. Explicit flushes still receive the error.
+    void running.catch(() => {});
+    return running;
   };
   const writer = {
     schedule(value: T) {
@@ -34,7 +46,7 @@ export function createCoalescedWriter<T>(write: (value: T) => Promise<void>, del
       writers.add(writer);
       pending = { value };
       clearTimeout(timer);
-      timer = setTimeout(() => { void flush().catch(() => {}); }, delayMs);
+      timer = setTimeout(() => { void flush(); }, delayMs);
     },
     flush,
     subscribe(listener: (error: unknown) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },

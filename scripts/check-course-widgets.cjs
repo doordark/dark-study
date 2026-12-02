@@ -6,8 +6,24 @@ const ts = require("typescript");
 
 const cache = new Map();
 const calls = [];
+function resolveTsFile(basePath) {
+  const candidates = [
+    basePath,
+    `${basePath}.ts`,
+    `${basePath}.tsx`,
+    path.join(basePath, "index.ts"),
+    path.join(basePath, "index.tsx"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  return basePath;
+}
+
 function load(relative) {
-  const filename = path.resolve(__dirname, "..", relative);
+  const filename = resolveTsFile(path.resolve(__dirname, "..", relative));
   if (cache.has(filename)) return cache.get(filename).exports;
   const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -26,9 +42,14 @@ function load(relative) {
         },
       };
     }
-    if (request.startsWith("@/")) return load(`src/${request.slice(2)}.ts`);
+    if (request.startsWith("@/")) {
+      return load(path.resolve(__dirname, "..", "src", request.slice(2)));
+    }
     if (request.endsWith(".json")) {
       return JSON.parse(fs.readFileSync(path.resolve(path.dirname(filename), request), "utf8"));
+    }
+    if (request.startsWith(".")) {
+      return load(path.resolve(path.dirname(filename), request));
     }
     return require(request);
   };
@@ -43,6 +64,9 @@ async function run() {
     widgetDayLabel,
     widgetMeta,
     widgetAccentColors,
+    WIDGET_SURFACE_STYLES,
+    resolveWidgetSurfaceStyle,
+    buildWidgetThemeColors,
   } = load("src/utils/courseWidget.ts");
 
   const base = {
@@ -93,17 +117,34 @@ async function run() {
   assert.equal(widgetMeta({ ...base, totalWeeks: 0 }, now), "11.3 周二", "outside the semester only date and weekday");
   assert.equal(widgetMeta(undefined, now), "11.3 周二");
 
-  // Palette & surface style checks
-  const greenDark = widgetAccentColors("green", "dark", true, "tinted");
-  const greenLight = widgetAccentColors("green", "light", false, "tinted");
-  const greenPorcelain = widgetAccentColors("green", "light", false, "porcelain");
+  // Palette & surface style checks (4 unified styles: prism / glass / frosted / flat + legacy migration + theme accent)
+  assert.deepEqual(
+    WIDGET_SURFACE_STYLES.map((s) => s.key),
+    ["prism", "glass", "frosted", "flat"],
+  );
+  assert.equal(resolveWidgetSurfaceStyle("tinted"), "prism");
+  assert.equal(resolveWidgetSurfaceStyle("porcelain"), "frosted");
+  assert.equal(resolveWidgetSurfaceStyle("prism"), "prism");
+
+  const themeColors = buildWidgetThemeColors("#9D4EDD", "vivid");
+  const themeLight = widgetAccentColors("theme", "light", false, "prism", themeColors);
+  const themeDark = widgetAccentColors("theme", "dark", true, "flat", themeColors);
+  assert(themeLight.background.startsWith("rgba("), "prism theme produces translucent glass fill");
+  assert.equal(themeLight.brand, themeColors.brandLight);
+  assert.equal(themeDark.background, themeColors.bgDark);
+
+  const greenDark = widgetAccentColors("green", "dark", true, "flat");
+  const greenLight = widgetAccentColors("green", "light", false, "flat");
+  const greenPrism = widgetAccentColors("green", "light", false, "prism");
+  const greenGlass = widgetAccentColors("green", "dark", true, "glass");
   const greenFrosted = widgetAccentColors("green", "dark", true, "frosted");
   assert.equal(greenDark.background, "#102D2A");
   assert.equal(greenLight.brand, "#059669");
-  assert.equal(widgetAccentColors("green", "system", true, "tinted").background, "#102D2A");
+  assert.equal(widgetAccentColors("green", "system", true, "tinted").background, "rgba(20, 36, 35, 0.72)");
   assert.equal(widgetAccentColors("green", "system", false, "tinted").brand, "#059669");
-  assert(greenPorcelain.background.startsWith("rgba("), "porcelain style produces translucent tint");
-  assert(greenFrosted.background.startsWith("rgba("), "frosted style produces translucent glass tint");
+  assert(greenPrism.background.startsWith("rgba("), "prism style produces translucent tint");
+  assert(greenGlass.background.startsWith("rgba("), "glass style produces translucent bubble tint");
+  assert(greenFrosted.background.startsWith("rgba("), "frosted style produces translucent milky tint");
   assert.deepEqual(widgetAccentColors("unknown", "dark"), widgetAccentColors("default", "dark"));
 
   // Native Kotlin & Config Plugin HyperOS / Android 12+ compatibility checks
@@ -274,19 +315,21 @@ async function run() {
     ["math-2026-11-03", "tomorrow-2026-11-04", "sunday-2026-11-08"],
   );
 
-  // Native bridge sync checks (including 4-arg backwards compatibility + cached extras)
+  // Native bridge sync checks (including 4-arg backwards compatibility + cached extras + legacy normalization)
   const native = load("src/services/courseWidget.ts");
-  native.setWidgetSyncExtras({ style: "porcelain", mode: "today" });
+  native.setWidgetSyncExtras({ style: "porcelain", mode: "today", themeColors });
   await native.syncCourseWidgets(base, 4, "light", "green");
-  await native.syncCourseWidgets(undefined, 2, "dark", "default", { style: "frosted", mode: "upcoming" });
+  await native.syncCourseWidgets(undefined, 2, "dark", "theme", { style: "prism", mode: "upcoming", themeColors });
   assert.equal(calls[0].schedule.id, "term");
   assert.equal(calls[0].count, 4);
   assert.equal(calls[0].accent, "green", "accent theme reaches native storage");
-  assert.equal(calls[0].style, "porcelain", "cached surface style reaches native storage on 4-arg sync");
+  assert.equal(calls[0].style, "frosted", "legacy porcelain normalizes to frosted on native sync");
   assert.equal(calls[0].mode, "today", "cached display mode reaches native storage on 4-arg sync");
   assert.equal(calls[0].colorPalette.sky, "#38BDF8", "course palette reaches native storage");
   assert.equal(calls[1].schedule, null, "empty state replaces previous schedule");
-  assert.equal(calls[1].style, "frosted");
+  assert.equal(calls[1].accent, "theme");
+  assert.equal(calls[1].style, "prism");
+  assert.equal(calls[1].themeColors.brandLight, themeColors.brandLight);
   assert.equal(calls[1].mode, "upcoming");
   assert.equal(await native.pinCourseWidget("large"), true);
   assert.equal(await native.pinCourseWidget("square"), false, "unsupported pinning permits manual-add fallback");

@@ -1,3 +1,4 @@
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -92,4 +93,23 @@ if (failures > 0) {
   process.exit(1);
 }
 
-console.log(`PASS: native Kotlin sync verified (${PAIRS.map(pair => pair.name).join(', ')})`);
+const overlay = fs.readFileSync(path.join(ROOT, 'plugins/whale-overlay/WhaleOverlay.kt'), 'utf8');
+const androidSrc = path.join(ROOT, 'android/app/src');
+const releaseLoader = fs.readFileSync(path.join(androidSrc, 'release/java/com/darkstudy/app/WhaleOverlayAtlas.kt'), 'utf8');
+const debugLoader = fs.readFileSync(path.join(androidSrc, 'debug/java/com/darkstudy/app/WhaleOverlayAtlas.kt'), 'utf8');
+assert.match(overlay, /openWhaleOverlayAtlas\(context, file\)/);
+assert.match(releaseLoader, /resources\.openRawResource\(resource\)/);
+assert.ok(debugLoader.includes('context.assets.open("whale-overlay/$file")'));
+const atlasFiles = [...overlay.matchAll(/"(pet-[a-z]+-v\d+\.png)"/g)].map(match => match[1]);
+assert.ok(atlasFiles.length);
+for (const file of atlasFiles) {
+  const resource = 'assets_whale_' + path.basename(file, '.png').replaceAll('-', '');
+  assert.ok(releaseLoader.includes(`"${file}" -> R.drawable.${resource}`));
+  assert.ok(!fs.existsSync(path.join(androidSrc, 'main/assets/whale-overlay', file)));
+  assert.deepEqual(
+    fs.readFileSync(path.join(androidSrc, 'debug/assets/whale-overlay', file)),
+    fs.readFileSync(path.join(ROOT, 'assets/whale', file)),
+  );
+}
+
+console.log(`PASS: native Kotlin sync and desktop pet atlas packaging verified (${PAIRS.map(pair => pair.name).join(', ')})`);

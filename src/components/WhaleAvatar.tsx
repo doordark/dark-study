@@ -26,7 +26,7 @@ import Svg, {
 import { BACKGROUND_PRESETS, resolveTint } from "@/constants/backgrounds";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { useSettings } from "@/store/useSettings";
-import { renderQuality } from "@/utils/renderQuality";
+import { appRenderQuality } from "@/utils/renderQuality";
 import { AnimatedAtlas } from "./AnimatedAtlas";
 
 const AVATAR = require("../../assets/whale/avatar-sheet.png");
@@ -111,8 +111,8 @@ function StaticPlainWhaleAvatar({ size }: { size: number }) {
 function AnimatedPlainWhaleAvatar({ size }: { size: number }) {
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
-  const quality = useSettings((s) => s.renderQuality);
-  const qualitySpec = renderQuality(quality);
+  const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
+  const qualitySpec = appRenderQuality(liquidGlassMode);
   const reduced = useReducedMotion();
   const animationActive = useAnimationActive(!reduced && qualitySpec.idleAnimation);
   const breath = useSharedValue(0);
@@ -214,9 +214,9 @@ function DockWhaleAvatar({ size, active }: { size: number; active: boolean }) {
   const pathname = usePathname();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
-  const quality = useSettings((s) => s.renderQuality);
+  const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const bgTint = useSettings((s) => s.backgroundTint);
-  const qualitySpec = renderQuality(quality);
+  const qualitySpec = appRenderQuality(liquidGlassMode);
   const reduced = useReducedMotion();
 
   // 兼顾前台状态、主页焦点（dock 仅在主页显示时运行）、系统减弱动态效果与画质节电档
@@ -611,10 +611,11 @@ export function WhaleAvatar({
   active = true,
 }: {
   size?: number;
-  variant?: "plain" | "dock";
+  variant?: "plain" | "dock" | "orb";
   /** 可选外部动画门控，默认 true */
   active?: boolean;
 }) {
+  if (variant === "orb") return <OrbWhalePortrait size={size} active={active} />;
   if (variant === "dock") {
     return <DockWhaleAvatar size={size} active={active} />;
   }
@@ -622,4 +623,28 @@ export function WhaleAvatar({
     return <StaticPlainWhaleAvatar size={size} />;
   }
   return <AnimatedPlainWhaleAvatar size={size} />;
+}
+
+function OrbWhalePortrait({ size, active }: { size: number; active: boolean }) {
+  const reducedMotion = useReducedMotion();
+  const glassMode = useSettings((settings) => settings.liquidGlassMode);
+  const animate = useAnimationActive(active && !reducedMotion && appRenderQuality(glassMode).idleAnimation);
+  const breath = useSharedValue(1);
+  useEffect(() => {
+    breath.set(animate
+      ? withRepeat(withTiming(1.025, { duration: 1850, easing: Easing.inOut(Easing.sin) }), -1, true)
+      : 1);
+    return () => cancelAnimation(breath);
+  }, [animate, breath]);
+  const motion = useAnimatedStyle(() => ({ transform: [{ scale: breath.get() }] }));
+  return (
+    <Animated.View pointerEvents="none" style={[
+      { width: size, height: size, borderRadius: size / 2, overflow: "hidden" },
+      motion,
+    ]}>
+      {animate
+        ? <AnimatedAtlas source={AVATAR} columns={2} rows={2} frames={FRAMES} holds={HOLDS} width={size} />
+        : <StaticWhalePortrait size={size} />}
+    </Animated.View>
+  );
 }

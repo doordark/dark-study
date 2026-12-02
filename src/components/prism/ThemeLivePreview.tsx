@@ -1,16 +1,22 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { LinearGradient } from "expo-linear-gradient";
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
   cancelAnimation,
   Easing,
+  withTiming,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
-  withTiming,
 } from "react-native-reanimated";
 
 import { PrismCard } from "@/components/prism/PrismCard";
+import { resolvePrismCardFallbackStyle, resolvePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
+import { resolveBackgroundLayers } from "@/constants/backgrounds";
+import { getTabEnterStyle, tabEnterTiming } from "@/hooks/useTabEnterMotion";
+import { useReducedTransparency } from "@/hooks/useReducedTransparency";
+import { useSettings } from "@/store/useSettings";
 import { rgba } from "@/theme/hct";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
@@ -19,73 +25,85 @@ import { tapHaptic } from "@/utils/haptics";
 const MINI_TABS = [
   { key: "schedule", label: "课表", icon: "calendar" },
   { key: "grades", label: "成绩", icon: "school" },
-  { key: "assistant", label: "助手", icon: "chatbubble-ellipses" },
+  { key: "edit", label: "编辑", icon: "add-circle" },
+  { key: "more", label: "更多", icon: "grid" },
   { key: "settings", label: "设置", icon: "options" },
 ] as const;
 
-const PHONE_WIDTH = 168;
+const PHONE_WIDTH = 178;
 const PHONE_HEIGHT = Math.round((PHONE_WIDTH * 17) / 9);
 
 /**
  * 复刻 FlClash `ThemeLivePreview`：
- * 顶置迷你手机交互预览，实时反映明暗模式、纯黑 OLED、主色、4 套 HCT 风格、
+ * 顶置迷你手机交互预览，实时反映明暗模式、主色、4 套 HCT 风格、
  * 悬浮/贴底导航栏、液态玻璃与 Tab 切换动效。
  */
 export function ThemeLivePreview() {
   const {
+    backgroundMode,
     colorScheme,
     isDark,
     floatingNavBar,
     tabAnimation,
     liquidGlassMode,
   } = usePrismTheme();
+  const backgroundTint = useSettings((s) => s.backgroundTint);
+  const backgroundEffect = useSettings((s) => s.backgroundEffect);
+  const backgroundImage = useSettings((s) => s.backgroundImage);
+  const backgroundDim = useSettings((s) => s.backgroundDim);
+  const reduceTransparency = useReducedTransparency();
   const reducedMotion = useReducedMotion();
   const [selected, setSelected] = useState(0);
+  const [editOpen, setEditOpen] = useState(false);
+  const editProgress = useSharedValue(0);
+  useEffect(() => {
+    const target = editOpen ? 1 : 0;
+    editProgress.set(reducedMotion ? target : withTiming(target, {
+      duration: editOpen ? 220 : 170,
+      easing: Easing.out(Easing.cubic),
+    }));
+  }, [editOpen, editProgress, reducedMotion]);
+  const editMotion = useAnimatedStyle(() => ({
+    opacity: editProgress.get(),
+    transform: [{ translateY: (1 - editProgress.get()) * 28 }],
+  }));
   const prevTabAnimRef = useRef(tabAnimation);
 
   const pageColor = resolveSurfaceColor(colorScheme, "page");
-  const cardColor = resolveSurfaceColor(colorScheme, "card");
-  const blockColor = resolveSurfaceColor(colorScheme, "block");
-  const insetColor = resolveSurfaceColor(colorScheme, "inset");
-  const hasGlass = liquidGlassMode !== "none";
+  const hasGlass = liquidGlassMode !== "none" && !reduceTransparency;
+  const { wallpaper, preset, gradientColors, showAurora, wallpaperDimColor } =
+    resolveBackgroundLayers({
+      mode: backgroundMode, tint: backgroundTint, effect: backgroundEffect,
+      image: backgroundImage, dim: backgroundDim, isDark, richGlass: hasGlass,
+    });
+  const glowRgb = hasGlass
+    ? isDark ? preset.glassDarkGlowRgb : preset.glassLightGlowRgb
+    : preset.glowRgb;
+  const cardFallback = resolvePrismCardFallbackStyle(
+    colorScheme,
+    liquidGlassMode,
+  );
+  const cardColor = hasGlass
+    ? (cardFallback.backgroundColor as string)
+    : resolveSurfaceColor(colorScheme, "card");
+  const blockColor = resolvePrismNestedFill(colorScheme, "block", liquidGlassMode);
+  const insetColor = resolvePrismNestedFill(colorScheme, "inset", liquidGlassMode);
 
-  const contentOpacity = useSharedValue(1);
-  const contentTranslateX = useSharedValue(0);
+  const contentProgress = useSharedValue(1);
+  const contentDirection = useSharedValue(1);
 
   const playTabTransition = useCallback(
     (direction: number) => {
-      if (reducedMotion || tabAnimation === "none") {
-        contentOpacity.set(1);
-        contentTranslateX.set(0);
+      cancelAnimation(contentProgress);
+      if (reducedMotion) {
+        contentProgress.set(1);
         return;
       }
-      if (tabAnimation === "fade") {
-        contentTranslateX.set(0);
-        contentOpacity.set(0.35);
-        contentOpacity.set(
-          withTiming(1, {
-            duration: 210,
-            easing: Easing.out(Easing.cubic),
-          }),
-        );
-        return;
-      }
-      contentTranslateX.set(direction * 18);
-      contentOpacity.set(0.75);
-      contentTranslateX.set(
-        withTiming(0, {
-          duration: 220,
-          easing: Easing.out(Easing.cubic),
-        }),
-      );
-      contentOpacity.set(
-        withTiming(1, {
-          duration: 220,
-          easing: Easing.out(Easing.cubic),
-        }),
-      );
+      contentDirection.set(direction);
+      contentProgress.set(0);
+      contentProgress.set(tabEnterTiming(tabAnimation));
     },
-    [reducedMotion, tabAnimation, contentOpacity, contentTranslateX],
+    [reducedMotion, tabAnimation, contentProgress, contentDirection],
   );
 
   // 当用户在下方切换「页面切换动画」选项时，立即播放一次预览动效
@@ -97,13 +115,18 @@ export function ThemeLivePreview() {
 
   useEffect(
     () => () => {
-      cancelAnimation(contentOpacity);
-      cancelAnimation(contentTranslateX);
+      cancelAnimation(contentProgress);
     },
-    [contentOpacity, contentTranslateX],
+    [contentProgress],
   );
 
   const handleSelectTab = (index: number) => {
+    if (index === 2) {
+      tapHaptic();
+      setEditOpen((open) => !open);
+      return;
+    }
+    setEditOpen(false);
     if (index === selected) return;
     tapHaptic();
     const dir = index > selected ? 1 : -1;
@@ -111,16 +134,15 @@ export function ThemeLivePreview() {
     playTabTransition(dir);
   };
 
-  const contentAnimStyle = useAnimatedStyle(() => ({
-    opacity: contentOpacity.get(),
-    transform: [{ translateX: contentTranslateX.get() }],
-  }));
+  const contentAnimStyle = useAnimatedStyle(() =>
+    getTabEnterStyle(contentProgress.get(), tabAnimation, contentDirection.get()),
+  );
 
   const activeTab = MINI_TABS[selected];
   const barFill = hasGlass
     ? isDark
-      ? rgba(colorScheme.darkGlassTint, 0.72)
-      : rgba("#F4F4F4", 0.82)
+      ? rgba(colorScheme.darkGlassTint, liquidGlassMode === "ultra" ? 0.61 : 0.74)
+      : rgba(colorScheme.surfaceBright, 0.76)
     : isDark
       ? blockColor
       : cardColor;
@@ -148,11 +170,45 @@ export function ThemeLivePreview() {
           {
             width: PHONE_WIDTH,
             height: PHONE_HEIGHT,
-            backgroundColor: pageColor,
+            backgroundColor: backgroundMode === "solid" ? pageColor : gradientColors[0],
             borderColor: rgba(colorScheme.onSurface, isDark ? 0.14 : 0.1),
           },
         ]}
       >
+        {backgroundMode !== "solid" ? (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {wallpaper ? (
+              <>
+                <Image
+                  source={{ uri: wallpaper }}
+                  style={StyleSheet.absoluteFill}
+                  resizeMode="cover"
+                  resizeMethod="resize"
+                  fadeDuration={0}
+                />
+                <View style={[StyleSheet.absoluteFill, { backgroundColor: wallpaperDimColor }]} />
+              </>
+            ) : (
+              <>
+                <LinearGradient
+                  style={StyleSheet.absoluteFill}
+                  colors={gradientColors}
+                  start={{ x: 0.12, y: 0 }}
+                  end={{ x: 0.88, y: 1 }}
+                />
+                {showAurora ? (
+                  <LinearGradient
+                    style={StyleSheet.absoluteFill}
+                    colors={[`rgba(${glowRgb[0]},0.28)`, `rgba(${glowRgb[1]},0.05)`, `rgba(${glowRgb[2]},0.23)`]}
+                    start={{ x: 1, y: 0 }}
+                    end={{ x: 0, y: 1 }}
+                  />
+                ) : null}
+              </>
+            )}
+          </View>
+        ) : null}
+
         {/* 迷你状态栏 */}
         <View style={styles.miniStatusBar}>
           <View
@@ -175,153 +231,42 @@ export function ThemeLivePreview() {
           />
         </View>
 
-        {/* 迷你顶栏标题 + 悬浮玻璃小按钮 */}
-        <View style={styles.miniHeader}>
-          <Text
-            style={[styles.miniTitle, { color: colorScheme.onSurface }]}
-            numberOfLines={1}
-          >
-            {activeTab.label}
-          </Text>
-          <View style={styles.miniHeaderActions}>
-            <View
-              style={[
-                styles.miniGlassCircle,
-                {
-                  backgroundColor: barFill,
-                  borderColor: barBorderColor,
-                },
-              ]}
-            />
-            <View
-              style={[
-                styles.miniGlassCircle,
-                {
-                  backgroundColor: colorScheme.primary,
-                  borderColor: "transparent",
-                },
-              ]}
-            />
-          </View>
-        </View>
-
-        {/* 迷你分层内容区（体现 4 层明度：page -> card -> block -> inset） */}
         <Animated.View style={[styles.miniBody, contentAnimStyle]}>
-          {selected === 0 ? (
-            <>
-              <View style={[styles.miniCard, { backgroundColor: cardColor }]}>
-                <View style={styles.miniRowHeader}>
-                  <View
-                    style={[
-                      styles.miniAccentBar,
-                      { backgroundColor: colorScheme.primary },
-                    ]}
-                  />
-                  <View
-                    style={[
-                      styles.miniLineLong,
-                      { backgroundColor: rgba(colorScheme.onSurface, 0.72) },
-                    ]}
-                  />
-                </View>
-                <View
-                  style={[styles.miniSubBlock, { backgroundColor: blockColor }]}
-                >
-                  <View
-                    style={[styles.miniInsetChip, { backgroundColor: insetColor }]}
-                  />
-                  <View
-                    style={[
-                      styles.miniLineShort,
-                      { backgroundColor: rgba(colorScheme.onSurfaceVariant, 0.5) },
-                    ]}
-                  />
-                </View>
-              </View>
-              <View style={[styles.miniCard, { backgroundColor: cardColor }]}>
-                <View
-                  style={[
-                    styles.miniLineMed,
-                    { backgroundColor: rgba(colorScheme.onSurface, 0.65) },
-                  ]}
-                />
-                <View
-                  style={[
-                    styles.miniLineLong,
-                    {
-                      marginTop: 5,
-                      backgroundColor: rgba(colorScheme.onSurfaceVariant, 0.36),
-                    },
-                  ]}
-                />
-              </View>
-            </>
-          ) : (
-            <View style={[styles.miniCard, { backgroundColor: cardColor }]}>
-              <View style={styles.miniRowHeader}>
-                <View
-                  style={[
-                    styles.miniInsetChip,
-                    { backgroundColor: rgba(colorScheme.primary, 0.2) },
-                  ]}
-                />
-                <View
-                  style={[
-                    styles.miniLineMed,
-                    { backgroundColor: rgba(colorScheme.onSurface, 0.7) },
-                  ]}
-                />
-              </View>
-              <View
-                style={[styles.miniSubBlock, { backgroundColor: blockColor }]}
-              >
-                <View
-                  style={[
-                    styles.miniLineLong,
-                    { backgroundColor: rgba(colorScheme.onSurfaceVariant, 0.45) },
-                  ]}
-                />
-              </View>
-              <View
-                style={[
-                  styles.miniSubBlock,
-                  { backgroundColor: blockColor, marginTop: 5 },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.miniLineShort,
-                    { backgroundColor: rgba(colorScheme.primary, 0.65) },
-                  ]}
-                />
-              </View>
-            </View>
-          )}
+          <MiniPage
+            page={activeTab.key}
+            title={activeTab.label}
+            card={cardColor}
+            pill={barFill}
+            block={blockColor}
+            inset={insetColor}
+            accent={colorScheme.primary}
+            selectedFill={lensFill}
+            ink={colorScheme.onSurface}
+            muted={colorScheme.onSurfaceVariant}
+            rim={barBorderColor}
+          />
+        </Animated.View>
 
-          {/* 第三张半透入底栏下方的列表卡，体现悬浮玻璃底栏透视效果 */}
-          <View
-            style={[
-              styles.miniCard,
-              styles.miniBottomCard,
-              { backgroundColor: cardColor },
-            ]}
-          >
-            <View
-              style={[
-                styles.miniLineMed,
-                { backgroundColor: rgba(colorScheme.onSurface, 0.55) },
-              ]}
-            />
-            <View
-              style={[
-                styles.miniLineShort,
-                {
-                  marginTop: 5,
-                  backgroundColor: rgba(colorScheme.primary, 0.5),
-                },
-              ]}
-            />
-          </View>
+        {editOpen ? (
+          <Pressable
+            style={[StyleSheet.absoluteFill, { backgroundColor: rgba(colorScheme.scrim, 0.21) }]}
+            accessibilityRole="button"
+            accessibilityLabel="关闭编辑预览"
+            onPress={() => setEditOpen(false)}
+          />
+        ) : null}
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.editPanel, editMotion, { borderColor: barBorderColor, backgroundColor: barFill }]}
+        >
+          <View style={[styles.editHandle, { backgroundColor: rgba(colorScheme.onSurfaceVariant, 0.36) }]} />
+          <Text style={[styles.miniTitle, { textAlign: "center", color: colorScheme.onSurface }]}>编辑与管理</Text>
+          {(["添加课程", "导入课表 / 课程", "节假日调休"] as const).map((label, index) => (
+            <View key={label} style={[styles.previewRow, { backgroundColor: cardColor }]}>
+              <Ionicons name={["add-circle", "sparkles", "swap-horizontal"][index] as MiniIcon} size={8} color={colorScheme.primary} />
+              <Text style={{ fontSize: 7, color: colorScheme.onSurface }}>{label}</Text>
+            </View>
+          ))}
         </Animated.View>
 
         {/* 迷你底部导航栏（实时预览悬浮胶囊 vs 贴底栏、液态玻璃、主色高亮） */}
@@ -341,9 +286,9 @@ export function ThemeLivePreview() {
               <Pressable
                 key={tab.key}
                 onPress={() => handleSelectTab(idx)}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={`预览${tab.label}标签`}
+                accessibilityRole={idx === 2 ? "button" : "tab"}
+                accessibilityState={idx === 2 ? { expanded: editOpen } : { selected: active }}
+                accessibilityLabel={`预览${tab.label}`}
                 style={[
                   styles.miniTabBtn,
                   active && {
@@ -357,9 +302,12 @@ export function ThemeLivePreview() {
               >
                 <Ionicons
                   name={tab.icon}
-                  size={12}
+                  size={10}
                   color={active ? colorScheme.primary : colorScheme.onSurfaceVariant}
                 />
+                <Text allowFontScaling={false} style={{ fontSize: 6, color: active ? colorScheme.primary : colorScheme.onSurfaceVariant }}>
+                  {tab.label}
+                </Text>
               </Pressable>
             );
           })}
@@ -372,9 +320,141 @@ export function ThemeLivePreview() {
           { color: colorScheme.onSurfaceVariant },
         ]}
       >
-        点击下方迷你导航图标，实时预览配色与切换动画
+        点击迷你底栏，实时预览配色与切换动画
       </Text>
     </PrismCard>
+  );
+}
+
+type MiniIcon = keyof typeof Ionicons.glyphMap;
+
+function MiniPage({ page, title, card, pill, block, inset, accent, selectedFill, ink, muted, rim }: {
+  page: typeof MINI_TABS[number]["key"];
+  title: string;
+  card: string;
+  pill: string;
+  block: string;
+  inset: string;
+  accent: string;
+  selectedFill: string;
+  ink: string;
+  muted: string;
+  rim: string;
+}) {
+  const text = (label: string, size = 8, color = ink, strong = false) => (
+    <Text allowFontScaling={false} numberOfLines={1} style={{ fontSize: size, color, fontWeight: strong ? "700" : "500" }}>
+      {label}
+    </Text>
+  );
+  const icon = (name: MiniIcon, size = 8, color = muted) => <Ionicons name={name} size={size} color={color} />;
+  const row = (options: readonly string[], active: number, compact = false) => (
+    <View style={[styles.miniTrack, { backgroundColor: pill, borderColor: rim }]}>
+      {options.map((label, index) => (
+        <View key={label} style={[styles.miniCell, index === active && { backgroundColor: selectedFill }]}>
+          {text(label, compact ? 6 : 7, index === active ? accent : muted, index === active)}
+        </View>
+      ))}
+    </View>
+  );
+  const list = (items: readonly [string, MiniIcon][]) => items.map(([label, glyph]) => (
+    <View key={label} style={[styles.previewRow, { backgroundColor: card }]}>
+      <View style={[styles.previewChip, { backgroundColor: selectedFill }]}>{icon(glyph, 10, accent)}</View>
+      <View style={{ flex: 1 }}>{text(label, 8, ink, true)}</View>
+      {icon("chevron-forward", 7)}
+    </View>
+  ));
+
+  if (page === "schedule") {
+    return (
+      <>
+        <View style={styles.inline}>{text("大二上", 8, accent, true)}{icon("chevron-down", 7, accent)}</View>
+        <View style={styles.spaced}>
+          <View style={styles.inline}>{text("第 11 周", 12, ink, true)}{text("12月1日 周二", 6, muted)}</View>
+          <View style={styles.inline}>
+            <View style={[styles.miniCapsule, { backgroundColor: pill, borderColor: rim }]}>
+              <View style={[styles.miniCell, { flex: 0, backgroundColor: selectedFill }]}>{icon("today", 7, accent)}</View>
+              {icon("grid", 7)}
+            </View>
+            <View style={[styles.miniCapsule, { backgroundColor: pill, borderColor: rim }]}>
+              {icon("time-outline", 7)}{text("20:12", 7)}
+            </View>
+          </View>
+        </View>
+        {row(["8", "9", "10", "11", "12", "13", "14", "15"], 3)}
+        {row(["周一", "周二", "周三", "周四", "周五", "周六", "周日"], 1, true)}
+        {(["用 JavaScript 开发 Web 应用", "体育"] as const).map((label, index) => (
+          <View key={label} style={[styles.miniCourse, { backgroundColor: card, borderColor: rim }]}>
+            <View style={[styles.miniAccent, { backgroundColor: accent }]} />
+            <View style={{ flex: 1, gap: 4 }}>
+              <View style={styles.spaced}>
+                <View style={{ flex: 1 }}>{text(label, 8, ink, true)}</View>
+                <View style={[styles.previewChip, { backgroundColor: inset }]}>{text("已结束", 5, muted)}</View>
+              </View>
+              <View style={styles.inline}>
+                {text(index === 0 ? "13:30–15:10" : "15:25–17:05", 7, ink, true)}
+                <View style={[styles.previewChip, { backgroundColor: block }]}>{text(index === 0 ? "第6–7节" : "第8–9节", 6, muted)}</View>
+                {text("1–18周", 6, muted)}
+              </View>
+              <View style={styles.inline}>
+                {icon("ellipse", 4, accent)}
+                {text(index === 0 ? "博易 C503" : "屏峰大馆篮球馆", 7)}
+              </View>
+            </View>
+          </View>
+        ))}
+        <View style={[styles.previewRow, { justifyContent: "center", backgroundColor: card }]}>
+          {text("今天没有其他安排", 7, muted)}
+        </View>
+        <View style={[styles.miniOrb, { backgroundColor: pill, borderColor: rim }]}>
+          {icon("chatbubble-ellipses-outline", 10, accent)}
+        </View>
+      </>
+    );
+  }
+
+  return (
+    <>
+      {text(title, 14, ink, true)}
+      {page === "grades" ? (
+        <>
+          {row(["全部学年", "大一", "大二", "+ 学年"], 0)}
+          <View style={[styles.summary, { backgroundColor: card, borderColor: rim }]}>
+            {text("全部学年总成绩", 8, muted, true)}
+            <View style={styles.inline}>
+              {text("2.84", 23, ink, true)}
+              {text("77.68", 13, muted, true)}
+            </View>
+          </View>
+          {list([["大一上", "school-outline"], ["大一下", "school-outline"]])}
+        </>
+      ) : page === "more" ? (
+        <View style={styles.tiles}>
+          {([
+            ["待办 / 考试", "checkbox-outline", accent],
+            ["专注 / 考勤", "timer-outline", "#4C88BC"],
+            ["课表对比", "people-outline", "#9778C3"],
+            ["搜索与统计", "search-outline", "#C2854A"],
+            ["导出与分享", "share-outline", accent],
+          ] as const).map(([label, glyph, tint]) => (
+            <View key={label} style={[styles.tile, { backgroundColor: card, borderColor: rim }]}>
+              <View style={styles.spaced}>
+                <View style={[styles.previewChip, { backgroundColor: rgba(tint, 0.16) }]}>{icon(glyph, 11, tint)}</View>
+                {icon("ellipse", 4, tint)}
+              </View>
+              {text(label, 7, ink, true)}
+            </View>
+          ))}
+        </View>
+      ) : (
+        <>
+          <View style={[styles.summary, { backgroundColor: card, borderColor: rim }]}>
+            {text("当前课表", 7, muted)}
+            {text("大二上", 11, ink, true)}
+          </View>
+          {list([["外观与主题", "color-palette-outline"], ["课表与学期", "calendar-outline"], ["提醒与小组件", "notifications-outline"]])}
+        </>
+      )}
+    </>
   );
 }
 
@@ -416,78 +496,23 @@ const styles = StyleSheet.create({
     height: 5,
     borderRadius: 2,
   },
-  miniHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 12,
-    marginBottom: 8,
-  },
-  miniTitle: {
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  miniHeaderActions: {
-    flexDirection: "row",
-    gap: 5,
-  },
-  miniGlassCircle: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  miniBody: {
-    flex: 1,
-    paddingHorizontal: 10,
-    gap: 8,
-  },
-  miniCard: {
-    borderRadius: 12,
-    borderCurve: "continuous",
-    padding: 9,
-  },
-  miniBottomCard: {
-    opacity: 0.92,
-  },
-  miniRowHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 6,
-  },
-  miniAccentBar: {
-    width: 4,
-    height: 12,
-    borderRadius: 2,
-  },
-  miniSubBlock: {
-    borderRadius: 7,
-    padding: 6,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  miniInsetChip: {
-    width: 12,
-    height: 12,
-    borderRadius: 4,
-  },
-  miniLineLong: {
-    height: 5,
-    borderRadius: 3,
-    width: "72%",
-  },
-  miniLineMed: {
-    height: 5,
-    borderRadius: 3,
-    width: "54%",
-  },
-  miniLineShort: {
-    height: 5,
-    borderRadius: 3,
-    width: "38%",
-  },
+  miniTitle: { fontSize: 9, fontWeight: "700" },
+  miniBody: { flex: 1, paddingHorizontal: 8, gap: 6 },
+  inline: { flexDirection: "row", alignItems: "center", gap: 4 },
+  spaced: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 3 },
+  miniTrack: { flexDirection: "row", gap: 1, padding: 2, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
+  miniCell: { flex: 1, minHeight: 13, minWidth: 11, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  miniCapsule: { flexDirection: "row", alignItems: "center", gap: 2, paddingHorizontal: 3, borderRadius: 10, minHeight: 16, borderWidth: StyleSheet.hairlineWidth },
+  miniCourse: { flexDirection: "row", gap: 4, padding: 6, borderRadius: 11, borderWidth: StyleSheet.hairlineWidth },
+  miniAccent: { width: 2, borderRadius: 2 },
+  previewRow: { flexDirection: "row", alignItems: "center", padding: 6, gap: 5, borderRadius: 8 },
+  previewChip: { paddingHorizontal: 3, paddingVertical: 2, borderRadius: 4 },
+  summary: { padding: 8, gap: 4, borderRadius: 10, borderWidth: StyleSheet.hairlineWidth },
+  tiles: { flexDirection: "row", flexWrap: "wrap", gap: 5 },
+  tile: { width: "48%", borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, padding: 6, gap: 8 },
+  miniOrb: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", alignSelf: "flex-end", marginTop: 14, borderWidth: StyleSheet.hairlineWidth },
+  editPanel: { position: "absolute", bottom: 0, left: 0, right: 0, padding: 8, paddingBottom: 46, borderTopLeftRadius: 17, borderTopRightRadius: 17, borderWidth: 1, gap: 5 },
+  editHandle: { width: 20, height: 2, borderRadius: 1, alignSelf: "center" },
   miniDockWrap: {
     position: "absolute",
     left: 0,

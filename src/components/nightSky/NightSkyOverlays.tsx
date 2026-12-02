@@ -1,4 +1,7 @@
-import { Ionicons } from "@expo/vector-icons";
+import { NIGHT_GLASS_EDGE, NIGHT_GLASS_FILL } from "@/components/nightSky/NightSkyStyles";
+import { rgba, shiftColorTone } from "@/theme/hct";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { memo, useCallback, useMemo, useState } from "react";
 import {
   KeyboardAvoidingView,
@@ -371,6 +374,8 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
   onQuickMeteor,
   onClose,
 }: Omit<WishComposerModalProps, "visible">) {
+  const { colorScheme, isDark } = usePrismTheme();
+  const accent = isDark ? colorScheme.primary : shiftColorTone(colorScheme.primary, 35);
   const [draft, setDraft] = useState("");
   const trimmed = draft.trim();
 
@@ -438,7 +443,7 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
               maxLength={36}
               placeholder="写下今晚的小小心愿（最多 36 字）…"
               placeholderTextColor="rgba(148,163,184,0.52)"
-              selectionColor="#FDE68A"
+              selectionColor={accent}
               returnKeyType="send"
               onSubmitEditing={handleSend}
               style={styles.textInput}
@@ -456,13 +461,13 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
               style={({ pressed }) => [
                 styles.primaryButton,
                 !trimmed ? styles.primaryButtonDisabled : null,
-                pressed && trimmed ? styles.primaryButtonPressed : null,
+                trimmed ? { backgroundColor: rgba(accent, pressed ? 0.26 : 0.14), borderColor: rgba(accent, 0.36) } : null,
               ]}
             >
               <Text
                 style={[
                   styles.primaryButtonText,
-                  !trimmed ? styles.primaryButtonTextDisabled : null,
+                  !trimmed ? styles.primaryButtonTextDisabled : { color: accent },
                 ]}
               >
                 放飞星愿 ✦
@@ -475,7 +480,7 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
               onPress={onQuickMeteor}
               style={({ pressed }) => [
                 styles.secondaryButton,
-                pressed ? styles.secondaryButtonPressed : null,
+                pressed ? { backgroundColor: rgba(accent, 0.16) } : null,
               ]}
             >
               <Text style={styles.secondaryButtonText}>直接召唤一颗流星</Text>
@@ -550,8 +555,8 @@ const styles = StyleSheet.create({
     maxHeight: "86%",
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: "rgba(186,211,255,0.22)",
-    backgroundColor: "rgba(10,16,35,0.96)",
+    borderColor: NIGHT_GLASS_EDGE,
+    backgroundColor: NIGHT_GLASS_FILL,
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 14,
@@ -561,8 +566,8 @@ const styles = StyleSheet.create({
     maxWidth: 400,
     borderRadius: 24,
     borderWidth: 1,
-    borderColor: "rgba(253,230,138,0.26)",
-    backgroundColor: "rgba(10,16,35,0.97)",
+    borderColor: NIGHT_GLASS_EDGE,
+    backgroundColor: NIGHT_GLASS_FILL,
     paddingHorizontal: 18,
     paddingTop: 16,
     paddingBottom: 16,

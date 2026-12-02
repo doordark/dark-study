@@ -1,6 +1,7 @@
+import { useSheetPresence } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
-import React, { Suspense, useMemo, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import React, { Suspense, useCallback, useMemo, useState } from "react";
 import {
   Pressable,
   ScrollView,
@@ -9,12 +10,18 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Backdrop } from "@/components/Backdrop";
 import {
   PrismCard,
-  PrismLiquidGlass,
+  TabEnterSection,
   getDockBottomClearance,
 } from "@/components/prism";
 import {
@@ -30,11 +37,10 @@ import { useActiveSchedule, useStore } from "@/store/useStore";
 import { useStudyProgress } from "@/store/useStudyProgress";
 import { rgba } from "@/theme/hct";
 import {
-  SurfaceScope,
   usePrismTheme,
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
-import { AppCorner } from "@/theme/prismTokens";
+import { AppCorner, getListInsets } from "@/theme/prismTokens";
 import type { Course } from "@/types";
 import { formatTaskCountdown, getUpcomingTasks } from "@/utils/courseTasks";
 import { selectHaptic } from "@/utils/haptics";
@@ -43,6 +49,8 @@ import {
   getTodayFocusMinutes,
 } from "@/utils/studyProgress";
 import { countDistinctCourses, getSemesterStatus } from "@/utils/time";
+
+const TILE_PRESS_SPRING = { damping: 24, stiffness: 260 };
 
 interface ToolTileDef {
   id: string;
@@ -59,20 +67,27 @@ interface ToolTileDef {
 function ToolTileCard({
   item,
   width,
-  useGlass,
+  index,
+  reducedMotion,
   isDark,
   titleSize,
   subSize,
 }: {
   item: ToolTileDef;
   width: number;
-  useGlass: boolean;
+  index: number;
+  reducedMotion: boolean;
   isDark: boolean;
   titleSize: number;
   subSize: number;
 }) {
   const { colorScheme } = usePrismTheme();
-  const [pressed, setPressed] = useState(false);
+  const scale = useSharedValue(1);
+
+  const pressStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.get() }],
+  }));
+  const subLineHeight = Math.round(subSize * 1.4);
 
   const badgeBg =
     item.badgeTone === "danger"
@@ -130,52 +145,39 @@ function ToolTileCard({
       </Text>
       <Text
         numberOfLines={2}
-        style={[
-          styles.tileSub,
-          { fontSize: subSize, color: colorScheme.onSurfaceVariant },
-        ]}
+        style={{
+          fontSize: subSize,
+          lineHeight: subLineHeight,
+          minHeight: subLineHeight * 2,
+          color: colorScheme.onSurfaceVariant,
+        }}
       >
         {item.subtitle}
       </Text>
     </View>
   );
 
-  if (useGlass) {
-    return (
-      <Pressable
-        onPress={item.onPress}
-        onPressIn={() => setPressed(true)}
-        onPressOut={() => setPressed(false)}
-        accessibilityRole="button"
-        accessibilityLabel={item.title}
-        style={[
-          { width },
-          pressed ? styles.tilePressed : null,
-        ]}
-      >
-        <PrismLiquidGlass
-          preset="regular"
-          radius={AppCorner.listGroup}
-          shadow="card"
-          pressed={pressed}
-          style={styles.tileGlass}
-        >
-          <SurfaceScope level="card">{inner}</SurfaceScope>
-        </PrismLiquidGlass>
-      </Pressable>
-    );
-  }
-
   return (
-    <PrismCard
-      radius={AppCorner.listGroup}
-      shadow
-      onPress={item.onPress}
-      style={{ width }}
-      contentStyle={styles.tileCardContent}
-    >
-      {inner}
-    </PrismCard>
+    <TabEnterSection index={index} style={{ width }}>
+      <Animated.View style={pressStyle}>
+        <Pressable
+          onPress={item.onPress}
+          onPressIn={() => {
+            if (!reducedMotion) scale.set(withSpring(0.96, TILE_PRESS_SPRING));
+          }}
+          onPressOut={() => {
+            if (!reducedMotion) scale.set(withSpring(1, TILE_PRESS_SPRING));
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={item.title}
+          accessibilityHint={item.subtitle}
+        >
+          <PrismCard radius={AppCorner.xl} shadow contentStyle={styles.tileCardContent}>
+            {inner}
+          </PrismCard>
+        </Pressable>
+      </Animated.View>
+    </TabEnterSection>
   );
 }
 
@@ -183,16 +185,16 @@ function ToolTileCard({
  * 「更多」工具页：
  * 以自适应矩形小卡片承载从课表主页迁移出的待办/考试、专注/考勤、空课对比、搜索与统计、导出与分享。
  */
-export function MoreToolsScreen() {
-  const { isDark, colorScheme, floatingNavBar, liquidGlassMode } =
-    usePrismTheme();
-  const useGlass = liquidGlassMode !== "none";
+export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) {
+  const router = useRouter();
+  const { isDark, colorScheme, floatingNavBar } = usePrismTheme();
+  const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, fontScale } = useWindowDimensions();
+  const { margin } = getListInsets(winW);
   const dockClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
 
-  const headerTitleSize = useScaledFont(26);
-  const headerSubSize = useScaledFont(13);
+  const pageTitleSize = useScaledFont(30);
   const tileTitleSize = useScaledFont(15.5);
   const tileSubSize = useScaledFont(12);
 
@@ -205,6 +207,20 @@ export function MoreToolsScreen() {
   const peerCount = usePeerSchedules((s) => s.peers.length);
 
   const now = useForegroundClock();
+  useFocusEffect(useCallback(() => {
+    const tools = [LazyCourseTaskSheet, LazyCourseStudyModal, LazyPeerCompareModal,
+      LazyCourseSearchStatsModal, LazyScheduleExportModal];
+    let index = 0;
+    let idle: number | undefined;
+    const preloadNext = () => {
+      const tool = tools[index++];
+      if (!tool) return;
+      void tool.preload().catch(() => {});
+      idle = requestIdleCallback(preloadNext);
+    };
+    idle = requestIdleCallback(preloadNext);
+    return () => { if (idle !== undefined) cancelIdleCallback(idle); };
+  }, []));
   const nowMs = Math.floor(now.getTime() / 60_000) * 60_000;
   const semesterStatus = useMemo(
     () => getSemesterStatus(schedule, now),
@@ -214,10 +230,15 @@ export function MoreToolsScreen() {
   const totalWeeks = semesterStatus.totalWeeks;
 
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
+  const taskSheetOpenSheet = useSheetPresence(taskSheetOpen);
   const [studyModalOpen, setStudyModalOpen] = useState(false);
+  const studyModalOpenSheet = useSheetPresence(studyModalOpen);
   const [peerCompareOpen, setPeerCompareOpen] = useState(false);
+  const peerCompareOpenSheet = useSheetPresence(peerCompareOpen);
   const [searchStatsOpen, setSearchStatsOpen] = useState(false);
+  const searchStatsOpenSheet = useSheetPresence(searchStatsOpen);
   const [exportOpen, setExportOpen] = useState(false);
+  const exportOpenSheet = useSheetPresence(exportOpen);
 
   const pendingTaskCount = useMemo(
     () => courseTasks.reduce((n, t) => n + (t.completedAt ? 0 : 1), 0),
@@ -246,7 +267,9 @@ export function MoreToolsScreen() {
     [schedule.courses],
   );
 
-  const cardWidth = Math.max(140, Math.floor((winW - 32 - 12) / 2));
+  const contentWidth = winW - 2 * margin;
+  const twoColumns = contentWidth >= 300 * Math.max(1, tileSubSize * fontScale / 12);
+  const cardWidth = Math.floor(twoColumns ? (contentWidth - 12) / 2 : contentWidth);
 
   const tools = useMemo<ToolTileDef[]>(() => {
     const taskSubtitle = topTask
@@ -327,8 +350,8 @@ export function MoreToolsScreen() {
       },
       {
         id: "export",
-        title: "导出与分享",
-        subtitle: "生成精美课表壁纸、ICS 日历或文本",
+        title: "课表与成绩导出",
+        subtitle: "高清壁纸、ICS 日历与成绩单导出",
         icon: "share-outline",
         tint: colorScheme.tertiary,
         onPress: () => {
@@ -367,47 +390,36 @@ export function MoreToolsScreen() {
     });
   };
 
+  const ScreenBackground = inTabBar ? View : Backdrop;
+
   return (
     <View style={styles.root}>
-      <Backdrop>
+      <ScreenBackground style={styles.root}>
+        <TabEnterSection index={0} style={[styles.rootHeader, { paddingHorizontal: margin }]}>
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={[styles.pageTitle, { fontSize: pageTitleSize, color: colorScheme.onSurface }]}
+          >
+            更多
+          </Text>
+        </TabEnterSection>
         <ScrollView
           style={styles.scroll}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingBottom: dockClearance + 16 },
+            { paddingHorizontal: margin, paddingBottom: dockClearance + 16 },
           ]}
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.headerBlock}>
-            <Text
-              style={[
-                styles.headerTitle,
-                { fontSize: headerTitleSize, color: colorScheme.onSurface },
-              ]}
-            >
-              更多
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.headerSub,
-                {
-                  fontSize: headerSubSize,
-                  color: colorScheme.onSurfaceVariant,
-                },
-              ]}
-            >
-              {schedule.name} · 第 {activeWeek} 周
-            </Text>
-          </View>
-
           <View style={styles.grid}>
-            {tools.map((item) => (
+            {tools.map((item, index) => (
               <ToolTileCard
                 key={item.id}
                 item={item}
                 width={cardWidth}
-                useGlass={useGlass}
+                index={index}
+                reducedMotion={reducedMotion}
                 isDark={isDark}
                 titleSize={tileTitleSize}
                 subSize={tileSubSize}
@@ -415,22 +427,24 @@ export function MoreToolsScreen() {
             ))}
           </View>
         </ScrollView>
-      </Backdrop>
+      </ScreenBackground>
 
-      {taskSheetOpen ? (
+      {taskSheetOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyCourseTaskSheet
-            visible
+            visible={taskSheetOpen}
+            onExited={taskSheetOpenSheet.onExited}
             schedule={schedule}
             onClose={() => setTaskSheetOpen(false)}
           />
         </Suspense>
       ) : null}
 
-      {studyModalOpen ? (
+      {studyModalOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyCourseStudyModal
-            visible
+            visible={studyModalOpen}
+            onExited={studyModalOpenSheet.onExited}
             course={null}
             schedule={schedule}
             isDark={isDark}
@@ -441,10 +455,11 @@ export function MoreToolsScreen() {
         </Suspense>
       ) : null}
 
-      {peerCompareOpen ? (
+      {peerCompareOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyPeerCompareModal
-            visible
+            visible={peerCompareOpen}
+            onExited={peerCompareOpenSheet.onExited}
             schedule={schedule}
             currentWeek={activeWeek}
             isDark={isDark}
@@ -453,10 +468,11 @@ export function MoreToolsScreen() {
         </Suspense>
       ) : null}
 
-      {searchStatsOpen ? (
+      {searchStatsOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyCourseSearchStatsModal
-            visible
+            visible={searchStatsOpen}
+            onExited={searchStatsOpenSheet.onExited}
             schedule={schedule}
             currentWeek={activeWeek}
             onClose={() => setSearchStatsOpen(false)}
@@ -465,10 +481,11 @@ export function MoreToolsScreen() {
         </Suspense>
       ) : null}
 
-      {exportOpen ? (
+      {exportOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyScheduleExportModal
-            visible
+            visible={exportOpen}
+            onExited={exportOpenSheet.onExited}
             schedule={schedule}
             currentWeek={activeWeek}
             isDark={isDark}
@@ -487,33 +504,21 @@ const styles = StyleSheet.create({
   scroll: {
     flex: 1,
   },
-  scrollContent: {
-    paddingHorizontal: 16,
+  rootHeader: {
     paddingTop: 10,
+    paddingBottom: 8,
   },
-  headerBlock: {
-    marginBottom: 16,
-  },
-  headerTitle: {
+  pageTitle: {
     fontWeight: "800",
-    lineHeight: 32,
+    letterSpacing: -0.4,
   },
-  headerSub: {
-    marginTop: 4,
-    fontWeight: "500",
+  scrollContent: {
+    paddingTop: 6,
   },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 12,
-  },
-  tilePressed: {
-    opacity: 0.86,
-    transform: [{ scale: 0.98 }],
-  },
-  tileGlass: {
-    padding: 14,
-    minHeight: 122,
   },
   tileCardContent: {
     padding: 14,
@@ -558,8 +563,5 @@ const styles = StyleSheet.create({
   tileTitle: {
     fontWeight: "700",
     marginBottom: 4,
-  },
-  tileSub: {
-    lineHeight: 17,
   },
 });

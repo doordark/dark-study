@@ -10,7 +10,10 @@ module.exports = function createLoader(mocks = {}) {
     target.require = name => {
       if (Object.hasOwn(mocks, name)) return mocks[name];
       if (name.startsWith('@/')) return load('src/' + name.slice(2));
-      if (name.startsWith('.') && !path.extname(name)) return load(path.resolve(path.dirname(filename), name));
+      if (name.startsWith('.')) {
+        const resolved = path.resolve(path.dirname(filename), name);
+        return path.extname(resolved) === '.json' ? require(resolved) : load(resolved);
+      }
       return require(name);
     };
     target._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText, filename);

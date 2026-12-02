@@ -53,12 +53,15 @@ import {
   Twinkle,
   WishMeteor,
 } from "@/components/nightSky/NightSkyPrimitives";
-import { nightSkyStyles } from "@/components/nightSky/NightSkyStyles";
+import { NIGHT_GLASS_EDGE, NIGHT_GLASS_FILL, nightSkyStyles } from "@/components/nightSky/NightSkyStyles";
 import { useNightSkyState } from "@/components/nightSky/useNightSkyState";
+import { rgba, shiftColorTone } from "@/theme/hct";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { playSfx, playStarScaleNote, risingRate } from "@/services/soundEffects";
 import { useSettings } from "@/store/useSettings";
 import { successHaptic, tapHaptic, thumpHaptic } from "@/utils/haptics";
+import { glassModeToRenderQuality } from "@/utils/renderQuality";
 import {
   DEFAULT_NIGHT_CHRONICLE,
   NIGHT_CONSTELLATIONS,
@@ -109,7 +112,11 @@ export function NightSky({
 }: NightSkyProps) {
   const { width: w, height: h } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const qualityMode = useSettings((s) => s.renderQuality);
+  const { isDark, colorScheme } = usePrismTheme();
+  const nightAccent = isDark ? colorScheme.primary : shiftColorTone(colorScheme.primary, 35);
+  const nightActionFill = (pressed: boolean) => pressed ? rgba(nightAccent, 0.24) : NIGHT_GLASS_FILL;
+  const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
+  const qualityMode = glassModeToRenderQuality(liquidGlassMode);
 
   const [bloodMoonPhase, setBloodMoonPhase] = useState<BloodMoonPhase>("idle");
   const [farmHandoffActive, setFarmHandoffActive] = useState(false);
@@ -145,6 +152,9 @@ export function NightSky({
   const dragCoords = useSharedValue<number[]>(INITIAL_DRAG_COORDS);
   const dragActive = useSharedValue(0);
   const whaleBubbleAnim = useSharedValue(0);
+  const whaleTrackX = useSharedValue(w * 0.3);
+  const whaleTrackY = useSharedValue(insets.top + (compact ? 186 : 204));
+  const whaleBubbleW = useSharedValue(220);
   const bloodMoonShakeX = useSharedValue(0);
   const bloodMoonShakeY = useSharedValue(0);
   const bloodMoonShock = useSharedValue(0);
@@ -278,13 +288,30 @@ export function NightSky({
     ],
   }));
   const bloodVeilStyle = useAnimatedStyle(() => ({ opacity: bloodMoonVeil.value }));
-  const whaleBubbleStyle = useAnimatedStyle(() => ({
-    opacity: whaleBubbleAnim.value,
-    transform: [
-      { translateY: (1 - whaleBubbleAnim.value) * -6 },
-      { scale: 0.9 + whaleBubbleAnim.value * 0.1 },
-    ],
-  }));
+  const whaleBubbleStyle = useAnimatedStyle(() => {
+    const bw = whaleBubbleW.value;
+    const maxLeft = Math.max(14, w - bw - 14);
+    const left = Math.max(14, Math.min(maxLeft, whaleTrackX.value - bw / 2));
+    const edgeFade =
+      whaleTrackX.value < -24 || whaleTrackX.value > w + 24 ? 0.25 : 1;
+    return {
+      opacity: whaleBubbleAnim.value * edgeFade,
+      transform: [
+        { translateX: left },
+        { translateY: whaleTrackY.value + 2 + (1 - whaleBubbleAnim.value) * -6 },
+        { scale: 0.9 + whaleBubbleAnim.value * 0.1 },
+      ],
+    };
+  });
+  const whaleTailStyle = useAnimatedStyle(() => {
+    const bw = whaleBubbleW.value;
+    const maxLeft = Math.max(14, w - bw - 14);
+    const left = Math.max(14, Math.min(maxLeft, whaleTrackX.value - bw / 2));
+    const relTail = Math.max(22, Math.min(bw - 22, whaleTrackX.value - left)) - 10;
+    return {
+      transform: [{ translateX: relTail }],
+    };
+  });
   const panelStyle = useAnimatedStyle(() => {
     const enterOpacity = Math.max(0, (fade.value - 0.2) / 0.8);
     const pureVisible = 1 - pureAnim.value;
@@ -587,6 +614,7 @@ export function NightSky({
               <WhaleSkyCameo
                 visible={sky.showWhaleCameo} w={w} top={insets.top + (compact ? 94 : 110)}
                 motion={motionEnabled} onTap={sky.handleWhaleTap}
+                trackX={whaleTrackX} trackY={whaleTrackY}
               />
             ) : null}
 
@@ -638,10 +666,10 @@ export function NightSky({
                       onPress={sky.openWishComposer}
                       style={({ pressed }) => [
                         nightSkyStyles.wishChip,
-                        { backgroundColor: pressed ? "rgba(253,230,138,0.2)" : "rgba(253,230,138,0.08)" },
+                        { backgroundColor: nightActionFill(pressed) },
                       ]}
                     >
-                      <Text style={nightSkyStyles.wishChipText}>✦ 许愿</Text>
+                      <Text style={[nightSkyStyles.wishChipText, { color: nightAccent }]}>✦ 许愿</Text>
                     </Pressable>
                     {celestial.badge ? (
                       <View pointerEvents="none" style={nightSkyStyles.celestialBadge}>
@@ -666,10 +694,10 @@ export function NightSky({
                       onPress={sky.handleOpenAtlas}
                       style={({ pressed }) => [
                         nightSkyStyles.atlasChip,
-                        { backgroundColor: pressed ? "rgba(125,211,252,0.2)" : "rgba(125,211,252,0.08)" },
+                        { backgroundColor: nightActionFill(pressed) },
                       ]}
                     >
-                      <Text style={nightSkyStyles.atlasChipText}>
+                      <Text style={[nightSkyStyles.atlasChipText, { color: nightAccent }]}>
                         {`星图 ${sky.unlockedCount}/${NIGHT_CONSTELLATIONS.length}`}
                       </Text>
                     </Pressable>
@@ -693,26 +721,37 @@ export function NightSky({
                 pointerEvents="none"
                 style={[
                   nightSkyStyles.whaleBubbleWrap,
-                  { top: insets.top + (compact ? 186 : 204) },
                   whaleBubbleStyle,
                 ]}
               >
-                <Svg width={16} height={10} viewBox="0 0 16 10" style={nightSkyStyles.whaleBubblePointer}>
-                  <Path d="M1 10 L8 1.5 L15 10 Z" fill="#0D1B3E" stroke="rgba(125,211,252,0.52)" strokeWidth={1} />
-                </Svg>
-                <View style={[nightSkyStyles.whaleBubbleOuter, { maxWidth: Math.min(316, w - 44) }]}>
+                <Animated.View style={[nightSkyStyles.whaleBubblePointer, whaleTailStyle]}>
+                  <Svg width={20} height={11} viewBox="0 0 20 11">
+                    <Path
+                      d="M1 11 C5 11, 8 3, 10 1.5 C12 3, 15 11, 19 11 Z"
+                      fill="rgba(16, 30, 62, 0.88)"
+                    />
+                    <Path
+                      d="M1.5 10.5 C5.5 10.5, 8 3.2, 10 1.5 C12 3.2, 14.5 10.5, 18.5 10.5"
+                      fill="none"
+                      stroke="rgba(186, 230, 253, 0.42)"
+                      strokeWidth={1.1}
+                      strokeLinecap="round"
+                    />
+                  </Svg>
+                </Animated.View>
+                <View
+                  onLayout={(e) => {
+                    whaleBubbleW.value = e.nativeEvent.layout.width;
+                  }}
+                  style={[nightSkyStyles.whaleBubbleOuter, { maxWidth: Math.min(256, w - 36) }]}
+                >
                   <LinearGradient
-                    colors={["rgba(13,27,62,0.94)", "rgba(8,17,42,0.92)", "rgba(19,26,58,0.94)"]}
+                    colors={[rgba(nightAccent, 0.22), "rgba(15, 29, 60, 0.86)", "rgba(11, 21, 46, 0.90)"]}
                     start={{ x: 0, y: 0 }}
                     end={{ x: 1, y: 1 }}
                     style={nightSkyStyles.whaleBubbleGradient}
                   >
-                    <View style={nightSkyStyles.whaleBubbleInner}>
-                      <View style={nightSkyStyles.whaleBubbleBadge}>
-                        <Text style={nightSkyStyles.whaleBubbleBadgeText}>✦ 大肥鱼 · 星海漫游</Text>
-                      </View>
-                      <Text style={nightSkyStyles.whaleBubbleText}>{sky.whaleBubble}</Text>
-                    </View>
+                    <Text style={nightSkyStyles.whaleBubbleText}>{sky.whaleBubble}</Text>
                   </LinearGradient>
                 </View>
               </Animated.View>
@@ -778,7 +817,7 @@ export function NightSky({
                   nightSkyStyles.pureRestorePill,
                   {
                     bottom: insets.bottom + (compact ? 14 : 22),
-                    backgroundColor: pressed ? "rgba(24,38,72,0.88)" : "rgba(12,18,38,0.78)",
+                    backgroundColor: nightActionFill(pressed),
                   },
                 ]}
               >
@@ -810,7 +849,7 @@ export function NightSky({
                 />
                 <LinearGradient
                   pointerEvents="none"
-                  colors={["rgba(7,12,30,0.24)", "rgba(7,12,30,0.4)"]}
+                  colors={[rgba(nightAccent, 0.08), NIGHT_GLASS_FILL]}
                   style={nightSkyStyles.fill}
                 />
 
@@ -927,7 +966,7 @@ export function NightSky({
                         tapHaptic();
                         close();
                       }}
-                      style={nightSkyStyles.closeBtn}
+                      style={({ pressed }) => [nightSkyStyles.closeBtn, { backgroundColor: nightActionFill(pressed), borderColor: NIGHT_GLASS_EDGE }]}
                     >
                       <Text style={nightSkyStyles.closeBtnText}>回到现实</Text>
                     </Pressable>

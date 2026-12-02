@@ -544,15 +544,15 @@ function testSettingsAndVoiceUiCleanup() {
   const settingsRootSrc = fs.readFileSync(path.join(root, "src/screens/SettingsScreen.tsx"), "utf8");
   const settingsSrc = fs.readFileSync(path.join(root, "src/screens/settings/AiPetSettings.tsx"), "utf8");
   assert(
-    settingsSrc.includes("如 deepseek-flash / gemini-3.8-flash / qwen3.8-flash"),
-    "AiPetSettings must show 2026 text model placeholder",
+    settingsSrc.includes('activePreset.defaultTextModel || "输入文本模型 ID"'),
+    "AiPetSettings must show text model placeholder from active preset",
   );
   assert(
-    settingsSrc.includes("输入或粘贴 AIza…（Google AI Studio Key）"),
+    settingsSrc.includes("输入 AIza…"),
     "AiPetSettings must show Gemini API key placeholder",
   );
   assert(
-    settingsSrc.includes("输入或粘贴 sk-or-…"),
+    settingsSrc.includes("输入 sk-or-…"),
     "AiPetSettings must show OpenRouter API key placeholder",
   );
   assert(
@@ -560,14 +560,33 @@ function testSettingsAndVoiceUiCleanup() {
       !settingsRootSrc.includes("允许大肥鱼参考成绩与空课"),
     "SettingsScreen/AiPetSettings must remove whaleShareGrades toggle from outer AI card",
   );
-  assert(settingsSrc.includes("成绩感知"), "AiPetSettings AI entry subtitle must mention 成绩感知");
+  assert(
+    settingsSrc.includes('title="联网搜索"') &&
+      settingsSrc.includes('aiProvider === "deepseek"') &&
+      settingsSrc.includes("webSearchEnabled"),
+    "AiPetSettings must render DeepSeek 联网搜索 secondary switch only when aiProvider === deepseek",
+  );
 
   const whaleSettingsSrc = fs.readFileSync(path.join(root, "src/screens/WhaleSettingsScreen.tsx"), "utf8");
-  assert(
-    whaleSettingsSrc.includes("允许大肥鱼参考成绩与空课") &&
-      whaleSettingsSrc.includes("whaleShareGrades"),
-    "WhaleSettingsScreen AgentSkillsEditor must host whaleShareGrades toggle",
-  );
+  for (const forbidden of [
+    "DeepSeek 官方联网搜索",
+    "思考深度模式",
+    "Agent 本地技能权限",
+    "允许大肥鱼参考成绩与空课",
+  ]) {
+    assert(!whaleSettingsSrc.includes(forbidden), `WhaleSettingsScreen must remove legacy label: ${forbidden}`);
+  }
+  for (const required of [
+    "思考模式",
+    "本地技能",
+    "读取与操作课表",
+    "调整主题与背景",
+    "生成图片",
+    "桌宠操作",
+    "setWhaleShareGrades",
+  ]) {
+    assert(whaleSettingsSrc.includes(required), `WhaleSettingsScreen must include simplified skill item: ${required}`);
+  }
 
   const voiceSrc = fs.readFileSync(path.join(root, "src/components/WhaleVoiceSettings.tsx"), "utf8");
   assert(voiceSrc.includes("大肥鱼鱼语"), "WhaleVoiceSettings must retain 大肥鱼鱼语 toggle");

@@ -33,6 +33,7 @@ export interface PrismRowProps {
   haptic?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
+  accessibilityRole?: "button" | "radio" | "checkbox";
 }
 
 /**
@@ -55,12 +56,14 @@ export function PrismRow({
   haptic = true,
   style,
   accessibilityLabel,
+  accessibilityRole = "button",
 }: PrismRowProps) {
   const { colorScheme } = usePrismTheme();
   const titleSize = useScaledFont(16);
   const subtitleSize = useScaledFont(13);
   const valueSize = useScaledFont(15);
 
+  const accessibilityState = accessibilityRole === "button" ? { disabled, selected } : { disabled, checked: selected };
   const interactive = Boolean(onPress || onLongPress) && !disabled;
   const titleColor = disabled
     ? rgba(colorScheme.onSurface, 0.38)
@@ -145,7 +148,7 @@ export function PrismRow({
     return (
       <View
         accessibilityLabel={accessibilityLabel ?? title}
-        accessibilityState={{ disabled, selected }}
+        accessibilityState={accessibilityState}
       >
         {content}
       </View>
@@ -155,9 +158,9 @@ export function PrismRow({
   return (
     <Pressable
       disabled={!interactive}
-      accessibilityRole="button"
+      accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel ?? title}
-      accessibilityState={{ disabled, selected }}
+      accessibilityState={accessibilityState}
       onPress={
         onPress
           ? () => {

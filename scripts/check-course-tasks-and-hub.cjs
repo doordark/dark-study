@@ -334,6 +334,37 @@ async function run() {
   assert.equal(notifications.cancelled.length, 2);
   assert.equal(notifications.scheduled.length, 0);
 
+  // Dense schedules must keep the same chronological prefix and the task reservation.
+  const { addDays, toIsoDate } = load("src/utils/time.ts");
+  const firstDay = addDays(new Date(), 14);
+  const denseSchedule = {
+    ...activeAfterReplace,
+    startDate: toIsoDate(firstDay),
+    endDate: toIsoDate(addDays(firstDay, 7 * 24)),
+    totalWeeks: 24,
+    courses: Array.from({ length: 60 }, (_, index) => ({
+      ...activeAfterReplace.courses[0],
+      id: `dense-${index}`,
+      name: `课程 ${index}`,
+      weekday: 7 - index % 7,
+      startTime: index % 2 ? "08:00" : "14:00",
+      weeks: [8, 3, 3, 1, 24, 13, 2, 17, 4],
+    })),
+  };
+  const fullPlan = remindersMod.buildCourseReminders(denseSchedule, 15, 3);
+  assert.ok(fullPlan.length > 900);
+  notifications.existing = [];
+  const summary = await remindersMod.getCourseReminderSummary(denseSchedule, 15, 3);
+  assert.equal(summary.totalPlanned, fullPlan.length);
+  assert.equal(summary.capped, true);
+  await remindersMod.syncCourseReminders(denseSchedule, true, 15, 3, taskFixtures);
+  const actualCourses = notifications.scheduled.filter(row => row.content.data.kind === "dark-study-course-reminder");
+  assert.deepEqual(
+    actualCourses.map(row => ({ title: row.content.title, body: row.content.body, date: row.trigger.date })),
+    fullPlan.slice(0, 450 - builtTaskReminders.length),
+  );
+  assert.equal(notifications.scheduled.length, 450);
+
   /* 4. ai.ts pendingTasks injection into Whale live snapshot */
   useStore.setState({
     courseTasks: [

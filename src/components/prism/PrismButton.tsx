@@ -10,9 +10,10 @@ import {
   type ViewStyle,
 } from "react-native";
 
-import { PrismLiquidGlass } from "@/components/prism/PrismLiquidGlass";
+import { PrismLiquidGlass, usePrismGlassMode, usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import { rgba } from "@/theme/hct";
 import {
+  useIsInSheet,
   usePrismTheme,
   useRaisedSurfaceLevel,
   useScaledFont,
@@ -74,6 +75,13 @@ export function PrismButton({
 }: PrismButtonProps) {
   const { isDark, colorScheme } = usePrismTheme();
   const raisedLevel = useRaisedSurfaceLevel();
+  const nestedFill = usePrismNestedFill("block");
+  const mode = usePrismGlassMode();
+  const inSheet = useIsInSheet();
+  const whiteTonal = inSheet && !isDark && mode !== "none";
+  const tonalFill = mode === "none"
+    ? resolveSurfaceColor(colorScheme, raisedLevel)
+    : whiteTonal ? rgba("#FFFFFF", 0.84) : nestedFill;
   const spec = SIZE_SPECS[size];
   const fontSize = useScaledFont(spec.font);
   const [glassPressed, setGlassPressed] = useState(false);
@@ -88,7 +96,7 @@ export function PrismButton({
         bgColor:
           variant === "text"
             ? "transparent"
-            : rgba(colorScheme.onSurface, 0.08),
+            : tonalFill,
         fgColor: rgba(colorScheme.onSurface, 0.38),
         pressWash: "transparent",
       };
@@ -103,13 +111,13 @@ export function PrismButton({
         };
       case "tonal":
         return {
-          bgColor: resolveSurfaceColor(colorScheme, raisedLevel),
+          bgColor: tonalFill,
           fgColor: tintColor ?? colorScheme.onSurface,
           pressWash: rgba(colorScheme.onSurface, 0.1),
         };
       case "destructive":
         return {
-          bgColor: rgba(colorScheme.destructive, 0.14),
+          bgColor: mode === "none" ? colorScheme.errorContainer : rgba(colorScheme.destructive, 0.14),
           fgColor: colorScheme.destructive,
           pressWash: rgba(colorScheme.destructive, 0.14),
         };
@@ -121,7 +129,7 @@ export function PrismButton({
         };
       case "glass":
         return {
-          bgColor: "transparent",
+          bgColor: tintColor ?? tonalFill,
           fgColor: tintColor
             ? colorScheme.onPrimary
             : isDisabled
@@ -178,7 +186,7 @@ export function PrismButton({
     onPress();
   };
 
-  if (variant === "glass") {
+  if (variant === "glass" && mode !== "none" && !inSheet) {
     return (
       <Pressable
         disabled={isDisabled}
@@ -224,6 +232,10 @@ export function PrismButton({
           borderRadius: AppCorner.full,
           borderCurve: "continuous",
           backgroundColor: bgColor,
+          ...(whiteTonal && variant === "tonal" ? {
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: rgba(colorScheme.onSurface, 0.08),
+          } : {}),
         },
         fullWidth ? styles.fullWidth : styles.selfWrap,
         style,

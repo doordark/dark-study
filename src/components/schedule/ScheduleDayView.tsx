@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Pressable,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +10,7 @@ import {
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  cancelAnimation,
   Easing,
   FadeInDown,
   runOnJS,
@@ -22,12 +23,13 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CourseCard, EmptySlotCard } from "@/components/CourseCard";
-import { GlassContainer } from "@/components/GlassContainer";
 import {
   PrismButton,
   PrismCard,
   getDockBottomClearance,
 } from "@/components/prism";
+import { PrismPill } from "@/components/prism/PrismPill";
+import { PrismSelectionTrack } from "@/components/prism/PrismSelectionTrack";
 import { GravityCard } from "@/components/ZeroG";
 import { WEEKDAY_LABELS } from "@/constants/palette";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
@@ -92,7 +94,6 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
   onQuickActions,
 }: ScheduleDayViewProps) {
   const { colorScheme, floatingNavBar, liquidGlassMode } = usePrismTheme();
-  const useGlassSurface = liquidGlassMode !== "none";
   const insets = useSafeAreaInsets();
   const bottomClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
 
@@ -128,6 +129,14 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
   /* ---------------- 日视图：左右滑动切换星期 ---------------- */
   const liftDistance = Math.round(Math.min(winH * 0.07, 64));
   const dayTx = useSharedValue(0);
+  const [captureRefreshToken, setCaptureRefreshToken] = useState(0);
+  const bumpCaptureRefresh = useCallback(() => setCaptureRefreshToken((token) => token + 1), []);
+  const refreshNativeCapture = Platform.OS === "android";
+  const finishDaySlide = useCallback((finished?: boolean) => {
+    "worklet";
+    if (finished && refreshNativeCapture) runOnJS(bumpCaptureRefresh)();
+  }, [bumpCaptureRefresh, refreshNativeCapture]);
+  useEffect(() => () => cancelAnimation(dayTx), [dayTx]);
   const winWRef = useRef(winW);
   useEffect(() => {
     winWRef.current = winW;
@@ -148,7 +157,7 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
         .onEnd((e, success) => {
           if (!success) {
             dayTx.set(
-              withSpring(0, { damping: 26, stiffness: 240, mass: 1 }),
+              withSpring(0, { damping: 26, stiffness: 240, mass: 1 }, finishDaySlide),
             );
             return;
           }
@@ -190,11 +199,11 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
                 damping: 26,
                 stiffness: 240,
                 mass: 1,
-              }),
+              }, finishDaySlide),
             );
           }
         }),
-    [weekday, activeWeek, totalWeeks, winW, dayTx, onGoToDay, reducedMotion],
+    [weekday, activeWeek, totalWeeks, winW, dayTx, onGoToDay, reducedMotion, finishDaySlide],
   );
 
   useEffect(() => {
@@ -207,68 +216,15 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
       withTiming(0, {
         duration: 200,
         easing: Easing.out(Easing.cubic),
-      }),
+      }, finishDaySlide),
     );
-  }, [dayState, reducedMotion, dayTx]);
+  }, [dayState, reducedMotion, dayTx, finishDaySlide]);
 
   const daySlideStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: dayTx.value }],
   }));
 
-  const weekdayBarContent = (
-    <View style={styles.weekdayRow}>
-      {WEEKDAY_LABELS.map((label, i) => {
-        const day = i + 1;
-        // 仅在「处于本学期且正在浏览真实本周」时点亮今日指示圆点
-        const isToday = isCurrentRealWeek && day === todayWeekday;
-        const isSel = day === weekday;
-        return (
-          <Pressable
-            key={label}
-            onPress={() => onSelectWeekday(day)}
-            onLongPress={day === 7 ? onAfterHoursCoffee : undefined}
-            delayLongPress={1200}
-            style={styles.weekdayItem}
-          >
-            <View
-              style={[
-                styles.weekdayPill,
-                isSel ? { backgroundColor: colorScheme.primary } : null,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.weekdayText,
-                  {
-                    fontSize: dayLabelSize,
-                    color: isSel
-                      ? colorScheme.onPrimary
-                      : isToday
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                  },
-                ]}
-              >
-                {label}
-              </Text>
-              <View
-                style={[
-                  styles.todayDot,
-                  {
-                    backgroundColor: isToday
-                      ? isSel
-                        ? colorScheme.onPrimary
-                        : colorScheme.primary
-                      : "transparent",
-                  },
-                ]}
-              />
-            </View>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
+  const markedDay = isCurrentRealWeek ? todayWeekday : undefined;
 
   const emptyDayContent = (
     <View style={styles.emptyCardBody}>
@@ -315,13 +271,31 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
     <>
       {/* ---------- 星期选择（仅日视图） ---------- */}
       <View style={styles.weekdayBarOuter}>
-        {useGlassSurface ? (
-          <GlassContainer radius={16} intensity={42} borderOpacity={0.2}>
-            {weekdayBarContent}
-          </GlassContainer>
-        ) : (
-          <PrismCard radius={AppCorner.md}>{weekdayBarContent}</PrismCard>
-        )}
+        <PrismPill>
+          <PrismSelectionTrack
+            selectedIndex={weekday - 1}
+            markedIndex={markedDay == null ? undefined : markedDay - 1}
+            gap={4}
+            style={styles.weekdayRow}
+            draggable
+            onSelect={(index) => onSelectWeekday(index + 1)}
+            options={WEEKDAY_LABELS.map((label, index) => ({
+              label,
+              onLongPress: index === 6 ? onAfterHoursCoffee : undefined,
+              delayLongPress: 1200,
+              content: (
+                <Text style={[styles.weekdayText, {
+                  fontSize: dayLabelSize,
+                  color: index + 1 === weekday || index + 1 === markedDay
+                    ? colorScheme.primary
+                    : colorScheme.onSurfaceVariant,
+                }]}>
+                  {label}
+                </Text>
+              ),
+            }))}
+          />
+        </PrismPill>
       </View>
 
       {/* ---------- 日课表卡片流 ---------- */}
@@ -339,26 +313,16 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
               {dayCourses.length === 0 ? (
                 <Animated.View
                   entering={
-                    reducedMotion
+                    reducedMotion || liquidGlassMode !== "none"
                       ? undefined
                       : FadeInDown.duration(220).easing(
                           Easing.out(Easing.cubic),
                         )
                   }
                 >
-                  {useGlassSurface ? (
-                    <GlassContainer
-                      radius={22}
-                      intensity={40}
-                      borderOpacity={0.2}
-                    >
-                      {emptyDayContent}
-                    </GlassContainer>
-                  ) : (
-                    <PrismCard radius={AppCorner.xl}>
-                      {emptyDayContent}
-                    </PrismCard>
-                  )}
+                  <PrismCard radius={AppCorner.xl}>
+                    {emptyDayContent}
+                  </PrismCard>
                 </Animated.View>
               ) : (
                 <View style={styles.cardsColumn}>
@@ -416,6 +380,8 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
                           course={course}
                           periods={periods}
                           index={i}
+                          skipEntering={dayState.dir !== 0}
+                          refreshToken={refreshNativeCapture ? captureRefreshToken : undefined}
                           conflict={conflicts.has(course.id)}
                           conflictWith={conflicts.get(course.id)}
                           active={courseActive}
@@ -431,7 +397,7 @@ export const ScheduleDayView = React.memo(function ScheduleDayView({
 
                   <Animated.View
                     entering={
-                      reducedMotion
+                      reducedMotion || liquidGlassMode !== "none"
                         ? undefined
                         : FadeInDown.delay(
                             Math.min(dayCourses.length, 6) * 42,
@@ -463,25 +429,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   weekdayRow: {
-    flexDirection: "row",
-    padding: 4,
-  },
-  weekdayItem: {
-    flex: 1,
-  },
-  weekdayPill: {
-    alignItems: "center",
-    borderRadius: 11,
-    paddingVertical: 6,
+    height: 38,
+    marginHorizontal: 6,
   },
   weekdayText: {
     fontWeight: "600",
-  },
-  todayDot: {
-    marginTop: 4,
-    width: 4,
-    height: 4,
-    borderRadius: 2,
   },
   listWrap: {
     marginTop: 8,

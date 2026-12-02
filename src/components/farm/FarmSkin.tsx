@@ -212,7 +212,16 @@ export function FarmPortraitFrame({
           }}
         />
       ) : null}
-      <View style={{ alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          width: size - innerInset * 2,
+          height: size - innerInset * 2,
+          borderRadius: Math.round(size * 0.14),
+          overflow: 'hidden',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
         {children}
       </View>
     </View>

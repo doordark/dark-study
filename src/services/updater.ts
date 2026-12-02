@@ -11,7 +11,7 @@ import {
   UPDATE_ROUTE_CACHE_TTL_MS,
   UPDATE_ROUTE_PROBE_TIMEOUT_MS,
 } from "@/config/update";
-import { sha256Bytes, Sha256Hasher } from "@/utils/sha256";
+import { Sha256Hasher } from "@/utils/sha256";
 
 /** 覆盖安装的 APK MIME 类型 */
 const APK_MIME = "application/vnd.android.package-archive";
@@ -19,7 +19,8 @@ const APK_MIME = "application/vnd.android.package-archive";
 const FLAG_GRANT_READ = 1;
 
 const APK_DIR = "update-apk";
-const STREAM_CHUNK_SIZE = 256 * 1024;
+const STREAM_CHUNK_SIZE = 64 * 1024;
+const VERIFICATION_SLICE_MS = 6;
 const HEX64_EXACT = /^[0-9a-fA-F]{64}$/;
 const HEX64_TOKEN = /(?:^|[^0-9a-fA-F])([0-9a-fA-F]{64})(?![0-9a-fA-F])/;
 const GNU_CHECKSUM_LINE = /^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$/;
@@ -95,6 +96,7 @@ export interface ApkDownloadOptions {
   expectedSha256?: string;
   mirrorPrefix?: string;
   fallbackMirrors?: string[];
+  onVerifying?: () => void;
 }
 
 const normalize = (v: string) => v.trim().replace(/^v/i, "");
@@ -636,85 +638,61 @@ interface FileInspection {
 
 async function inspectApkFile(
   fileUri: string,
+  size: number,
   needHash: boolean,
+  isCancelled: () => boolean = () => false,
 ): Promise<FileInspection> {
-  // 1. 优先使用新版 expo-file-system File（支持流式分块或直接读取字节）
-  try {
-    const fsNext = await import("expo-file-system");
-    if (typeof fsNext?.File === "function") {
-      const file = new fsNext.File(fileUri);
-      if (typeof file.open === "function") {
-        let handle: ReturnType<typeof file.open> | null = null;
-        try {
-          handle = fsNext.FileMode?.ReadOnly
-            ? file.open(fsNext.FileMode.ReadOnly)
-            : file.open();
-          const header = new Uint8Array(4);
-          let headerPos = 0;
-          const hasher = needHash ? new Sha256Hasher() : null;
-          if (!needHash) {
-            const first = await handle.readBytes(4);
-            const bytes = first instanceof Uint8Array ? first : new Uint8Array(first);
-            const copyLen = Math.min(4, bytes.length);
-            header.set(bytes.subarray(0, copyLen), 0);
-            headerPos = copyLen;
-          } else {
-            while (true) {
-              const chunk = await handle.readBytes(STREAM_CHUNK_SIZE);
-              const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-              if (bytes.length === 0) break;
-              if (headerPos < 4) {
-                const take = Math.min(4 - headerPos, bytes.length);
-                header.set(bytes.subarray(0, take), headerPos);
-                headerPos += take;
-              }
-              hasher?.update(bytes);
-            }
-          }
-          return {
-            readable: true,
-            isZip: headerPos >= 4 && hasZipMagic(header),
-            sha256: hasher?.digestHex(),
-          };
-        } catch {
-          // 回退到 file.bytes()
-        } finally {
-          try {
-            handle?.close();
-          } catch {
-            // 忽略关闭异常
-          }
-        }
+  async function inspect(
+    read: (position: number, length: number) => Promise<Uint8Array>,
+  ): Promise<FileInspection> {
+    const hasher = needHash ? new Sha256Hasher() : null;
+    const bytesToRead = needHash ? size : Math.min(4, size);
+    let position = 0;
+    let sliceStartedAt = Date.now();
+    while (position < bytesToRead) {
+      if (isCancelled()) throw new Error("校验已取消");
+      const length = Math.min(STREAM_CHUNK_SIZE, bytesToRead - position);
+      const bytes = await read(position, length);
+      if (isCancelled()) throw new Error("校验已取消");
+      if (bytes.length !== length) throw new Error("安装包读取不完整");
+      if (position === 0 && !hasZipMagic(bytes)) {
+        return { readable: true, isZip: false };
       }
-
-      if (typeof file.bytes === "function") {
-        const raw = await file.bytes();
-        const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw);
-        return {
-          readable: true,
-          isZip: hasZipMagic(bytes),
-          sha256: needHash ? sha256Bytes(bytes) : undefined,
-        };
+      hasher?.update(bytes);
+      position += length;
+      // Native reads are async, but hashing still runs on the JS thread.
+      if (position < bytesToRead && Date.now() - sliceStartedAt >= VERIFICATION_SLICE_MS) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        sliceStartedAt = Date.now();
       }
     }
-  } catch {
-    // 不可用（例如单测仅 mock 了 legacy 模块）时继续尝试 legacy base64 读取
+    return { readable: true, isZip: true, sha256: hasher?.digestHex() };
   }
 
-  // 2. 回退到 expo-file-system/legacy readAsStringAsync(base64)
-  if (typeof FileSystem.readAsStringAsync === "function") {
+  try {
+    const { File, FileMode } = await import("expo-file-system");
+    const handle = new File(fileUri).open(FileMode?.ReadOnly);
     try {
-      const base64 = await FileSystem.readAsStringAsync(fileUri, {
-        encoding: FileSystem.EncodingType?.Base64 ?? "base64",
+      return await inspect((_, length) => handle.readBytes(length));
+    } finally {
+      handle.close();
+    }
+  } catch {
+    // Fall back to bounded reads on runtimes without a usable FileHandle.
+  }
+
+  if (!isCancelled() && typeof FileSystem.readAsStringAsync === "function") {
+    try {
+      return await inspect(async (position, length) => {
+        const base64 = await FileSystem.readAsStringAsync(fileUri, {
+          encoding: FileSystem.EncodingType.Base64,
+          position,
+          length,
+        });
+        return base64ToBytes(base64);
       });
-      const bytes = base64ToBytes(base64);
-      return {
-        readable: true,
-        isZip: hasZipMagic(bytes),
-        sha256: needHash ? sha256Bytes(bytes) : undefined,
-      };
     } catch {
-      return { readable: false, isZip: false };
+      // No full-file fallback: APKs can exceed the available JS heap.
     }
   }
 
@@ -759,7 +737,7 @@ export async function verifyApk(
     if (rawExpected && !HEX64_EXACT.test(rawExpected)) return false;
     const normalizedExpected = rawExpected ? rawExpected.toLowerCase() : undefined;
 
-    const inspected = await inspectApkFile(fileUri, Boolean(normalizedExpected));
+    const inspected = await inspectApkFile(fileUri, info.size, Boolean(normalizedExpected));
     if (!inspected.readable) {
       return !normalizedExpected;
     }
@@ -804,20 +782,24 @@ export function createApkDownload(
       checkCancelled();
 
       const candidates = buildCandidateUrls(url, options);
-      let downloadedUri: string | null = null;
+      const expectedSha256 = options?.expectedSha256?.trim().toLowerCase();
       let lastError: unknown = null;
 
       for (let i = 0; i < candidates.length; i++) {
         checkCancelled();
         const candidateUrl = candidates[i];
+        let acceptingProgress = true;
         try {
           task = FileSystem.createDownloadResumable(candidateUrl, destination, {}, (p) => {
             const total = p.totalBytesExpectedToWrite;
-            if (!cancelled && total > 0) {
+            if (acceptingProgress && !cancelled && total > 0) {
               onProgress(Math.min(1, p.totalBytesWritten / total));
             }
           });
-          const r = await task.downloadAsync();
+          const r = await task.downloadAsync().finally(() => {
+            acceptingProgress = false;
+            task = null;
+          });
           checkCancelled();
           if (!r?.uri || r.status !== 200) {
             throw new Error(`下载未完成（HTTP ${r?.status ?? "未知"}）`);
@@ -827,16 +809,16 @@ export function createApkDownload(
           if (!info.exists || info.isDirectory || info.size <= 0) {
             throw new Error("安装包为空，请重新下载");
           }
-          // 若还有备用源且镜像返回了非 APK/ZIP 内容（如错误页 HTML），则自动回退下一源
-          if (i < candidates.length - 1) {
-            const quickCheck = await inspectApkFile(r.uri, false);
-            checkCancelled();
-            if (quickCheck.readable && !quickCheck.isZip) {
-              throw new Error("镜像返回了无效安装包");
-            }
+          options?.onVerifying?.();
+          const inspected = await inspectApkFile(r.uri, info.size, Boolean(expectedSha256), () => cancelled);
+          checkCancelled();
+          if (inspected.readable && !inspected.isZip) {
+            throw new Error("安装包文件损坏，请重新下载");
           }
-          downloadedUri = r.uri;
-          break;
+          if (expectedSha256 && inspected.sha256 !== expectedSha256) {
+            throw new Error("安装包完整性校验失败（SHA-256 不匹配），请重新下载");
+          }
+          return r.uri;
         } catch (error) {
           if (cancelled) throw new Error("下载已取消");
           lastError = error;
@@ -847,26 +829,7 @@ export function createApkDownload(
         }
       }
 
-      if (!downloadedUri) {
-        throw lastError ?? new Error("下载失败，请稍后重试");
-      }
-
-      const expectedSha256 = options?.expectedSha256?.trim();
-      if (expectedSha256) {
-        const valid = await verifyApk(downloadedUri, expectedSha256);
-        checkCancelled();
-        if (!valid) {
-          throw new Error("安装包完整性校验失败（SHA-256 不匹配），请重新下载");
-        }
-      } else {
-        const inspected = await inspectApkFile(downloadedUri, false);
-        checkCancelled();
-        if (inspected.readable && !inspected.isZip) {
-          throw new Error("安装包文件损坏，请重新下载");
-        }
-      }
-
-      return downloadedUri;
+      throw lastError ?? new Error("下载失败，请稍后重试");
     } catch (error) {
       await FileSystem.deleteAsync(destination, { idempotent: true }).catch(() => {});
       throw error;

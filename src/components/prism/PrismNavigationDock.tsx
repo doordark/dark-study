@@ -1,19 +1,18 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { BlurTargetView } from "expo-blur";
 import React, {
   type ComponentRef,
   useCallback,
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import {
-  findNodeHandle,
   Pressable,
+  processColor,
   type StyleProp,
   StyleSheet,
-  Text,
+  type TextProps,
+  type TextStyle,
   useWindowDimensions,
   View,
   type ViewStyle,
@@ -23,9 +22,13 @@ import Animated, {
   cancelAnimation,
   Easing,
   runOnJS,
+  type SharedValue,
+  useAnimatedProps,
   useAnimatedStyle,
+  useDerivedValue,
   useReducedMotion,
   useSharedValue,
+  withDelay,
   withSequence,
   withSpring,
   withTiming,
@@ -33,19 +36,27 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
-  hasAgslLiquidGlass,
-  NativeLiquidGlassTargetView,
+  NativeDockContentLensView,
+  type NativeDockContentLensProps,
 } from "@/components/LiquidGlassNative";
-import { GlassTargetProvider } from "@/components/prism/GlassTargetContext";
-import { PrismLiquidGlass } from "@/components/prism/PrismLiquidGlass";
+import {
+  PrismLiquidGlass,
+  usePrismGlassMode,
+} from "@/components/prism/PrismLiquidGlass";
+import {
+  PRISM_JELLY_METRICS,
+  PRISM_JELLY_SPRING,
+  prismJellyStretch,
+  prismMotionTime,
+  prismSaturate,
+} from "@/components/prism/prismJelly";
 import {
   reportWhaleDockOrigin,
   triggerWhaleWave,
 } from "@/components/WhaleSummonFX";
 import { resolveTint } from "@/constants/backgrounds";
-import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings } from "@/store/useSettings";
-import { rgba } from "@/theme/hct";
+import { hexToHct, hexToRgb, hctToHex, rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import {
   AppCorner,
@@ -54,7 +65,6 @@ import {
   resolveSurfaceColor,
 } from "@/theme/prismTokens";
 import { selectHaptic } from "@/utils/haptics";
-import { renderQuality } from "@/utils/renderQuality";
 
 /**
  * FlClash `navigation_dock.dart` 与 iOS 27 实测参数（`ios-measurements.md`）对齐常量。
@@ -65,11 +75,7 @@ export const PRISM_DOCK_METRICS = {
   padding: PrismSpacing.dockPadding,
   itemHeight: PrismSpacing.dockHeight - PrismSpacing.dockPadding * 2,
   bottomClearance: PrismSpacing.dockBottomClearance,
-  jellySpeed: 3,
-  jellyStretch: 0.2,
-  jellyBrake: 25,
-  jellySquash: 0.15,
-  jellyAspect: 1.4,
+  ...PRISM_JELLY_METRICS,
   lensGrowth: 8,
   overdrag: 0.35,
   flingProjectionSec: 0.1,
@@ -78,41 +84,44 @@ export const PRISM_DOCK_METRICS = {
   maxSingleItemWidth: 86,
 } as const;
 
-const JELLY_SPEED = PRISM_DOCK_METRICS.jellySpeed;
 const JELLY_STRETCH = PRISM_DOCK_METRICS.jellyStretch;
-const JELLY_BRAKE = PRISM_DOCK_METRICS.jellyBrake;
 const JELLY_SQUASH = PRISM_DOCK_METRICS.jellySquash;
 const JELLY_ASPECT = PRISM_DOCK_METRICS.jellyAspect;
 const LENS_GROWTH = PRISM_DOCK_METRICS.lensGrowth;
+const LENS_BLEED = 16;
+const TRACK_HEIGHT = PRISM_DOCK_METRICS.itemHeight;
 const OVERDRAG = PRISM_DOCK_METRICS.overdrag;
 const FLING_PROJECTION_SEC = PRISM_DOCK_METRICS.flingProjectionSec;
 
 /** 临界阻尼切换弹簧（ζ ≈ 0.96，干脆到位无生硬回弹） */
-const TRACK_SPRING = { damping: 32, stiffness: 280, mass: 1 } as const;
+const TRACK_SPRING = { damping: 34, stiffness: 280, mass: 1 } as const;
 /** 拖拽随手跟手弹簧（对齐 FlClash `_followSpring(stiffness: 1024, ratio: 0.9)`） */
 const FOLLOW_SPRING = { damping: 57, stiffness: 1024, mass: 1 } as const;
 /** 指示器抬升/落回弹簧 */
 const LIFT_SPRING = { damping: 24, stiffness: 260, mass: 0.9 } as const;
-/** 果冻拉伸/挤压回弹弹簧（对齐 FlClash `_jellySpring(stiffness: 100, ratio: 0.4)`） */
-const JELLY_SPRING = { damping: 8, stiffness: 100, mass: 1 } as const;
 /** 整体按压微膨弹簧（对齐 FlClash `_pressSpring(stiffness: 311, ratio: 0.593)`） */
 const PRESS_SPRING = { damping: 21, stiffness: 311, mass: 1 } as const;
+const AnimatedDockContentLens = NativeDockContentLensView
+  ? Animated.createAnimatedComponent(NativeDockContentLensView)
+  : null;
+const AnimatedIonicons = Animated.createAnimatedComponent(
+  Ionicons as React.ComponentClass<TextProps & { name: string; size: number; color: string }>,
+);
+
+type DockLensFrame = NonNullable<NativeDockContentLensProps["lensFrame"]>;
+
+function clickLift() {
+  return withSequence(
+    withTiming(1, { duration: 90, easing: Easing.out(Easing.quad) }),
+    withDelay(130, withSpring(0, LIFT_SPRING)),
+  );
+}
 
 function rubberBand(overshoot: number, limit: number): number {
   "worklet";
   const abs = Math.abs(overshoot);
   const pull = 1 - 1 / ((abs * 0.55) / limit + 1);
   return limit * pull * (overshoot >= 0 ? 1 : -1);
-}
-
-function saturate(value: number): number {
-  "worklet";
-  return 1 - 2 / (Math.exp(2 * value) + 1);
-}
-
-function getWorkletClockMs(): number {
-  "worklet";
-  return Date.now();
 }
 
 /**
@@ -243,9 +252,107 @@ interface DockItemSlotProps {
   labelFontSize: number;
   activeTint: string;
   inactiveTint: string;
+  contentLens: "off" | "shader" | "fallback";
+  lensFrame: SharedValue<DockLensFrame>;
   hidden: boolean;
   layoutKey: string;
   onPress: () => void;
+}
+
+interface DockItemFaceProps {
+  dest: PrismDockDestination;
+  active: boolean;
+  glassEnabled: boolean;
+  labelFontSize: number;
+  tint: string;
+  tintStyle?: ReturnType<typeof useAnimatedStyle<TextStyle>>;
+}
+
+function DockItemFace({ dest, active, glassEnabled, labelFontSize, tint, tintStyle }: DockItemFaceProps) {
+  const iconName = glassEnabled || active ? (dest.selectedIcon ?? dest.icon) : dest.icon;
+
+  return (
+    <>
+      <View style={styles.iconBox}>
+        {dest.iconNode ?? (tintStyle ? (
+          <AnimatedIonicons name={iconName} size={22} color={tint} style={tintStyle} />
+        ) : (
+          <Ionicons name={iconName} size={22} color={tint} />
+        ))}
+      </View>
+      <Animated.Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        style={[
+          styles.itemLabel,
+          { fontSize: labelFontSize, fontWeight: glassEnabled || active ? "600" : "500", color: tint },
+          tintStyle,
+        ]}
+      >
+        {dest.label}
+      </Animated.Text>
+    </>
+  );
+}
+
+interface DockFallbackFaceProps {
+  dest: PrismDockDestination;
+  labelFontSize: number;
+  left: number;
+  width: number;
+  lensFrame: SharedValue<DockLensFrame>;
+  tint: string;
+  clipped?: boolean;
+  tintStyle?: ReturnType<typeof useAnimatedStyle<TextStyle>>;
+}
+
+function DockFallbackFace({
+  dest,
+  labelFontSize,
+  left,
+  width,
+  lensFrame,
+  tint,
+  clipped = false,
+  tintStyle,
+}: DockFallbackFaceProps) {
+  const artworkHalfWidth = Math.max(0, Math.min(
+    width / 2 - 2,
+    Math.max(11, labelFontSize * dest.label.length / 2),
+  ));
+  const artworkHalfHeight = 20; // 26dp icon box + 1dp gap + 12dp label.
+  const faceStyle = useAnimatedStyle(() => {
+    const [lensLeft, lensTop, lensWidth, lensHeight, lift] = lensFrame.get();
+    const halfWidth = lensWidth / 2;
+    const halfHeight = lensHeight / 2;
+    const radius = Math.min(halfWidth, halfHeight);
+    // The farthest corner of the artwork must be inside the capsule before it can grow.
+    const farX = Math.abs(left + width / 2 - lensLeft - halfWidth) + artworkHalfWidth;
+    const farY = Math.abs(TRACK_HEIGHT / 2 - lensTop - halfHeight) + artworkHalfHeight;
+    const inset = radius - Math.hypot(
+      Math.max(0, farX - (halfWidth - radius)),
+      Math.max(0, farY - (halfHeight - radius)),
+    );
+    const cover = prismSaturate(inset / 4);
+    const fullCover = cover * cover * (3 - 2 * cover);
+    if (clipped) {
+      return { transform: [{ scale: 1 + 0.16 * lift * fullCover }] };
+    }
+    return { opacity: 1 - fullCover * prismSaturate(lift / 0.15) };
+  });
+
+  return (
+    <Animated.View style={[styles.itemFace, faceStyle]}>
+      <DockItemFace
+        dest={dest}
+        active={false}
+        glassEnabled
+        labelFontSize={labelFontSize}
+        tint={tint}
+        tintStyle={tintStyle}
+      />
+    </Animated.View>
+  );
 }
 
 function DockItemSlot({
@@ -256,6 +363,8 @@ function DockItemSlot({
   labelFontSize,
   activeTint,
   inactiveTint,
+  contentLens,
+  lensFrame,
   hidden,
   layoutKey,
   onPress,
@@ -278,8 +387,6 @@ function DockItemSlot({
     return () => clearTimeout(timer);
   }, [dest.isWhaleAnchor, hidden, layoutKey, measureAnchor]);
 
-  const iconName = active ? (dest.selectedIcon ?? dest.icon) : dest.icon;
-
   return (
     <View
       ref={dest.isWhaleAnchor ? anchorRef : undefined}
@@ -301,40 +408,31 @@ function DockItemSlot({
         onPress={onPress}
         style={styles.itemPressable}
       >
-        <View style={styles.iconBox}>
-          {dest.iconNode ?? (
-            <Ionicons
-              name={iconName}
-              size={22}
-              color={active ? activeTint : inactiveTint}
-            />
-          )}
-        </View>
-        <Text
-          numberOfLines={1}
-          ellipsizeMode="tail"
-          style={[
-            styles.itemLabel,
-            {
-              fontSize: labelFontSize,
-              fontWeight: active ? "600" : "500",
-              color: active ? activeTint : inactiveTint,
-            },
-          ]}
-        >
-          {dest.label}
-        </Text>
+        {contentLens === "fallback" ? (
+          <DockFallbackFace
+            dest={dest}
+            labelFontSize={labelFontSize}
+            left={left}
+            width={width}
+            lensFrame={lensFrame}
+            tint={inactiveTint}
+          />
+        ) : (
+          <DockItemFace
+            dest={dest}
+            active={active}
+            glassEnabled={contentLens !== "off"}
+            labelFontSize={labelFontSize}
+            tint={active && contentLens === "off" ? activeTint : inactiveTint}
+          />
+        )}
       </Pressable>
     </View>
   );
 }
 
 /**
- * FlClash 同款双层液态玻璃悬浮导航栏：
- * - 底板：`<PrismLiquidGlass preset="pill" radius={AppCorner.full} shadow="dock" />`
- * - 指示器：可点击与水平拖拽的 `<PrismLiquidGlass preset="lens" radius={AppCorner.full} />`
- * - 物理：Reanimated 4 + GestureHandler 临界阻尼切换、边缘橡皮筋拉扯与果冻拉伸/刹车挤压形变
- * - 双态：兼容 `floatingNavBar: true` 悬浮胶囊与 `floatingNavBar: false` 贴底栏
+ * 底板、页面背景透镜与导航内容透镜分开绘制。两层透镜共用 Reanimated 几何。
  */
 export function PrismNavigationDock({
   destinations,
@@ -348,16 +446,14 @@ export function PrismNavigationDock({
   const { width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
-  const reduceTransparency = useReducedTransparency();
   const {
     brightness,
     isDark,
     colorScheme,
     floatingNavBar,
-    liquidGlassMode,
   } = usePrismTheme();
+  const liquidGlassMode = usePrismGlassMode();
   const backgroundTint = useSettings((s) => s.backgroundTint);
-  const quality = useSettings((s) => s.renderQuality);
   const scaledLabelSize = useScaledFont(10);
   const labelFontSize = Math.min(11.5, Math.max(9, scaledLabelSize));
 
@@ -365,36 +461,21 @@ export function PrismNavigationDock({
   const count = Math.max(1, destinations.length);
   const lastIndex = count - 1;
   const clampedIndex = Math.max(0, Math.min(lastIndex, selectedIndex));
-  const canCaptureLocalLens =
-    liquidGlassMode !== "none" &&
-    !reduceTransparency &&
-    renderQuality(quality).blur;
-
-  const localTargetRef = useRef<ComponentRef<typeof View> | null>(null);
-  const [localTargetId, setLocalTargetId] = useState<number | undefined>(
-    undefined,
-  );
-  const bindLocalTarget = useCallback((node: ComponentRef<typeof View> | null) => {
-    localTargetRef.current = node;
-    const nextId = node ? (findNodeHandle(node) ?? undefined) : undefined;
-    setLocalTargetId((prev) => (prev === nextId ? prev : nextId));
-  }, []);
-  const LocalTargetContainer = NativeLiquidGlassTargetView ?? BlurTargetView;
-
   const geometry = useMemo(
     () => computeDockGeometry(windowWidth, count, isFloating),
     [windowWidth, count, isFloating],
   );
-  const padX = isFloating
-    ? PRISM_DOCK_METRICS.padding
-    : (windowWidth - geometry.span) / 2;
-  const padY = PRISM_DOCK_METRICS.padding;
+  const slotGeometry = useMemo<NonNullable<NativeDockContentLensProps["slotGeometry"]>>(
+    () => [geometry.firstCenter, geometry.pitch, count, TRACK_HEIGHT, LENS_BLEED],
+    [geometry.firstCenter, geometry.pitch, count],
+  );
 
   // UI 线程动画状态
   const lensPos = useSharedValue(clampedIndex);
   const lift = useSharedValue(0);
   const jelly = useSharedValue(0);
   const dockScale = useSharedValue(1);
+  const pendingSelection = useSharedValue<number | null>(null);
   const hiddenProgress = useSharedValue(hidden ? 1 : 0);
 
   // 拖拽追踪状态（UI 线程）
@@ -409,8 +490,6 @@ export function PrismNavigationDock({
   const firstCenterSV = useSharedValue(geometry.firstCenter);
   const lensWidthSV = useSharedValue(geometry.lensWidth);
   const lastIndexSV = useSharedValue(lastIndex);
-  const padXSV = useSharedValue(padX);
-  const padYSV = useSharedValue(padY);
   const reducedSV = useSharedValue(Boolean(reducedMotion));
 
   useEffect(() => {
@@ -418,19 +497,13 @@ export function PrismNavigationDock({
     firstCenterSV.set(geometry.firstCenter);
     lensWidthSV.set(geometry.lensWidth);
     lastIndexSV.set(lastIndex);
-    padXSV.set(padX);
-    padYSV.set(padY);
   }, [
     geometry,
     lastIndex,
-    padX,
-    padY,
     pitchSV,
     firstCenterSV,
     lensWidthSV,
     lastIndexSV,
-    padXSV,
-    padYSV,
   ]);
 
   useEffect(() => {
@@ -443,18 +516,28 @@ export function PrismNavigationDock({
     const prev = prevSelectedRef.current;
     prevSelectedRef.current = clampedIndex;
 
+    const delta = Math.abs(clampedIndex - prev);
+    const fromDock = delta > 0 && pendingSelection.get() === clampedIndex;
+    if (delta > 0) pendingSelection.set(null);
     if (isDragging.get() === 1) return;
 
-    const delta = Math.abs(clampedIndex - prev);
-    if (reducedMotion || delta === 0) {
+    if (reducedMotion) {
       lensPos.set(clampedIndex);
+      lift.set(0);
       jelly.set(0);
       return;
     }
+    if (delta === 0 || fromDock) return;
 
     lensPos.set(withSpring(clampedIndex, TRACK_SPRING));
-    const stretchPeak = JELLY_STRETCH * saturate(delta * 1.15);
-    const squashPeak = -JELLY_SQUASH * saturate(delta * 0.85);
+    if (liquidGlassMode !== "none") {
+      lift.set(withSequence(
+        withTiming(0.55, { duration: 90, easing: Easing.out(Easing.quad) }),
+        withDelay(130, withSpring(0, LIFT_SPRING)),
+      ));
+    }
+    const stretchPeak = JELLY_STRETCH * prismSaturate(delta * 1.15);
+    const squashPeak = -JELLY_SQUASH * prismSaturate(delta * 0.85);
     jelly.set(
       withSequence(
         withTiming(stretchPeak, {
@@ -465,10 +548,10 @@ export function PrismNavigationDock({
           duration: 115,
           easing: Easing.inOut(Easing.quad),
         }),
-        withSpring(0, JELLY_SPRING),
+        withSpring(0, PRISM_JELLY_SPRING),
       ),
     );
-  }, [clampedIndex, reducedMotion, isDragging, lensPos, jelly]);
+  }, [clampedIndex, reducedMotion, isDragging, lensPos, jelly, lift, liquidGlassMode, pendingSelection]);
 
   useEffect(() => {
     if (reducedMotion) {
@@ -499,7 +582,7 @@ export function PrismNavigationDock({
   }, []);
 
   const commitSelection = useCallback(
-    (nextIndex: number) => {
+    (nextIndex: number, fromDrag = false) => {
       const target = Math.max(0, Math.min(lastIndex, nextIndex));
       const dest = destinations[target];
       if (dest?.isAction) {
@@ -520,13 +603,13 @@ export function PrismNavigationDock({
       }
       if (target !== clampedIndex) {
         selectHaptic();
-        if (!reducedMotion) {
-          lift.set(
-            withSequence(
+        if (!reducedMotion && !fromDrag) {
+          lift.set(liquidGlassMode === "none"
+            ? withSequence(
               withSpring(0.55, LIFT_SPRING),
               withSpring(0, LIFT_SPRING),
-            ),
-          );
+            )
+            : clickLift());
         }
       }
       if (dest?.isWhaleAnchor && whaleWaveEnabled && target !== clampedIndex) {
@@ -536,6 +619,10 @@ export function PrismNavigationDock({
         });
       }
       if (target !== clampedIndex) {
+        pendingSelection.set(target);
+        if (!fromDrag) {
+          lensPos.set(reducedMotion ? target : withSpring(target, TRACK_SPRING));
+        }
         onSelect(target);
       }
     },
@@ -547,6 +634,8 @@ export function PrismNavigationDock({
       lensPos,
       dockScale,
       lift,
+      liquidGlassMode,
+      pendingSelection,
       whaleWaveEnabled,
       backgroundTint,
       onSelect,
@@ -568,16 +657,14 @@ export function PrismNavigationDock({
         .onStart((event) => {
           "worklet";
           isDragging.set(1);
-          const pad = isFloating ? PRISM_DOCK_METRICS.padding : 0;
-          const localX = event.x - pad;
           const p = pitchSV.get();
-          const rawPos = p > 0 ? (localX - firstCenterSV.get()) / p : 0;
+          const rawPos = p > 0 ? (event.x - firstCenterSV.get()) / p : 0;
           const maxIdx = lastIndexSV.get();
           const clampedStart = Math.max(0, Math.min(maxIdx, rawPos));
-          dragStartPos.set(clampedStart);
+          dragStartPos.set(clampedStart - (p > 0 ? event.translationX / p : 0));
           lastHoveredIdx.set(Math.round(clampedStart));
           lastDragVel.set(0);
-          lastDragTime.set(getWorkletClockMs());
+          lastDragTime.set(prismMotionTime());
           if (reducedSV.get()) {
             lensPos.set(clampedStart);
             lift.set(1);
@@ -608,23 +695,18 @@ export function PrismNavigationDock({
           }
 
           if (!reducedSV.get()) {
-            const now = getWorkletClockMs();
+            const now = prismMotionTime();
             const dt = Math.max(0.008, (now - lastDragTime.get()) / 1000);
             const velTabs = event.velocityX / p;
             const prevVel = lastDragVel.get();
-            const accel = (velTabs - prevVel) / dt;
-            const velSign = velTabs >= 0 ? 1 : -1;
-            const braking = Math.max(0, -accel * velSign);
-            const targetJelly =
-              JELLY_STRETCH * saturate(Math.abs(velTabs) / JELLY_SPEED) -
-              JELLY_SQUASH * saturate(braking / JELLY_BRAKE);
-            jelly.set(withSpring(targetJelly, JELLY_SPRING));
+            jelly.set(withSpring(prismJellyStretch(velTabs, prevVel, dt), PRISM_JELLY_SPRING));
             lastDragVel.set(velTabs);
             lastDragTime.set(now);
           }
         })
-        .onEnd((event) => {
+        .onEnd((event, success) => {
           "worklet";
+          if (!success) return;
           const p = pitchSV.get();
           const maxIdx = lastIndexSV.get();
           const projected =
@@ -647,28 +729,26 @@ export function PrismNavigationDock({
                   duration: 85,
                   easing: Easing.out(Easing.quad),
                 }),
-                withSpring(0, JELLY_SPRING),
+                withSpring(0, PRISM_JELLY_SPRING),
               ),
             );
           }
 
-          runOnJS(commitSelection)(finalIndex);
+          runOnJS(commitSelection)(finalIndex, true);
         })
-        .onFinalize(() => {
+        .onFinalize((_event, success) => {
           "worklet";
+          const cancelledDrag = !success && isDragging.get() === 1;
           isDragging.set(0);
-          if (reducedSV.get()) {
-            dockScale.set(1);
-            lift.set(0);
-            jelly.set(0);
-          } else {
-            dockScale.set(withSpring(1, PRESS_SPRING));
-            lift.set(withSpring(0, LIFT_SPRING));
-            jelly.set(withSpring(0, JELLY_SPRING));
-          }
+          const reduced = reducedSV.get();
+          dockScale.set(reduced ? 1 : withSpring(1, PRESS_SPRING));
+          if (!cancelledDrag) return;
+          lensPos.set(reduced ? clampedIndex : withSpring(clampedIndex, TRACK_SPRING));
+          lift.set(reduced ? 0 : withSpring(0, LIFT_SPRING));
+          jelly.set(reduced ? 0 : withSpring(0, PRISM_JELLY_SPRING));
         }),
     [
-      isFloating,
+      clampedIndex,
       reducedSV,
       dockScale,
       isDragging,
@@ -701,69 +781,104 @@ export function PrismNavigationDock({
     transform: [{ scale: dockScale.get() }],
   }));
 
-  // 选中指示器透镜的位置、抬升扩大与果冻拉伸形变动画（track 内兜底渲染用）
+  const lensFrame = useDerivedValue<DockLensFrame>(() => {
+    const liftVal = Math.min(1, Math.max(0, lift.get()));
+    const stretchVal = jelly.get();
+    const growth = LENS_GROWTH * 2 * liftVal;
+    const width = Math.max(24, (lensWidthSV.get() + growth) * (1 + stretchVal));
+    const height = Math.max(
+      28,
+      (PRISM_DOCK_METRICS.itemHeight + growth) * (1 - stretchVal * JELLY_ASPECT),
+    );
+    const cx = firstCenterSV.get() + lensPos.get() * pitchSV.get();
+    return [
+      cx - width / 2,
+      (PRISM_DOCK_METRICS.itemHeight - height) / 2,
+      width,
+      height,
+      reducedSV.get() ? 0 : liftVal,
+    ];
+  });
   const lensAnimStyle = useAnimatedStyle(() => {
-    const liftVal = lift.get();
-    const stretchVal = jelly.get();
-    const growth = LENS_GROWTH * 2 * liftVal;
-    const width = Math.max(24, (lensWidthSV.get() + growth) * (1 + stretchVal));
-    const height = Math.max(
-      28,
-      (PRISM_DOCK_METRICS.itemHeight + growth) * (1 - stretchVal * JELLY_ASPECT),
-    );
-    const cx = firstCenterSV.get() + lensPos.get() * pitchSV.get();
-    return {
-      left: cx - width / 2,
-      top: (PRISM_DOCK_METRICS.itemHeight - height) / 2,
-      width,
-      height,
-    };
+    const [left, top, width, height] = lensFrame.get();
+    return { left, top, width, height };
   });
-
-  // 顶层原生透镜动画样式（位于 LocalTargetContainer 外部，叠加 padX/padY 对齐图标层）
-  const topLensAnimStyle = useAnimatedStyle(() => {
-    const liftVal = lift.get();
-    const stretchVal = jelly.get();
-    const growth = LENS_GROWTH * 2 * liftVal;
-    const width = Math.max(24, (lensWidthSV.get() + growth) * (1 + stretchVal));
-    const height = Math.max(
-      28,
-      (PRISM_DOCK_METRICS.itemHeight + growth) * (1 - stretchVal * JELLY_ASPECT),
-    );
-    const cx = firstCenterSV.get() + lensPos.get() * pitchSV.get();
-    return {
-      left: padXSV.get() + cx - width / 2,
-      top: padYSV.get() + (PRISM_DOCK_METRICS.itemHeight - height) / 2,
-      width,
-      height,
-    };
+  const counterTranslateStyle = useAnimatedStyle(() => {
+    const [left, top] = lensFrame.get();
+    return { transform: [{ translateX: -left }, { translateY: -top }] };
   });
+  const contentLensProps = useAnimatedProps<NativeDockContentLensProps>(() => ({
+    lensFrame: lensFrame.get(),
+  }));
 
   // 静止态主题托盘柔色（拖拽抬升后让位于纯折射透镜光效）
   const restingPlatterStyle = useAnimatedStyle(() => {
-    const liftVal = lift.get();
+    const liftVal = prismSaturate(lift.get());
     return {
-      opacity: 1 - liftVal * 0.72,
+      opacity: liquidGlassMode === "none" ? 1 - liftVal * 0.9 : Math.max(0, 1 - liftVal),
     };
   });
+  const glassLensVisibilityStyle = useAnimatedStyle(() => ({
+    opacity: Math.min(1, Math.max(0, lift.get()) / 0.15),
+  }));
+  const glassLensShadowStyle = useAnimatedStyle(() => ({
+    opacity: prismSaturate(lift.get()),
+  }));
 
   const bottomMargin = isFloating
     ? Math.max(insets.bottom, PRISM_DOCK_METRICS.edgeMargin)
     : 0;
   const attachedBottomPad = Math.max(insets.bottom, 6);
-  const restingPlatterColor =
-    liquidGlassMode === "none"
-      ? rgba(colorScheme.primary, isDark ? 0.2 : 0.12)
-      : rgba(colorScheme.onSurface, isDark ? 0.14 : 0.08);
-  const inactiveTint = rgba(colorScheme.onSurface, isDark ? 0.68 : 0.62);
+  const restingPlatterColor = useMemo(() => {
+    if (liquidGlassMode === "none") {
+      return rgba(colorScheme.primary, isDark ? 0.2 : 0.12);
+    }
+    const { hue, chroma } = hexToHct(colorScheme.secondary);
+    return rgba(hctToHex(hue, chroma, isDark ? 4 : 90), 0.85);
+  }, [liquidGlassMode, colorScheme.primary, colorScheme.secondary, isDark]);
+  const inactiveTint = liquidGlassMode === "none"
+    ? rgba(colorScheme.onSurface, isDark ? 0.68 : 0.62)
+    : colorScheme.onSurfaceVariant;
   const activeTint = colorScheme.primary;
+  const inkColor = processColor(activeTint);
+  const useNativeContentLens =
+    liquidGlassMode !== "none" && AnimatedDockContentLens && typeof inkColor === "number";
+  const contentLens =
+    liquidGlassMode === "none" ? "off" : useNativeContentLens ? "shader" : "fallback";
+  const [red, green, blue] = useMemo(() => hexToRgb(activeTint), [activeTint]);
+  const activeTintStyle = useAnimatedStyle<TextStyle>(() => {
+    if (contentLens !== "fallback" || !isDark) return {};
+    const gain = 1 + 0.33 * lensFrame.get()[4];
+    return {
+      color: `rgb(${Math.min(255, red * gain)}, ${Math.min(255, green * gain)}, ${Math.min(255, blue * gain)})`,
+    };
+  });
+  const dockItems = destinations.map((dest, index) => {
+    const cellWidth = geometry.cellWidths[index] ?? geometry.span / count;
+    const center = geometry.centers[index] ?? cellWidth * (index + 0.5);
+
+    return (
+      <DockItemSlot
+        key={dest.key}
+        dest={dest}
+        active={index === clampedIndex && !dest.isAction}
+        left={center - cellWidth / 2}
+        width={cellWidth}
+        labelFontSize={labelFontSize}
+        activeTint={activeTint}
+        inactiveTint={inactiveTint}
+        contentLens={contentLens}
+        lensFrame={lensFrame}
+        hidden={hidden}
+        layoutKey={`${isFloating ? "f" : "a"}:${Math.round(windowWidth)}`}
+        onPress={() => commitSelection(index)}
+      />
+    );
+  });
   const attachedSurface = resolveSurfaceColor(
     colorScheme,
     floatingSurfaceLevel(brightness),
   );
-  const useTopNativeLens =
-    liquidGlassMode !== "none" && canCaptureLocalLens && hasAgslLiquidGlass;
-
   const trackContent = (
     <GestureDetector gesture={panGesture}>
       <View
@@ -775,11 +890,38 @@ export function PrismNavigationDock({
           },
         ]}
       >
-        {/* 选中指示器底托柔色（非原生 AGSL 平台时兼作兜底透镜，不遮挡文字） */}
         <Animated.View
           pointerEvents="none"
           style={[styles.lensWrap, lensAnimStyle]}
         >
+          {liquidGlassMode !== "none" ? (
+            <>
+              <Animated.View
+                style={[
+                  StyleSheet.absoluteFill,
+                  {
+                    borderRadius: AppCorner.full,
+                    boxShadow: [{
+                      offsetX: 0,
+                      offsetY: 8,
+                      blurRadius: 5,
+                      color: rgba("#000000", 0.055 * (isDark ? 3 : 1)),
+                    }],
+                  },
+                  glassLensShadowStyle,
+                ]}
+              />
+              <Animated.View style={[StyleSheet.absoluteFill, glassLensVisibilityStyle]}>
+                <PrismLiquidGlass
+                  preset="lens"
+                  clearLens
+                  lensLift={lift}
+                  radius={AppCorner.full}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
+            </>
+          ) : null}
           <Animated.View
             style={[
               StyleSheet.absoluteFill,
@@ -790,55 +932,78 @@ export function PrismNavigationDock({
               restingPlatterStyle,
             ]}
           />
-          {liquidGlassMode !== "none" && !useTopNativeLens ? (
-            <PrismLiquidGlass
-              preset="lens"
-              radius={AppCorner.full}
-              style={StyleSheet.absoluteFill}
-            />
-          ) : null}
         </Animated.View>
 
-        {/* Tab 项层（按单元格中心排布，点击切换 + 无障碍焦点支持） */}
-        {destinations.map((dest, index) => {
-          const cellWidth = geometry.cellWidths[index] ?? geometry.span / count;
-          const center = geometry.centers[index] ?? cellWidth * (index + 0.5);
-
-          return (
-            <DockItemSlot
-              key={dest.key}
-              dest={dest}
-              active={index === clampedIndex && !dest.isAction}
-              left={center - cellWidth / 2}
-              width={cellWidth}
-              labelFontSize={labelFontSize}
-              activeTint={activeTint}
-              inactiveTint={inactiveTint}
-              hidden={hidden}
-              layoutKey={`${isFloating ? "f" : "a"}:${Math.round(windowWidth)}`}
-              onPress={() => commitSelection(index)}
-            />
-          );
-        })}
+        {useNativeContentLens ? (
+          <AnimatedDockContentLens
+            pointerEvents="box-none"
+            style={{
+              position: "absolute",
+              left: -LENS_BLEED,
+              top: -LENS_BLEED,
+              width: geometry.span + LENS_BLEED * 2,
+              height: TRACK_HEIGHT + LENS_BLEED * 2,
+            }}
+            animatedProps={contentLensProps}
+            slotGeometry={slotGeometry}
+            inkColor={inkColor}
+            isDark={isDark}
+            dispersionEnabled={liquidGlassMode === "ultra"}
+          >
+            <View
+              pointerEvents="box-none"
+              style={{
+                position: "absolute",
+                left: LENS_BLEED,
+                top: LENS_BLEED,
+                width: geometry.span,
+                height: TRACK_HEIGHT,
+              }}
+            >
+              {dockItems}
+            </View>
+          </AnimatedDockContentLens>
+        ) : dockItems}
+        {contentLens === "fallback" ? (
+          <Animated.View
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+            style={[styles.lensClipHost, lensAnimStyle]}
+          >
+            <Animated.View
+              style={[
+                styles.lensClipInner,
+                counterTranslateStyle,
+                { width: geometry.span, height: TRACK_HEIGHT },
+              ]}
+            >
+              {destinations.map((dest, index) => {
+                const width = geometry.cellWidths[index];
+                const left = geometry.centers[index] - width / 2;
+                return (
+                  <View key={dest.key} style={[styles.itemSlot, { left, width, height: TRACK_HEIGHT }]}>
+                    <View style={styles.itemPressable}>
+                      <DockFallbackFace
+                        dest={dest}
+                        left={left}
+                        width={width}
+                        lensFrame={lensFrame}
+                        labelFontSize={labelFontSize}
+                        tint={activeTint}
+                        tintStyle={isDark ? activeTintStyle : undefined}
+                        clipped
+                      />
+                    </View>
+                  </View>
+                );
+              })}
+            </Animated.View>
+          </Animated.View>
+        ) : null}
       </View>
     </GestureDetector>
   );
-
-  // 顶层液态玻璃透镜（位于 LocalTargetContainer 外部，zIndex 高于图标层，实现真实放大与棱镜色散）
-  const topLensNode = useTopNativeLens ? (
-    <GlassTargetProvider target={localTargetRef} targetId={localTargetId}>
-      <Animated.View
-        pointerEvents="none"
-        style={[styles.lensWrap, styles.topLensLayer, topLensAnimStyle]}
-      >
-        <PrismLiquidGlass
-          preset="lens"
-          radius={AppCorner.full}
-          style={StyleSheet.absoluteFill}
-        />
-      </Animated.View>
-    </GlassTargetProvider>
-  ) : null;
 
   return (
     <Animated.View
@@ -871,34 +1036,14 @@ export function PrismNavigationDock({
             barScaleStyle,
           ]}
         >
-          {useTopNativeLens ? (
-            <LocalTargetContainer
-              ref={bindLocalTarget}
-              style={styles.localTargetBox}
-            >
-              {/* 底板层：FlClash `pill` 双通道磨砂液态玻璃 + 悬浮阴影（采样外层页面 BlurTarget） */}
-              <PrismLiquidGlass
-                preset="pill"
-                radius={AppCorner.full}
-                shadow="dock"
-                pointerEvents="none"
-                style={StyleSheet.absoluteFill}
-              />
-              <View style={styles.floatingTrackPadding}>{trackContent}</View>
-            </LocalTargetContainer>
-          ) : (
-            <>
-              <PrismLiquidGlass
-                preset="pill"
-                radius={AppCorner.full}
-                shadow="dock"
-                pointerEvents="none"
-                style={StyleSheet.absoluteFill}
-              />
-              <View style={styles.floatingTrackPadding}>{trackContent}</View>
-            </>
-          )}
-          {topLensNode}
+          <PrismLiquidGlass
+            preset="pill"
+            radius={AppCorner.full}
+            shadow="dock"
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.floatingTrackPadding}>{trackContent}</View>
         </Animated.View>
       ) : (
         <Animated.View
@@ -914,49 +1059,22 @@ export function PrismNavigationDock({
             },
           ]}
         >
-          {useTopNativeLens ? (
-            <LocalTargetContainer
-              ref={bindLocalTarget}
-              style={styles.localTargetBox}
-            >
-              <PrismLiquidGlass
-                preset="pill"
-                radius={AppCorner.none}
-                shadow="none"
-                pointerEvents="none"
-                style={StyleSheet.absoluteFill}
-              />
-              <View
-                style={[
-                  styles.attachedTrackWrap,
-                  { paddingBottom: attachedBottomPad },
-                ]}
-              >
-                {trackContent}
-              </View>
-            </LocalTargetContainer>
-          ) : (
-            <>
-              {liquidGlassMode !== "none" ? (
-                <PrismLiquidGlass
-                  preset="pill"
-                  radius={AppCorner.none}
-                  shadow="none"
-                  pointerEvents="none"
-                  style={StyleSheet.absoluteFill}
-                />
-              ) : null}
-              <View
-                style={[
-                  styles.attachedTrackWrap,
-                  { paddingBottom: attachedBottomPad },
-                ]}
-              >
-                {trackContent}
-              </View>
-            </>
-          )}
-          {topLensNode}
+          {liquidGlassMode !== "none" ? (
+            <PrismLiquidGlass
+              preset="pill"
+              radius={AppCorner.none}
+              pointerEvents="none"
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
+          <View
+            style={[
+              styles.attachedTrackWrap,
+              { paddingBottom: attachedBottomPad },
+            ]}
+          >
+            {trackContent}
+          </View>
         </Animated.View>
       )}
     </Animated.View>
@@ -975,12 +1093,6 @@ const styles = StyleSheet.create({
     overflow: "visible",
     justifyContent: "center",
     alignItems: "center",
-  },
-  localTargetBox: {
-    width: "100%",
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "visible",
   },
   floatingTrackPadding: {
     padding: PRISM_DOCK_METRICS.padding,
@@ -1007,8 +1119,15 @@ const styles = StyleSheet.create({
     borderRadius: AppCorner.full,
     overflow: "visible",
   },
-  topLensLayer: {
-    zIndex: 10,
+  lensClipHost: {
+    position: "absolute",
+    borderRadius: AppCorner.full,
+    overflow: "hidden",
+  },
+  lensClipInner: {
+    position: "absolute",
+    left: 0,
+    top: 0,
   },
   itemSlot: {
     position: "absolute",
@@ -1022,6 +1141,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 2,
+  },
+  itemFace: {
+    width: "100%",
+    alignItems: "center",
   },
   iconBox: {
     height: 26,

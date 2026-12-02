@@ -1,7 +1,16 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useState, type ReactNode } from "react";
-import { ActivityIndicator, Pressable, Switch, Text, TextInput, View } from "react-native";
-import { GlassContainer } from "@/components/GlassContainer";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+
+import {
+  PrismButton,
+  PrismChip,
+  PrismListGroup,
+  PrismRow,
+  PrismSheet,
+  PrismSwitch,
+  PrismTextField,
+} from "@/components/prism";
 import { playSfx, type SfxId } from "@/services/soundEffects";
 import {
   EDGE_CUTE_VOICES,
@@ -18,41 +27,23 @@ import {
   type TtsCredentialProvider,
 } from "@/services/whaleVoiceCredentials";
 import { useWhaleVoice, type WhaleVoiceEngine } from "@/store/useWhaleVoice";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 
-const inputClass =
-  "mt-2 rounded-2xl border border-sky-300/25 bg-white/35 px-3.5 py-2.5 text-[12.5px] leading-5 text-slate-800 dark:bg-white/[0.05] dark:text-slate-100";
+type ConfigSheetProvider = "breezeblue" | "siliconflow" | "edge";
 
-const ENGINE_OPTIONS: { key: WhaleVoiceEngine; title: string; desc: string }[] = [
-  {
-    key: "auto",
-    title: "智能混合（推荐）",
-    desc: "优先已配云端软萌音色 → 免 Key Edge 少女音 → 离线自动切内置软萌拟声",
-  },
-  {
-    key: "breezeblue",
-    title: "BreezeBlue「大肥鱼」",
-    desc: "官方定制大肥鱼迷糊/机灵少女音，Free 套餐每日可领 400 积分（约 2000 字）",
-  },
-  {
-    key: "siliconflow",
-    title: "硅基流动 CosyVoice2",
-    desc: "国内直连低延迟，预置甜美少女音并支持 3 秒音频复刻专属声线",
-  },
-  {
-    key: "edge",
-    title: "免 Key Edge 少女音",
-    desc: "无需注册、0 体积；晓伊/晓双软萌调校（网络受限或协议变动时平滑降级）",
-  },
-  {
-    key: "cute_sfx",
-    title: "纯离线软萌拟声",
-    desc: "0 延迟、永不失效、全套仅 183 KB；类动森/桌宠气泡情绪声，告别机械朗读",
-  },
-  {
-    key: "system",
-    title: "系统自带朗读",
-    desc: "使用手机系统 TTS 引擎（仅在明确偏好系统朗读时开启）",
-  },
+const ENGINE_OPTIONS: readonly {
+  key: WhaleVoiceEngine;
+  title: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  configurable?: boolean;
+}[] = [
+  { key: "auto", title: "智能混合（推荐）", icon: "sparkles-outline" },
+  { key: "breezeblue", title: "BreezeBlue「大肥鱼」", icon: "cloud-outline", configurable: true },
+  { key: "siliconflow", title: "硅基流动 CosyVoice2", icon: "radio-outline", configurable: true },
+  { key: "edge", title: "免 Key Edge 少女音", icon: "mic-outline", configurable: true },
+  { key: "cute_sfx", title: "纯离线软萌拟声", icon: "musical-notes-outline" },
+  { key: "system", title: "系统自带朗读", icon: "phone-portrait-outline" },
 ];
 
 const ENGINE_LABELS: Record<VoiceEngineResult, string> = {
@@ -65,7 +56,13 @@ const ENGINE_LABELS: Record<VoiceEngineResult, string> = {
   cancelled: "已停止",
 };
 
-const CUTE_SAMPLES: { id: SfxId; label: string }[] = [
+const SHEET_TITLES: Record<ConfigSheetProvider, string> = {
+  breezeblue: "BreezeBlue「大肥鱼」",
+  siliconflow: "硅基流动 CosyVoice2",
+  edge: "免 Key Edge 少女音",
+};
+
+const CUTE_SAMPLES: readonly { id: SfxId; label: string }[] = [
   { id: "whale_cute_happy", label: "开心" },
   { id: "whale_cute_tsun", label: "傲娇奶凶" },
   { id: "whale_cute_excited", label: "元气转圈" },
@@ -79,17 +76,41 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function Card({ children }: { children: ReactNode }) {
+function IconBadge({ icon }: { icon: keyof typeof Ionicons.glyphMap }) {
+  const { colorScheme, isDark } = usePrismTheme();
   return (
-    <View className="mb-4">
-      <GlassContainer radius={24}>
-        <View className="p-4">{children}</View>
-      </GlassContainer>
+    <View
+      style={[
+        styles.iconBadge,
+        { backgroundColor: rgba(colorScheme.primary, isDark ? 0.2 : 0.12) },
+      ]}
+    >
+      <Ionicons name={icon} size={18} color={colorScheme.primary} />
     </View>
   );
 }
 
-function ApiKeyRow({
+function SectionGroup({
+  header,
+  atTop = false,
+  separatorInset = 66,
+  children,
+}: {
+  header: string;
+  atTop?: boolean;
+  separatorInset?: number;
+  children: ReactNode;
+}) {
+  return (
+    <View style={styles.groupWrap}>
+      <PrismListGroup header={header} atTop={atTop} separatorInset={separatorInset}>
+        {children}
+      </PrismListGroup>
+    </View>
+  );
+}
+
+function ApiKeyEditor({
   provider,
   label,
   placeholder,
@@ -102,6 +123,9 @@ function ApiKeyRow({
   saved: boolean;
   onSavedChange: (hasKey: boolean) => void;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const labelSize = useScaledFont(12.5);
+  const hintSize = useScaledFont(11.5);
   const [draft, setDraft] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -114,7 +138,7 @@ function ApiKeyRow({
       await setTtsApiKey(provider, draft);
       setDraft("");
       onSavedChange(true);
-      setNotice("已加密保存在本机（不会明文进备份）");
+      setNotice("已加密保存在本机");
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "保存失败");
     } finally {
@@ -129,62 +153,78 @@ function ApiKeyRow({
     try {
       await deleteTtsApiKey(provider);
       onSavedChange(false);
-      setNotice("已清除本机保存的密钥");
+      setNotice("已清除密钥");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <View className="mt-3">
-      <View className="flex-row items-center justify-between">
-        <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">{label}</Text>
-        <Text className={`text-[11px] font-semibold ${saved ? "text-emerald-600 dark:text-emerald-300" : "text-slate-400"}`}>
+    <View style={styles.fieldBlock}>
+      <View style={styles.fieldLabelRow}>
+        <Text style={[styles.fieldLabel, { fontSize: labelSize, color: colorScheme.onSurface }]}>
+          {label}
+        </Text>
+        <Text
+          style={[
+            styles.fieldStatus,
+            {
+              fontSize: hintSize,
+              color: saved ? colorScheme.success : colorScheme.onSurfaceVariant,
+            },
+          ]}
+        >
           {saved ? "已配置" : "未配置"}
         </Text>
       </View>
-      <TextInput
+      <PrismTextField
         accessibilityLabel={label}
         value={draft}
         onChangeText={setDraft}
         placeholder={saved ? "已加密保存，如需更换请粘贴新 Key" : placeholder}
-        placeholderTextColor="#94A3B8"
-        secureTextEntry
+        passwordToggle
         autoCapitalize="none"
         autoCorrect={false}
-        className={inputClass}
       />
-      <View className="mt-2 flex-row gap-2">
-        <Pressable
-          accessibilityRole="button"
+      <View style={styles.actionRow}>
+        <PrismButton
+          label="保存密钥"
+          size="section"
+          variant="filled"
           disabled={!draft.trim() || busy}
+          style={styles.flexOne}
           onPress={() => void handleSave()}
-          className={`min-h-10 flex-1 items-center justify-center rounded-xl ${draft.trim() ? "bg-sky-500" : "bg-sky-500/30"}`}
-        >
-          <Text className="text-[12px] font-bold text-white">保存密钥</Text>
-        </Pressable>
+        />
         {saved ? (
-          <Pressable
-            accessibilityRole="button"
+          <PrismButton
+            label="清除"
+            size="section"
+            variant="destructive"
             disabled={busy}
             onPress={() => void handleClear()}
-            className="min-h-10 items-center justify-center rounded-xl border border-rose-400/35 px-3.5"
-          >
-            <Text className="text-[12px] font-semibold text-rose-500 dark:text-rose-300">清除</Text>
-          </Pressable>
+          />
         ) : null}
       </View>
-      {notice ? <Text className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">{notice}</Text> : null}
+      {notice ? (
+        <Text style={{ marginTop: 6, fontSize: hintSize, color: colorScheme.onSurfaceVariant }}>
+          {notice}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
 export function WhaleVoiceSettings() {
+  const { colorScheme } = usePrismTheme();
+  const labelSize = useScaledFont(12.5);
+  const hintSize = useScaledFont(11.5);
+
   const voiceOn = useWhaleVoice((s) => s.on);
   const toggleVoice = useWhaleVoice((s) => s.toggle);
   const config = useWhaleVoice((s) => s.config);
   const setConfig = useWhaleVoice((s) => s.setConfig);
 
+  const [configSheet, setConfigSheet] = useState<ConfigSheetProvider | null>(null);
   const [hasBreezeKey, setHasBreezeKey] = useState(false);
   const [hasSiliconKey, setHasSiliconKey] = useState(false);
   const [breezeVoices, setBreezeVoices] = useState<BreezeVoiceItem[]>([]);
@@ -227,16 +267,16 @@ export function WhaleVoiceSettings() {
     try {
       const key = await getTtsApiKey("breezeblue");
       if (!key) {
-        setVoicesHint("请先在上方保存 BreezeBlue API Key");
+        setVoicesHint("请先保存 BreezeBlue API Key");
         return;
       }
       const list = await listBreezeBlueVoices(key, "大肥鱼");
       setBreezeVoices(list);
-      if (!list.length) {
-        setVoicesHint("未检索到音色，可直接从 breezeblue.ai 音色页复制 Voice ID 粘贴到下方");
-      } else {
-        setVoicesHint(`已拉取 ${list.length} 个候选音色，点选即可应用`);
-      }
+      setVoicesHint(
+        list.length
+          ? `已获取 ${list.length} 个候选音色`
+          : "未检索到音色，可直接粘贴 Voice ID",
+      );
     } catch (err) {
       setVoicesHint(err instanceof Error ? err.message : "拉取音色失败");
     } finally {
@@ -247,13 +287,13 @@ export function WhaleVoiceSettings() {
   const handlePreview = async () => {
     if (previewBusy) return;
     setPreviewBusy(true);
-    setPreviewStatus("正在合成并试听大肥鱼声音…");
+    setPreviewStatus("正在试听…");
     try {
       const res = await previewWhaleVoice();
       const label = ENGINE_LABELS[res.engine];
-      const cacheTag = res.cached ? "（命中本地缓存）" : "";
-      const errNote = res.error ? ` · 说明：${res.error}` : "";
-      setPreviewStatus(`当前播报：${label}${cacheTag}${errNote}`);
+      const cacheTag = res.cached ? "（本地缓存）" : "";
+      const errNote = res.error ? ` · ${res.error}` : "";
+      setPreviewStatus(`${label}${cacheTag}${errNote}`);
       await refreshCache();
     } finally {
       setPreviewBusy(false);
@@ -263,285 +303,319 @@ export function WhaleVoiceSettings() {
   const handleClearCache = async () => {
     await clearVoiceCache();
     await refreshCache();
-    setPreviewStatus("已清空本地语音缓存");
+    setPreviewStatus("已清空本地缓存");
   };
 
-  const showBreeze = config.engine === "auto" || config.engine === "breezeblue";
-  const showSilicon = config.engine === "auto" || config.engine === "siliconflow";
-  const showEdge = config.engine === "auto" || config.engine === "edge";
+  const currentEdgeShortLabel =
+    EDGE_CUTE_VOICES.find((v) => v.id === config.edgeVoice)?.label.split("·")[0]?.trim() ?? "晓伊";
+
+  const getOptionStatus = (key: WhaleVoiceEngine): string | undefined => {
+    if (key === "breezeblue") {
+      return hasBreezeKey ? (config.breezeVoiceName || "已配置") : "未配置";
+    }
+    if (key === "siliconflow") {
+      return hasSiliconKey ? "已配置" : "未配置";
+    }
+    if (key === "edge") {
+      return currentEdgeShortLabel;
+    }
+    return undefined;
+  };
 
   return (
     <>
-      {/* 1. 总开关 */}
-      <Card>
-        <Text className="text-[15px] font-bold text-slate-800 dark:text-white">语音开关</Text>
-        <View className="mt-3 flex-row items-center justify-between rounded-2xl border border-sky-300/20 bg-white/25 px-3.5 py-2.5 dark:bg-white/[0.04]">
-          <View className="mr-3 flex-1">
-            <Text className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">大肥鱼鱼语</Text>
-            <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              主聊天、桌宠与农场访客共用；内置轻量化方案不占百兆存储
-            </Text>
-          </View>
-          <Switch
-            accessibilityLabel="大肥鱼鱼语开关"
-            value={voiceOn}
-            onValueChange={toggleVoice}
-            trackColor={{ true: "#38BDF8", false: "#64748B" }}
-          />
-        </View>
-      </Card>
-
-      {/* 2. 声线引擎选择 */}
-      <Card>
-        <Text className="text-[15px] font-bold text-slate-800 dark:text-white">大肥鱼声线方案</Text>
-        <Text className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-          结合 B 站「大肥鱼」软萌 + 傲娇 + 奶凶少女音特点，按需切换云端人声、免 Key 少女音或零延迟软萌拟声。
-        </Text>
-        <View className="mt-3 gap-2">
-          {ENGINE_OPTIONS.map((opt) => {
-            const active = config.engine === opt.key;
-            return (
-              <Pressable
-                key={opt.key}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: active }}
-                onPress={() => setConfig({ engine: opt.key })}
-                className={`rounded-2xl border px-3.5 py-3 ${
-                  active
-                    ? "border-sky-400/70 bg-sky-400/20"
-                    : "border-sky-300/20 bg-white/20 dark:bg-white/[0.03]"
-                }`}
-              >
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-[13px] font-bold text-slate-800 dark:text-white">{opt.title}</Text>
-                  {active ? <Ionicons name="checkmark-circle" size={17} color="#38BDF8" /> : null}
-                </View>
-                <Text className="mt-0.5 text-[11px] leading-4 text-slate-500 dark:text-slate-400">{opt.desc}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </Card>
-
-      {/* 3. BreezeBlue 配置 */}
-      {showBreeze ? (
-        <Card>
-          <Text className="text-[14.5px] font-bold text-slate-800 dark:text-white">BreezeBlue「大肥鱼」专属音色</Text>
-          <Text className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-            在 breezeblue.ai 注册即可每日领取 400 免费积分，搜索「大肥鱼（机灵版/迷糊版）」获得同款软萌傲娇声线。
-          </Text>
-          <ApiKeyRow
-            provider="breezeblue"
-            label="BreezeBlue API Key (xi-api-key)"
-            placeholder="例如：brz_xxxxxxxx"
-            saved={hasBreezeKey}
-            onSavedChange={setHasBreezeKey}
-          />
-          <View className="mt-3">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-                音色 ID (Voice ID){config.breezeVoiceName ? ` · ${config.breezeVoiceName}` : ""}
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                disabled={loadingVoices}
-                onPress={() => void handleFetchBreezeVoices()}
-                className="flex-row items-center rounded-full bg-sky-500/15 px-2.5 py-1"
-              >
-                {loadingVoices ? (
-                  <ActivityIndicator size="small" color="#38BDF8" />
-                ) : (
-                  <Text className="text-[11px] font-semibold text-sky-600 dark:text-sky-300">自动搜大肥鱼音色</Text>
-                )}
-              </Pressable>
-            </View>
-            <TextInput
-              accessibilityLabel="BreezeBlue Voice ID"
-              value={config.breezeVoiceId}
-              onChangeText={(v) => setConfig({ breezeVoiceId: v, breezeVoiceName: "" })}
-              placeholder="粘贴大肥鱼音色 ID，或点右上角自动检索"
-              placeholderTextColor="#94A3B8"
-              autoCapitalize="none"
-              autoCorrect={false}
-              className={inputClass}
+      <SectionGroup header="语音开关" atTop>
+        <PrismRow
+          leading={<IconBadge icon="volume-high-outline" />}
+          title="大肥鱼鱼语"
+          trailing={
+            <PrismSwitch
+              accessibilityLabel="大肥鱼鱼语开关"
+              value={voiceOn}
+              onValueChange={toggleVoice}
             />
-            {voicesHint ? <Text className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">{voicesHint}</Text> : null}
-            {breezeVoices.length > 0 ? (
-              <View className="mt-2 gap-1.5">
-                {breezeVoices.slice(0, 6).map((item) => {
-                  const selected = config.breezeVoiceId === item.voiceId;
-                  return (
-                    <Pressable
-                      key={item.voiceId}
-                      onPress={() => setConfig({ breezeVoiceId: item.voiceId, breezeVoiceName: item.name })}
-                      className={`rounded-xl border px-3 py-2 ${
-                        selected ? "border-sky-400/70 bg-sky-400/20" : "border-sky-300/20 bg-white/20 dark:bg-white/[0.03]"
-                      }`}
-                    >
-                      <Text className="text-[12px] font-bold text-slate-800 dark:text-slate-100">{item.name}</Text>
-                      {item.description ? (
-                        <Text numberOfLines={1} className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                          {item.description}
-                        </Text>
-                      ) : null}
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ) : null}
+          }
+        />
+      </SectionGroup>
+
+      <SectionGroup header="声线方案">
+        {ENGINE_OPTIONS.map((opt) => {
+          const active = config.engine === opt.key;
+          return (
+            <PrismRow
+              key={opt.key}
+              leading={<IconBadge icon={opt.icon} />}
+              title={opt.title}
+              value={getOptionStatus(opt.key)}
+              selected={active}
+              chevron={Boolean(opt.configurable)}
+              accessibilityRole="radio"
+              onPress={() => {
+                setConfig({ engine: opt.key });
+                if (opt.configurable) {
+                  setConfigSheet(opt.key as ConfigSheetProvider);
+                }
+              }}
+            />
+          );
+        })}
+      </SectionGroup>
+
+      <SectionGroup header="试听与缓存">
+        <View style={styles.previewBlock}>
+          <View style={styles.previewActions}>
+            <PrismButton
+              label="试听声线"
+              icon="volume-high"
+              size="section"
+              style={styles.flexOne}
+              loading={previewBusy}
+              onPress={() => void handlePreview()}
+            />
+            <PrismButton
+              label="停止"
+              size="section"
+              variant="tonal"
+              onPress={() => {
+                stopWhaleVoice();
+                setPreviewBusy(false);
+                setPreviewStatus("已停止播放");
+              }}
+            />
           </View>
-        </Card>
-      ) : null}
-
-      {/* 4. 硅基流动 CosyVoice2 配置 */}
-      {showSilicon ? (
-        <Card>
-          <Text className="text-[14.5px] font-bold text-slate-800 dark:text-white">硅基流动 CosyVoice2-0.5B（国内直连）</Text>
-          <Text className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-            除下方预置女声外，也可在硅基流动上传 3~10 秒 B 站大肥鱼参考干声，把生成的 `speech:...` 填进音色栏直接复刻。
-          </Text>
-          <ApiKeyRow
-            provider="siliconflow"
-            label="硅基流动 API Key"
-            placeholder="例如：sk-xxxxxxxx"
-            saved={hasSiliconKey}
-            onSavedChange={setHasSiliconKey}
-          />
-          <View className="mt-3 flex-row flex-wrap gap-2">
-            {SILICON_PRESET_VOICES.map((v) => {
-              const selected = config.siliconVoice === v.id;
-              return (
-                <Pressable
-                  key={v.id}
-                  onPress={() => setConfig({ siliconVoice: v.id })}
-                  className={`rounded-xl border px-3 py-2 ${
-                    selected ? "border-sky-400/70 bg-sky-400/20" : "border-sky-300/20 bg-white/20 dark:bg-white/[0.03]"
-                  }`}
-                >
-                  <Text className="text-[11.5px] font-bold text-slate-800 dark:text-slate-100">{v.label}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-          <TextInput
-            accessibilityLabel="硅基流动音色名称或自定义 URI"
-            value={config.siliconVoice}
-            onChangeText={(v) => setConfig({ siliconVoice: v })}
-            placeholder="FunAudioLLM/CosyVoice2-0.5B:diana 或 speech:..."
-            placeholderTextColor="#94A3B8"
-            autoCapitalize="none"
-            autoCorrect={false}
-            className={inputClass}
-          />
-        </Card>
-      ) : null}
-
-      {/* 5. 免 Key Edge 少女音配置 */}
-      {showEdge ? (
-        <Card>
-          <Text className="text-[14.5px] font-bold text-slate-800 dark:text-white">免 Key Edge 少女音调校</Text>
-          <Text className="mt-1 text-[11px] leading-5 text-slate-500 dark:text-slate-400">
-            未填云端 API Key 时自动启用，已按大肥鱼 5 种情绪预设高萌音调与语速微调（仅移动端支持，Web 端自动切拟声）。
-          </Text>
-          <View className="mt-2.5 gap-2">
-            {EDGE_CUTE_VOICES.map((item) => {
-              const selected = config.edgeVoice === item.id;
-              return (
-                <Pressable
-                  key={item.id}
-                  onPress={() => setConfig({ edgeVoice: item.id })}
-                  className={`rounded-2xl border px-3.5 py-2.5 ${
-                    selected ? "border-sky-400/70 bg-sky-400/20" : "border-sky-300/20 bg-white/20 dark:bg-white/[0.03]"
-                  }`}
-                >
-                  <Text className="text-[12.5px] font-bold text-slate-800 dark:text-slate-100">{item.label}</Text>
-                  <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">{item.hint}</Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </Card>
-      ) : null}
-
-      {/* 6. 试听、拟声体验与缓存管理 */}
-      <Card>
-        <Text className="text-[15px] font-bold text-slate-800 dark:text-white">试听与本地缓存</Text>
-        <View className="mt-3 flex-row gap-2">
-          <Pressable
-            accessibilityRole="button"
-            disabled={previewBusy}
-            onPress={() => void handlePreview()}
-            className="min-h-11 flex-1 flex-row items-center justify-center gap-2 rounded-2xl bg-sky-500"
-          >
-            {previewBusy ? (
-              <ActivityIndicator size="small" color="#FFFFFF" />
-            ) : (
-              <Ionicons name="volume-high" size={16} color="#FFFFFF" />
-            )}
-            <Text className="text-[13px] font-bold text-white">试听大肥鱼声线</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => {
-              stopWhaleVoice();
-              setPreviewBusy(false);
-              setPreviewStatus("已停止播放");
-            }}
-            className="min-h-11 items-center justify-center rounded-2xl border border-sky-300/30 px-4"
-          >
-            <Text className="text-[12.5px] font-semibold text-slate-600 dark:text-slate-300">停止</Text>
-          </Pressable>
-        </View>
-        {previewStatus ? (
-          <Text accessibilityLiveRegion="polite" className="mt-2 text-[11.5px] leading-5 text-sky-700 dark:text-sky-300">
-            {previewStatus}
-          </Text>
-        ) : null}
-
-        <Text className="mt-4 text-[12px] font-semibold text-slate-600 dark:text-slate-300">点按试听内置软萌拟声</Text>
-        <View className="mt-2 flex-row flex-wrap gap-2">
-          {CUTE_SAMPLES.map((item) => (
-            <Pressable
-              key={item.id}
-              accessibilityRole="button"
-              onPress={() => playSfx(item.id, { ignoreCooldown: true, bypassToggle: true, volume: 0.8 })}
-              className="rounded-full border border-sky-300/30 bg-sky-400/15 px-3 py-1.5"
+          {previewStatus ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={{ marginTop: 8, fontSize: hintSize, color: colorScheme.primary }}
             >
-              <Text className="text-[11.5px] font-semibold text-sky-700 dark:text-sky-200">♪ {item.label}</Text>
-            </Pressable>
-          ))}
-        </View>
-
-        <View className="mt-4 flex-row items-center justify-between rounded-2xl border border-sky-300/20 bg-white/20 px-3.5 py-2.5 dark:bg-white/[0.03]">
-          <View className="mr-3 flex-1">
-            <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-              云端不可用时回退系统朗读
+              {previewStatus}
             </Text>
-            <Text className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-              建议保持关闭，离线时自动播软萌拟声而不是机械系统音
-            </Text>
-          </View>
-          <Switch
-            accessibilityLabel="云端不可用时回退系统朗读"
-            value={config.fallbackToSystem}
-            onValueChange={(v) => setConfig({ fallbackToSystem: v })}
-            trackColor={{ true: "#38BDF8", false: "#64748B" }}
-          />
-        </View>
+          ) : null}
 
-        <View className="mt-3 flex-row items-center justify-between">
-          <Text className="text-[11.5px] text-slate-500 dark:text-slate-400">
-            本地 MP3 语音缓存：{formatBytes(cacheBytes)} / 50 MB
-          </Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => void handleClearCache()}
-            className="rounded-xl border border-rose-400/30 px-3 py-1.5"
+          <Text
+            style={{
+              marginTop: 14,
+              marginBottom: 8,
+              fontSize: labelSize,
+              fontWeight: "600",
+              color: colorScheme.onSurfaceVariant,
+            }}
           >
-            <Text className="text-[11.5px] font-semibold text-rose-500 dark:text-rose-300">清空缓存</Text>
-          </Pressable>
+            软萌拟声
+          </Text>
+          <View style={styles.chipsWrap}>
+            {CUTE_SAMPLES.map((item) => (
+              <PrismButton
+                key={item.id}
+                label={`♪ ${item.label}`}
+                size="compact"
+                variant="tonal"
+                onPress={() => playSfx(item.id, { ignoreCooldown: true, bypassToggle: true, volume: 0.8 })}
+              />
+            ))}
+          </View>
         </View>
-      </Card>
+
+        <PrismRow
+          leading={<IconBadge icon="swap-horizontal-outline" />}
+          title="云端不可用时回退系统朗读"
+          trailing={
+            <PrismSwitch
+              accessibilityLabel="云端不可用时回退系统朗读"
+              value={config.fallbackToSystem}
+              onValueChange={(v) => setConfig({ fallbackToSystem: v })}
+            />
+          }
+        />
+
+        <PrismRow
+          leading={<IconBadge icon="trash-outline" />}
+          title="本地语音缓存"
+          value={formatBytes(cacheBytes)}
+          trailing={
+            <PrismButton
+              label="清空"
+              size="compact"
+              variant="destructive"
+              onPress={() => void handleClearCache()}
+            />
+          }
+        />
+      </SectionGroup>
+
+      <PrismSheet
+        visible={configSheet !== null}
+        onClose={() => setConfigSheet(null)}
+        title={configSheet ? SHEET_TITLES[configSheet] : undefined}
+      >
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetScroll}>
+          {configSheet === "breezeblue" ? (
+            <>
+              <ApiKeyEditor
+                provider="breezeblue"
+                label="API Key (xi-api-key)"
+                placeholder="brz_xxxxxxxx"
+                saved={hasBreezeKey}
+                onSavedChange={setHasBreezeKey}
+              />
+
+              <View style={styles.fieldBlock}>
+                <View style={styles.fieldLabelRow}>
+                  <Text style={[styles.fieldLabel, { fontSize: labelSize, color: colorScheme.onSurface }]}>
+                    音色 ID{config.breezeVoiceName ? ` · ${config.breezeVoiceName}` : ""}
+                  </Text>
+                  <PrismButton
+                    label="搜大肥鱼音色"
+                    size="compact"
+                    variant="tonal"
+                    loading={loadingVoices}
+                    onPress={() => void handleFetchBreezeVoices()}
+                  />
+                </View>
+                <PrismTextField
+                  accessibilityLabel="BreezeBlue Voice ID"
+                  value={config.breezeVoiceId}
+                  onChangeText={(v) => setConfig({ breezeVoiceId: v, breezeVoiceName: "" })}
+                  placeholder="粘贴 Voice ID 或点击右上角检索"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                {voicesHint ? (
+                  <Text style={{ marginTop: 6, fontSize: hintSize, color: colorScheme.onSurfaceVariant }}>
+                    {voicesHint}
+                  </Text>
+                ) : null}
+                {breezeVoices.length > 0 ? (
+                  <View style={styles.listSheetGroup}>
+                    <PrismListGroup>
+                      {breezeVoices.slice(0, 6).map((item) => (
+                        <PrismRow
+                          key={item.voiceId}
+                          title={item.name}
+                          selected={config.breezeVoiceId === item.voiceId}
+                          accessibilityRole="radio"
+                          onPress={() => setConfig({ breezeVoiceId: item.voiceId, breezeVoiceName: item.name })}
+                        />
+                      ))}
+                    </PrismListGroup>
+                  </View>
+                ) : null}
+              </View>
+            </>
+          ) : null}
+
+          {configSheet === "siliconflow" ? (
+            <>
+              <ApiKeyEditor
+                provider="siliconflow"
+                label="硅基流动 API Key"
+                placeholder="sk-xxxxxxxx"
+                saved={hasSiliconKey}
+                onSavedChange={setHasSiliconKey}
+              />
+
+              <View style={styles.fieldBlock}>
+                <Text style={[styles.fieldLabel, { fontSize: labelSize, color: colorScheme.onSurface }]}>
+                  音色选择
+                </Text>
+                <View style={[styles.chipsWrap, { marginTop: 8, marginBottom: 8 }]}>
+                  {SILICON_PRESET_VOICES.map((v) => (
+                    <PrismChip
+                      key={v.id}
+                      label={v.label}
+                      size="sm"
+                      selected={config.siliconVoice === v.id}
+                      accessibilityRole="radio"
+                      onPress={() => setConfig({ siliconVoice: v.id })}
+                    />
+                  ))}
+                </View>
+                <PrismTextField
+                  accessibilityLabel="硅基流动音色名称或自定义 URI"
+                  value={config.siliconVoice}
+                  onChangeText={(v) => setConfig({ siliconVoice: v })}
+                  placeholder="FunAudioLLM/CosyVoice2-0.5B:diana 或 speech:..."
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+              </View>
+            </>
+          ) : null}
+
+          {configSheet === "edge" ? (
+            <PrismListGroup>
+              {EDGE_CUTE_VOICES.map((item) => (
+                <PrismRow
+                  key={item.id}
+                  title={item.label}
+                  selected={config.edgeVoice === item.id}
+                  accessibilityRole="radio"
+                  onPress={() => {
+                    setConfig({ edgeVoice: item.id });
+                    setConfigSheet(null);
+                  }}
+                />
+              ))}
+            </PrismListGroup>
+          ) : null}
+        </ScrollView>
+      </PrismSheet>
     </>
   );
 }
+
+const styles = StyleSheet.create({
+  groupWrap: {
+    marginBottom: 16,
+  },
+  iconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderCurve: "continuous",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  previewBlock: {
+    padding: 16,
+  },
+  previewActions: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  chipsWrap: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  sheetScroll: {
+    paddingBottom: 20,
+    gap: 14,
+  },
+  fieldBlock: {
+    gap: 6,
+  },
+  fieldLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  fieldLabel: {
+    fontWeight: "600",
+  },
+  fieldStatus: {
+    fontWeight: "600",
+  },
+  actionRow: {
+    marginTop: 4,
+    flexDirection: "row",
+    gap: 8,
+  },
+  listSheetGroup: {
+    marginTop: 8,
+  },
+});

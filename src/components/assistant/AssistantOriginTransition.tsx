@@ -1,20 +1,21 @@
-import { router } from "expo-router";
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { router, useFocusEffect, useNavigation } from "expo-router";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { BackHandler, StyleSheet, View, useWindowDimensions } from "react-native";
 import Animated, {
   Easing,
   cancelAnimation,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { readFreshLaunchOrigin, useAssistantUi } from "@/store/useAssistantUi";
 
 const EXPAND_SPRING = { damping: 26, stiffness: 255, mass: 0.85 } as const;
+const EXIT_DURATION = 220;
 
 const AssistantExitContext = createContext<(() => void) | undefined>(undefined);
 
@@ -37,6 +38,7 @@ export function AssistantOriginTransition({
 }: AssistantOriginTransitionProps) {
   const { width, height } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
+  const navigation = useNavigation();
   const clearLaunchOrigin = useAssistantUi((s) => s.clearLaunchOrigin);
 
   const [validOrigin] = useState(() => readFreshLaunchOrigin());
@@ -52,8 +54,10 @@ export function AssistantOriginTransition({
   const dySV = useSharedValue(initialDy);
   const startScaleSV = useSharedValue(initialScale);
   const hasOriginSV = useSharedValue(validOrigin ? 1 : 0);
-  const isExitingSV = useSharedValue(0);
   const progress = useSharedValue(reducedMotion ? 1 : 0);
+  const exiting = useRef(false);
+  const exitGeneration = useRef(0);
+  const exitTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     dxSV.set(initialDx);
@@ -83,7 +87,7 @@ export function AssistantOriginTransition({
     };
   }, [reducedMotion, progress]);
 
-  const finishBack = useCallback(() => {
+  const goBack = useCallback(() => {
     clearLaunchOrigin();
     if (router.canGoBack()) {
       router.back();
@@ -92,31 +96,50 @@ export function AssistantOriginTransition({
     }
   }, [clearLaunchOrigin]);
 
+  const finishBack = useCallback((generation: number) => {
+    if (exitGeneration.current !== generation || exitTimeout.current === null || !navigation.isFocused()) return;
+    clearTimeout(exitTimeout.current);
+    exitTimeout.current = null;
+    goBack();
+  }, [goBack, navigation]);
+
   const requestExit = useCallback(() => {
-    if (isExitingSV.get() === 1) return;
-    isExitingSV.set(1);
+    if (!navigation.isFocused()) return false;
+    if (exiting.current) return true;
+    exiting.current = true;
     if (reducedMotion) {
-      finishBack();
-      return;
+      goBack();
+      return true;
     }
+    const generation = ++exitGeneration.current;
+    // 如果原生转场中断了动画回调，也要释放正盖住首页的路由。
+    exitTimeout.current = setTimeout(() => finishBack(generation), EXIT_DURATION + 120);
     progress.set(
       withTiming(
         0,
-        { duration: 220, easing: Easing.in(Easing.cubic) },
+        { duration: EXIT_DURATION, easing: Easing.in(Easing.cubic) },
         (finished) => {
-          if (finished) runOnJS(finishBack)();
+          if (finished) scheduleOnRN(finishBack, generation);
         },
       ),
     );
-  }, [isExitingSV, reducedMotion, progress, finishBack]);
+    return true;
+  }, [navigation, reducedMotion, progress, finishBack, goBack]);
 
-  useEffect(() => {
-    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      requestExit();
-      return true;
-    });
-    return () => sub.remove();
-  }, [requestExit]);
+  useFocusEffect(useCallback(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", requestExit);
+    return () => {
+      sub.remove();
+      exitGeneration.current++;
+      exiting.current = false;
+      if (exitTimeout.current !== null) {
+        clearTimeout(exitTimeout.current);
+        exitTimeout.current = null;
+        cancelAnimation(progress);
+        progress.set(1);
+      }
+    };
+  }, [progress, requestExit]));
 
   const containerStyle = useAnimatedStyle(() => {
     const p = progress.get();

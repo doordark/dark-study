@@ -2,7 +2,7 @@
   "expo": {
     "name": "dark-study",
     "slug": "dark-study",
-    "version": "3.6.0",
+    "version": "3.9.6",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "dark-study",
@@ -11,7 +11,7 @@
     },
     "android": {
       "package": "com.darkstudy.app",
-      "versionCode": 45,
+      "versionCode": 51,
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
       ],
@@ -74,6 +74,15 @@
         "expo-calendar",
         {
           "calendarPermission": "允许 Dark Study 将选中的课程导入系统日历。"
+        }
+      ],
+      "expo-sharing",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "允许 Dark Study 将课表壁纸保存到系统相册。",
+          "savePhotosPermission": "允许 Dark Study 将课表壁纸保存到系统相册。",
+          "isAccessMediaLocationEnabled": false
         }
       ]
     ],

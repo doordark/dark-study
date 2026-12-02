@@ -4,6 +4,7 @@ import { mondayOf, parseIsoDate } from './time';
 
 export interface FarmStudyProgressInput {
   todayFocusMinutes?: number;
+  todayFocusCoins?: number;
   attendanceDangerCourses?: readonly string[];
   pendingRewardCount?: number;
 }
@@ -101,6 +102,12 @@ export function summarizeStudyDay(
     progress.todayFocusMinutes > 0
       ? Math.round(progress.todayFocusMinutes)
       : 0;
+  const focusCoins =
+    typeof progress?.todayFocusCoins === 'number' &&
+    Number.isFinite(progress.todayFocusCoins) &&
+    progress.todayFocusCoins > 0
+      ? Math.round(progress.todayFocusCoins)
+      : 0;
   const dangerCourses = Array.isArray(progress?.attendanceDangerCourses)
     ? progress.attendanceDangerCourses.map(name => name.trim()).filter(Boolean)
     : [];
@@ -113,7 +120,10 @@ export function summarizeStudyDay(
 
   if (focusMin > 0) {
     brief += ` 客人今天已经专注学习了 ${focusMin} 分钟，可以顺口夸一句好认真，提醒劳逸结合。`;
-    gazetteNote += ` 专注小喜报：今日已专注学习 ${focusMin} 分钟，院子里的作物也跟着精神了不少！`;
+    gazetteNote +=
+      focusCoins > 0
+        ? ` 专注小喜报：今日已专注学习 ${focusMin} 分钟，为农场带来 +${focusCoins} dark币与作物加速，院子里的作物也跟着精神了不少！`
+        : ` 专注小喜报：今日已专注学习 ${focusMin} 分钟，院子里的作物也跟着精神了不少！`;
   }
   if (dangerCourses.length > 0) {
     brief += ` 另外有 ${dangerCourses.length} 门课考勤接近红线，可以温柔提醒一句别漏签，切忌说教。`;

@@ -40,11 +40,15 @@ function loadAiProvidersModule():
   }
 }
 
-function readRuntimeSettings(): Partial<AiRuntimeSettingsInput> | null {
+type RuntimeSettings = Partial<AiRuntimeSettingsInput> & {
+  canUseAiApiKey?: (key: string, runtime: AiRuntimeConfig) => boolean;
+};
+
+function readRuntimeSettings(): RuntimeSettings | null {
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const mod = require("../store/useSettings") as {
-      useSettings?: { getState?: () => Partial<AiRuntimeSettingsInput> };
+      useSettings?: { getState?: () => RuntimeSettings };
     };
     return mod?.useSettings?.getState?.() ?? null;
   } catch {
@@ -98,6 +102,9 @@ function buildAuthHeaders(
   includeJsonContentType: boolean,
 ): Record<string, string> {
   const key = apiKey.trim();
+  if (key && readRuntimeSettings()?.canUseAiApiKey?.(key, runtime) === false) {
+    throw new DeepSeekError("AI 服务商或接口已更改，请使用当前配置重试");
+  }
   if (!key && runtime.requiresApiKey) {
     throw new DeepSeekError("请先填写 API Key");
   }

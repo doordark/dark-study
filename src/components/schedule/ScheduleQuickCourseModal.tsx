@@ -1,8 +1,9 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo } from "react";
-import { Alert, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import {
+  prismAlert,
   PrismButton,
   PrismListGroup,
   PrismRow,
@@ -71,7 +72,7 @@ export function ScheduleQuickCourseModal({
       new Date(),
     ).find((occ) => occ.start > Date.now());
     if (!nextOcc) {
-      Alert.alert("暂无待上课时", "这门课本学期已没有后续上课安排。");
+      prismAlert("暂无待上课时", "这门课本学期已没有后续上课安排。");
       return;
     }
     const reminderMinutes = useSettings.getState().reminderMinutes;
@@ -82,7 +83,7 @@ export function ScheduleQuickCourseModal({
         await openCourseCalendar(nextOcc, reminderMinutes);
       }
     } catch (error) {
-      Alert.alert(
+      prismAlert(
         kind === "alarm" ? "无法设置系统闹钟" : "无法打开系统日历",
         error instanceof Error ? error.message : "请检查系统应用与权限后重试",
       );

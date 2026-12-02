@@ -2,7 +2,6 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { router, usePathname } from "expo-router";
 import React from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   Text,
@@ -24,9 +23,10 @@ import Svg, { Circle, Defs, LinearGradient, Stop } from "react-native-svg";
 
 import { GlassContainer } from "@/components/GlassContainer";
 import { ImportRowEditor } from "@/components/ImportRowEditor";
+import { prismAlert } from "@/components/prism";
 import { useImportTask, type TaskStatus } from "@/store/useImportTask";
 import { extendPeriodsToCount, useStore } from "@/store/useStore";
-import type { MergeReport, Schedule } from "@/types";
+import type { MergeReport, Period, Schedule } from "@/types";
 import {
   formatCourseGpa,
   gradeDuplicateKey,
@@ -136,6 +136,9 @@ function TaskDialog() {
 
   const importSchedule = useStore((s) => s.importSchedule);
   const setPeriods = useStore((s) => s.setPeriods);
+  const addPeriodPreset = useStore((s) => s.addPeriodPreset);
+  const updatePeriodPreset = useStore((s) => s.updatePeriodPreset);
+  const applyPeriodPreset = useStore((s) => s.applyPeriodPreset);
   const addScheduleWithData = useStore((s) => s.addScheduleWithData);
   const mergeIncoming = useStore((s) => s.mergeIncoming);
   const upsertGrades = useStore((s) => s.upsertGrades);
@@ -292,56 +295,83 @@ function TaskDialog() {
     commitGrades("append");
   };
 
-  const handleApplyPeriods = () => {
+  const commitPeriods = (mode: "overwrite" | "create", rawPeriods: Period[]) => {
+    const state = useStore.getState();
+    const scope =
+      result?.type === "periods" ? (result.periodScope ?? "all") : "all";
+    const targetPresetId =
+      (result?.type === "periods" ? result.periodPresetId : undefined) ||
+      state.defaultPeriodPresetId ||
+      state.periodPresets[0]?.id;
+
+    try {
+      if (mode === "create") {
+        const newId = addPeriodPreset(
+          `识别作息 ${state.periodPresets.length + 1}`,
+          rawPeriods,
+        );
+        const res = applyPeriodPreset(newId, scope);
+        const skipNote = res.skipped.length
+          ? `（已跳过节次不兼容的课表：${res.skipped.join("、")}）`
+          : "";
+        ack(`已存为新命名作息表并应用${skipNote}`);
+        return;
+      }
+
+      if (targetPresetId) {
+        const res = updatePeriodPreset(targetPresetId, rawPeriods, scope);
+        const skipNote = res.skipped.length
+          ? `（已跳过节次不兼容的课表：${res.skipped.join("、")}）`
+          : "";
+        ack(`作息时间表已更新并应用${skipNote}`);
+      } else {
+        setPeriods(rawPeriods);
+        ack("作息表已应用，可在设置 → 课表与学期 → 作息时间表查看和编辑");
+      }
+    } catch (error) {
+      prismAlert(
+        "无法应用作息",
+        error instanceof Error ? error.message : "作息时间无效",
+      );
+    }
+  };
+
+  const handleApplyPeriods = (mode: "overwrite" | "create" = "overwrite") => {
     if (!result || result.type !== "periods" || !result.periods.length) return;
     const state = useStore.getState();
-    if (result.scheduleId && state.activeScheduleId !== result.scheduleId) {
-      Alert.alert("无法应用作息", "课表已切换，请切回导入时的课表再应用作息");
-      return;
-    }
+    const scope = result.periodScope ?? "all";
+    const scopedSchedules =
+      scope === "all"
+        ? state.schedules
+        : state.schedules.filter((x) => x.id === scope);
     const targetSched =
+      scopedSchedules[0] ??
       state.schedules.find((x) => x.id === state.activeScheduleId) ??
       state.schedules[0];
     const maxUsed = Math.max(
       0,
-      ...(targetSched?.courses.map((c) => c.endPeriod) ?? []),
+      ...(scope === "all"
+        ? state.schedules.flatMap((s) => s.courses.map((c) => c.endPeriod))
+        : (targetSched?.courses.map((c) => c.endPeriod) ?? [])),
     );
     if (maxUsed > result.periods.length) {
-      Alert.alert(
-        "当前课表包含更高节次的课程",
-        `识别出 ${result.periods.length} 节作息，但当前课表有排到第 ${maxUsed} 节的课程。是否按末节时长自动顺延补齐至 ${maxUsed} 节后应用？`,
+      prismAlert(
+        "课表包含更高节次的课程",
+        `识别出 ${result.periods.length} 节作息，但适用课表中有排到第 ${maxUsed} 节的课程。是否按末节时长自动顺延补齐至 ${maxUsed} 节后应用？`,
         [
           { text: "取消", style: "cancel" },
           {
             text: `补齐至 ${maxUsed} 节并应用`,
             onPress: () => {
-              try {
-                const extended = extendPeriodsToCount(result.periods, maxUsed);
-                setPeriods(extended);
-                ack(
-                  `作息表已应用（共 ${extended.length} 节，其中末 ${extended.length - result.periods.length} 节已自动顺延补齐）`,
-                );
-              } catch (err) {
-                Alert.alert(
-                  "无法应用作息",
-                  err instanceof Error ? err.message : "作息时间无效",
-                );
-              }
+              const extended = extendPeriodsToCount(result.periods, maxUsed);
+              commitPeriods(mode, extended);
             },
           },
         ],
       );
       return;
     }
-    try {
-      setPeriods(result.periods);
-      ack("作息表已应用，可在设置 → 课表与学期 → 作息时间表查看和编辑");
-    } catch (error) {
-      Alert.alert(
-        "无法应用作息",
-        error instanceof Error ? error.message : "作息时间无效",
-      );
-    }
+    commitPeriods(mode, result.periods);
   };
 
   const typeName = (id: string) =>
@@ -1006,7 +1036,7 @@ function TaskDialog() {
                 <>
                   <Pressable
                     onPress={clear}
-                    className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
+                    className="items-center rounded-2xl border border-white/20 bg-white/15 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
                   >
                     <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
                       放弃
@@ -1014,11 +1044,20 @@ function TaskDialog() {
                   </Pressable>
                   <Pressable
                     disabled={!result.periods.length}
-                    onPress={handleApplyPeriods}
+                    onPress={() => handleApplyPeriods("create")}
+                    className={`flex-1 items-center rounded-2xl border border-violet-400/35 bg-violet-500/15 py-2.5 ${!result.periods.length ? "opacity-40" : ""}`}
+                  >
+                    <Text className="text-[12px] font-semibold text-violet-700 dark:text-violet-200">
+                      存为新方案
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={!result.periods.length}
+                    onPress={() => handleApplyPeriods("overwrite")}
                     className={`flex-1 items-center rounded-2xl bg-violet-500/85 py-2.5 ${!result.periods.length ? "opacity-40" : ""}`}
                   >
                     <Text className="text-[12px] font-bold text-white">
-                      应用作息表
+                      覆盖当前
                     </Text>
                   </Pressable>
                 </>

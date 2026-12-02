@@ -6,7 +6,6 @@ import { useIsFocused, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import {
-  Alert,
   AppState,
   Keyboard,
   ScrollView,
@@ -32,6 +31,7 @@ import { FarmBottomDock, farmBottomDockHeight } from "@/components/farm/FarmBott
 import { FarmMapHud, FarmShopSectionHost, FarmTopHud } from "@/components/farm/FarmHudOverlay";
 import { FarmSheetsHost } from "@/components/farm/FarmSheetsHost";
 import { FarmWorldStage } from "@/components/farm/FarmWorldStage";
+import { prismAlert } from "@/components/prism";
 import {
   PERIOD_SHORT_LABELS,
   VIEW_H,
@@ -589,12 +589,12 @@ export function FarmScreen() {
     if (!farm.loaded || farm.loadFailed || !target || !purpose) return;
     const current = farm.memories[actor].assignment;
     if (current?.engineId === recordEntry.taskId && current?.status === "cancelled") {
-      Alert.alert("这项委托已取消", "如果还要问，可以打开居民对话发起新委托。");
+      prismAlert("这项委托已取消", "如果还要问，可以打开居民对话发起新委托。");
       return;
     }
     const result = residents.command(actor, { type: "talk_to", target, purpose }, recordEntry);
     if (!result.ok || !result.id) {
-      Alert.alert("暂时无法续办", result.message);
+      prismAlert("暂时无法续办", result.message);
       return;
     }
     const engineId = result.id;
@@ -1502,6 +1502,13 @@ export function FarmScreen() {
         ),
         orders: farm.deliverableOrderList,
         reports: unreadReportIds.size,
+        focusReward:
+          farm.todayFocusSummary.minutes > 0
+            ? {
+                minutes: farm.todayFocusSummary.minutes,
+                coins: farm.todayFocusSummary.coins,
+              }
+            : null,
       }
     : null;
 

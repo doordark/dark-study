@@ -572,7 +572,7 @@ export function FarmWorldStage({
                     farm.whaleSync,
                     now,
                   );
-                  const vDesc = describeFarmEmotion(vEm);
+                  const vDesc = describeFarmEmotion(vEm, now);
                   return (
                     <FarmVisitorActor
                       who={farm.activeNormalVisitor}

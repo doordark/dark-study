@@ -88,7 +88,7 @@ export const COMMUNITY_WHALE_SKILL_PROMPT = `【核心身份与外观 · SOUL】
 export const COMMUNITY_WHALE_TEMPLATES = [
   {
     id: "community_classic",
-    label: "社区原味大肥鱼（推荐）",
+    label: "通用大肥鱼（默认）",
     subtitle: "DSH 社区 SOUL + Skill 完整设定，傲娇护短又靠谱",
     description: COMMUNITY_WHALE_SKILL_PROMPT,
     traits: { tsundere: 65, affection: 70, warmth: 80, playfulness: 70, verbosity: 30 } as Record<WhaleTrait, number>,

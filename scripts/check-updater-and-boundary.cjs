@@ -266,6 +266,8 @@ async function testVerifyAndDownloadAndStore() {
 
   const files = new Map();
   const removed = [];
+  const handleReads = [];
+  const legacyReads = [];
   let downloadResponder = async (url, uri) => {
     files.set(uri, validApkBytes);
     return { uri, status: 200 };
@@ -281,10 +283,12 @@ async function testVerifyAndDownloadAndStore() {
       if (!data) return { exists: false, isDirectory: false, uri };
       return { exists: true, isDirectory: false, uri, size: data.length };
     },
-    readAsStringAsync: async (uri) => {
+    readAsStringAsync: async (uri, { position, length }) => {
       const data = files.get(uri);
       if (!data) throw new Error('ENOENT');
-      return Buffer.from(data).toString('base64');
+      assert.ok(length > 0 && length <= 64 * 1024, 'legacy reads must be bounded');
+      legacyReads.push({ position, length });
+      return Buffer.from(data.subarray(position, position + length)).toString('base64');
     },
     deleteAsync: async (uri) => {
       removed.push(uri);
@@ -296,16 +300,26 @@ async function testVerifyAndDownloadAndStore() {
     }),
   };
 
-  // Path A: expo-file-system File.bytes() mock
+  // Path A: expo-file-system FileHandle with sequential bounded reads.
   const fsNextMock = {
     File: class MockFile {
       constructor(uri) {
         this.uri = uri;
       }
-      async bytes() {
+      open() {
         const data = files.get(this.uri);
         if (!data) throw new Error('ENOENT');
-        return data;
+        let position = 0;
+        return {
+          readBytes: async (length) => {
+            assert.ok(length > 0 && length <= 64 * 1024, 'native reads must be bounded');
+            handleReads.push(length);
+            const bytes = data.subarray(position, position + length);
+            position += bytes.length;
+            return bytes;
+          },
+          close: () => {},
+        };
       }
     },
   };
@@ -330,6 +344,16 @@ async function testVerifyAndDownloadAndStore() {
   assert.equal(await updaterWithNext.verifyApk('file:///cache/corrupt.apk', corruptSha256), false, 'non-ZIP bytes fail even if hash matches');
   assert.equal(await updaterWithNext.verifyApk('file:///cache/empty.apk'), false, 'empty file fails');
   assert.equal(await updaterWithNext.verifyApk('file:///cache/missing.apk'), false, 'missing file fails');
+  const largeApk = makeFakeApkBytes('x'.repeat(300 * 1024));
+  const largeHash = crypto.createHash('sha256').update(largeApk).digest('hex');
+  files.set('file:///cache/large.apk', largeApk);
+  handleReads.length = 0;
+  assert.equal(await updaterWithNext.verifyApk('file:///cache/large.apk'), true);
+  assert.deepEqual(handleReads, [4], 'without a hash only the ZIP header is read');
+  handleReads.length = 0;
+  assert.equal(await updaterWithNext.verifyApk('file:///cache/large.apk', largeHash), true);
+  assert.ok(handleReads.length > 1, 'APK hash streams multiple slices');
+  assert.equal(handleReads.reduce((sum, length) => sum + length, 0), largeApk.length);
 
   // Path B: legacy readAsStringAsync base64 fallback (expo-file-system omitted)
   const updaterLegacyOnly = createLoader({
@@ -342,6 +366,9 @@ async function testVerifyAndDownloadAndStore() {
   assert.equal(await updaterLegacyOnly.verifyApk('file:///cache/good.apk', validSha256), true, 'legacy base64 fallback verifies matching SHA-256');
   assert.equal(await updaterLegacyOnly.verifyApk('file:///cache/good.apk', wrongSha256), false, 'legacy base64 fallback rejects mismatched SHA-256');
   assert.equal(await updaterLegacyOnly.verifyApk('file:///cache/corrupt.apk'), false, 'legacy base64 fallback rejects non-ZIP bytes');
+  legacyReads.length = 0;
+  assert.equal(await updaterLegacyOnly.verifyApk('file:///cache/large.apk', largeHash), true);
+  assert.equal(legacyReads[1].position, legacyReads[0].length, 'legacy reads advance by offset');
 
   // Path C: minimal mock (only getInfoAsync) gracefully skips magic check when no hash required
   const updaterMinimal = createLoader({
@@ -400,6 +427,14 @@ async function testVerifyAndDownloadAndStore() {
   );
   assert.equal(removed.length, 1, 'mismatched APK must be deleted');
   assert.equal(files.has(removed[0]), false, 'deleted mismatched APK must not remain');
+
+  handleReads.length = 0;
+  const cancelled = updaterWithNext.createApkDownload(baseApkUrl, () => {}, {
+    expectedSha256: validSha256,
+    onVerifying: () => cancelled.cancel(),
+  });
+  await assert.rejects(cancelled.promise, /下载已取消/);
+  assert.deepEqual(handleReads, [], 'cancelling verification stops further file reads');
 
   // Test fetchLatestRelease parsing checksum asset + best-effort resilience
   const origFetch = global.fetch;
@@ -608,9 +643,14 @@ async function testVerifyAndDownloadAndStore() {
         };
       },
       isNewer: () => true,
-      createApkDownload: (_url, _onProgress, opts) => {
+      createApkDownload: (_url, onProgress, opts) => {
         recordedCalls.downloadOpts = opts;
-        return { promise: Promise.resolve('file:///cache/downloaded.apk'), cancel: () => {} };
+        const promise = Promise.resolve().then(() => {
+          onProgress(1);
+          opts.onVerifying();
+          return 'file:///cache/downloaded.apk';
+        });
+        return { promise, cancel: () => {} };
       },
       verifyApk: async (uri, expected) => {
         recordedCalls.verifyArgs = [uri, expected];
@@ -629,7 +669,13 @@ async function testVerifyAndDownloadAndStore() {
     'https://gh-proxy.com/',
     '',
   ]);
+  const snapshots = [];
+  const unsubscribe = task.subscribe(({ phase, progress }) => snapshots.push({ phase, progress }));
   await task.getState().download();
+  unsubscribe();
+  assert.ok(snapshots.some(({ phase, progress }) => phase === 'downloading' && progress === 0.99));
+  assert.ok(snapshots.some(({ phase }) => phase === 'verifying'));
+  assert.ok(snapshots.every(({ phase, progress }) => progress < 1 || phase === 'downloaded'));
   assert.equal(recordedCalls.downloadOpts.expectedSha256, validSha256);
   assert.equal(recordedCalls.downloadOpts.mirrorPrefix, 'https://ghfast.top/');
   assert.deepEqual(recordedCalls.downloadOpts.fallbackMirrors, ['https://gh-proxy.com/', '']);

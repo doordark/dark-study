@@ -1,12 +1,16 @@
 import * as Haptics from "expo-haptics";
-import { Platform } from "react-native";
+import { Platform, Vibration } from "react-native";
+
+import { useSettings } from "@/store/useSettings";
+
+export const isHapticsEnabled = () => useSettings.getState().hapticsEnabled;
 
 /**
  * 统一触感反馈：模拟器 / 无马达设备 / Web 上的失败一律吞掉，
  * 振动只是锦上添花，任何异常都不能影响正常交互。
  */
 const run = (fn: () => Promise<void>) => {
-  if (Platform.OS === "web") return;
+  if (Platform.OS === "web" || !isHapticsEnabled()) return;
   fn().catch(() => {});
 };
 
@@ -36,3 +40,19 @@ export const warnHaptic = () =>
   run(() =>
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning),
   );
+
+/** 错误：彩蛋拒绝、强阻断反馈 */
+export const errorHaptic = () =>
+  run(() =>
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error),
+  );
+
+/** 短促震动（替代直接调用 Vibration.vibrate） */
+export const vibrateOnce = (durationMs: number) => {
+  if (Platform.OS === "web" || !isHapticsEnabled()) return;
+  try {
+    Vibration.vibrate(durationMs);
+  } catch {
+    // 无震动权限或无马达设备忽略
+  }
+};

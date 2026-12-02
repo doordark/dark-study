@@ -41,7 +41,7 @@ import {
   resolveSurfaceColor,
   type LiquidGlassMode,
 } from "@/theme/prismTokens";
-import { renderQuality } from "@/utils/renderQuality";
+import { appRenderQuality } from "@/utils/renderQuality";
 
 const INNER_STYLE_KEYS = new Set<keyof ViewStyle>([
   "padding",
@@ -129,7 +129,7 @@ export interface GlassContainerProps extends ViewProps {
   /** Cards, floating controls and sheets have different optical depth. */
   variant?: GlassVariant;
   /** Explicit override for the material picker previews. */
-  material?: CardMaterial;
+  material?: Exclude<CardMaterial, "prism"> | "clear";
   /** Explicit theme tint override (defaults to active backgroundTint). */
   themeTint?: BackgroundTint;
   /** Explicit refraction strength override for Android 13+ AGSL liquid glass. */
@@ -138,6 +138,7 @@ export interface GlassContainerProps extends ViewProps {
   prismPreset?: PrismGlassPreset;
   /** Optional override for liquid glass quality tier (none / standard / ultra). */
   glassMode?: LiquidGlassMode;
+  refreshToken?: number;
   /** @deprecated Use highlight. */
   sheen?: boolean;
   /** @deprecated Floating surfaces include a subtle rim automatically. */
@@ -164,6 +165,7 @@ export function GlassContainer({
   refraction,
   prismPreset,
   glassMode,
+  refreshToken,
   sheen: _sheen,
   glow: _glow,
   glowColor: _glowColor,
@@ -176,13 +178,13 @@ export function GlassContainer({
   const isDark = colorScheme !== "light";
   const darkGlass = tint === "dark" || (tint !== "light" && isDark);
   const activeBgTint = useSettings((s) => s.backgroundTint);
-  const hasWallpaper = useSettings((s) => !!s.backgroundImage);
-  const quality = useSettings((s) => s.renderQuality);
+  const hasWallpaper = useSettings((s) => s.backgroundMode === "image" && !!s.backgroundImage);
+  const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const reduceTransparency = useReducedTransparency();
   const { colorScheme: prismScheme } = usePrismTheme();
   const raisedLevel = useRaisedSurfaceLevel();
-  const effectiveMaterial: CardMaterial = material ?? "flat";
-  const blurCapable = !reduceTransparency && renderQuality(quality).blur;
+  const effectiveMaterial = material ?? "flat";
+  const blurCapable = !reduceTransparency && appRenderQuality(liquidGlassMode).blur;
   const glass = effectiveMaterial === "glass" && blurCapable;
   const frosted = effectiveMaterial === "frosted" && !reduceTransparency;
   const frostedBlur = frosted && blurCapable;
@@ -330,6 +332,7 @@ export function GlassContainer({
       pointerEvents="none"
       style={StyleSheet.absoluteFill}
       blurTargetId={blurTargetId}
+      refreshToken={refreshToken}
       allowTargetLookup={!!glassTarget}
       blurRadius={blurRadius}
       cornerRadius={radius}
@@ -382,6 +385,7 @@ export function GlassContainer({
         preset={resolvedPreset}
         radius={radius}
         mode={glassMode}
+        refreshToken={refreshToken}
         shadow={variant === "floating" ? "menu" : "none"}
         className={className}
         style={outerStyle}

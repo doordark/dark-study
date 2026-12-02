@@ -15,6 +15,7 @@ import { FarmSpeechOverlay } from './FarmSpeechLayer';
 import type { FarmPoint } from '@/constants/farmMap';
 import type { NightSoloEvent } from '@/utils/farmSleep';
 import { residentWeatherStatus, type FarmPeriod, type FarmWeather } from '@/utils/farmTown';
+import { RENDER_QUALITY, type RenderQuality } from '@/utils/renderQuality';
 
 const ink = '#59432E';
 const muted = '#8A785E';
@@ -197,6 +198,7 @@ const FarmResidentActors = memo(function FarmResidentActors({
   weather = 'clear',
   rainbow = false,
   period = 'noon',
+  now,
   onTalk,
   onPressBubble,
 }: {
@@ -217,6 +219,7 @@ const FarmResidentActors = memo(function FarmResidentActors({
   weather?: FarmWeather;
   rainbow?: boolean;
   period?: FarmPeriod;
+  now: number;
   onTalk: (who: ResidentId, position: { x: number; y: number }) => void;
   onPressBubble?: (resident: ReturnType<FarmResidentsController['getResidents']>[number]) => void;
 }) {
@@ -226,8 +229,8 @@ const FarmResidentActors = memo(function FarmResidentActors({
   return (
     <>
       {visibleResidents.map(resident => {
-        const em = memories ? getResidentEmotion(memories[resident.id], resident.id) : null;
-        const desc = em ? describeFarmEmotion(em) : null;
+        const em = memories ? getResidentEmotion(memories[resident.id], resident.id, now) : null;
+        const desc = em ? describeFarmEmotion(em, now) : null;
         const pose: FarmEmotionPose = emotionSpritesEnabled && desc ? desc.pose : 'neutral';
         const weatherStatus = residentWeatherStatus(resident.id, weather, rainbow, period);
         return (
@@ -331,6 +334,8 @@ export function FarmLifeLayer({
   at: number;
 }) {
   const insets = useSafeAreaInsets();
+  const quality = useSettings(s => s.renderQuality);
+  const setQuality = useSettings(s => s.setRenderQuality);
   const farmWebSearch = useSettings(s => s.farmWebSearch);
   const setFarmWebSearch = useSettings(s => s.setFarmWebSearch);
   const sfxOn = useSoundEffects(s => s.on);
@@ -395,6 +400,7 @@ export function FarmLifeLayer({
         weather={weather}
         rainbow={rainbow}
         period={period}
+        now={at}
         onTalk={onTalk}
         onPressBubble={onPressBubble}
       />
@@ -550,8 +556,25 @@ export function FarmLifeLayer({
                             playSfx('farm_coin', { ignoreCooldown: true, bypassToggle: true, volume: 0.72 });
                           }
                         }}
-                        last
                       />
+                      <View style={{ paddingVertical: 10, gap: 8 }}>
+                        <View>
+                          <Text style={{ color: ink, fontSize: 13.5, fontWeight: '700' }}>农场画面表现</Text>
+                          <Text style={{ color: muted, fontSize: 11, lineHeight: 16, marginTop: 2 }}>
+                            {RENDER_QUALITY[quality].hint}；系统的减少动态效果设置继续优先生效。
+                          </Text>
+                        </View>
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
+                          {(['smooth', 'standard', 'beautiful'] as RenderQuality[]).map(key => (
+                            <Button
+                              key={key}
+                              label={RENDER_QUALITY[key].label}
+                              selected={quality === key}
+                              onPress={() => setQuality(key)}
+                            />
+                          ))}
+                        </View>
+                      </View>
                     </View>
                   </>
                 ) : null}

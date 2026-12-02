@@ -1,12 +1,18 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import Animated, {
   FadeInDown,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from "react-native-reanimated";
+
+import { PrismCard } from "@/components/prism/PrismCard";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
+
+const PRESS_SPRING = { damping: 24, stiffness: 260 };
 
 export interface AssistantSuggestion {
   tag: string;
@@ -33,12 +39,16 @@ interface SuggestionCardProps {
 }
 
 function SuggestionCard({ item, isDark, wide, index, reducedMotion, onPress }: SuggestionCardProps) {
+  const { colorScheme } = usePrismTheme();
+  const tagSize = useScaledFont(11);
+  const bodySize = useScaledFont(13);
+  const lineHeight = useScaledFont(19);
   const scale = useSharedValue(1);
   const pressStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
 
   return (
     <Animated.View
-      entering={reducedMotion ? undefined : FadeInDown.delay(120 + index * 55).springify().damping(20)}
+      entering={reducedMotion ? undefined : FadeInDown.delay(120 + index * 55).springify().damping(20).stiffness(180)}
       style={[{ flexBasis: wide ? "100%" : "47%", flexGrow: 1, minWidth: 0 }, pressStyle]}
     >
       <Pressable
@@ -46,69 +56,67 @@ function SuggestionCard({ item, isDark, wide, index, reducedMotion, onPress }: S
         accessibilityLabel={`${item.tag}：${item.text}`}
         onPress={onPress}
         onPressIn={() => {
-          scale.set(withSpring(0.96, { damping: 24, stiffness: 260 }));
+          if (!reducedMotion) scale.set(withSpring(0.96, PRESS_SPRING));
         }}
         onPressOut={() => {
-          scale.set(withSpring(1, { damping: 24, stiffness: 260 }));
+          if (!reducedMotion) scale.set(withSpring(1, PRESS_SPRING));
         }}
-        style={{
-          flexDirection: wide ? "row" : "column",
-          alignItems: wide ? "center" : "flex-start",
-          gap: wide ? 11 : 9,
-          minHeight: wide ? 0 : 104,
-          paddingHorizontal: 13,
-          paddingVertical: 12,
-          borderRadius: 20,
-          borderCurve: "continuous",
-          borderWidth: 1,
-          borderColor: isDark ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.9)",
-          backgroundColor: isDark ? "rgba(255,255,255,0.055)" : "rgba(255,255,255,0.74)",
-          boxShadow: isDark
-            ? undefined
-            : [{ offsetX: 0, offsetY: 4, blurRadius: 14, color: "rgba(100,116,139,0.10)" }],
-        }}
+        style={{ flex: 1 }}
       >
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
-          <View
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: 10,
-              borderCurve: "continuous",
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: `${item.color}${isDark ? "2E" : "1A"}`,
-            }}
-          >
-            <Ionicons name={item.icon} size={15} color={item.color} />
+        <PrismCard
+          radius={AppCorner.xl}
+          style={{ flex: 1 }}
+          contentStyle={{
+            flexDirection: wide ? "row" : "column",
+            alignItems: wide ? "center" : "flex-start",
+            gap: wide ? 11 : 9,
+            minHeight: wide ? 0 : 104,
+            paddingHorizontal: 13,
+            paddingVertical: 12,
+          }}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 7 }}>
+            <View
+              style={{
+                width: 30,
+                height: 30,
+                borderRadius: 10,
+                borderCurve: "continuous",
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: `${item.color}${isDark ? "2E" : "1A"}`,
+              }}
+            >
+              <Ionicons name={item.icon} size={15} color={item.color} />
+            </View>
+            {!wide ? (
+              <Text style={{ fontSize: tagSize, fontWeight: "800", letterSpacing: 0.5, color: colorScheme.onSurfaceVariant }}>
+                {item.tag}
+              </Text>
+            ) : null}
           </View>
-          {!wide ? (
-            <Text style={{ fontSize: 11, fontWeight: "800", letterSpacing: 0.5, color: item.color }}>
-              {item.tag}
+          <View style={{ flex: wide ? 1 : undefined, minWidth: 0 }}>
+            {wide ? (
+              <Text style={{ fontSize: tagSize, fontWeight: "800", letterSpacing: 0.5, color: colorScheme.onSurfaceVariant, marginBottom: 2 }}>
+                {item.tag}
+              </Text>
+            ) : null}
+            <Text
+              numberOfLines={2}
+              style={{
+                fontSize: bodySize,
+                lineHeight,
+                fontWeight: "600",
+                color: colorScheme.onSurface,
+              }}
+            >
+              {item.text}
             </Text>
-          ) : null}
-        </View>
-        <View style={{ flex: wide ? 1 : undefined, minWidth: 0 }}>
+          </View>
           {wide ? (
-            <Text style={{ fontSize: 11, fontWeight: "800", letterSpacing: 0.5, color: item.color, marginBottom: 2 }}>
-              {item.tag}
-            </Text>
+            <Ionicons name="arrow-forward" size={14} color={colorScheme.onSurfaceVariant} />
           ) : null}
-          <Text
-            numberOfLines={2}
-            style={{
-              fontSize: 13,
-              lineHeight: 19,
-              fontWeight: "600",
-              color: isDark ? "#E2E8F0" : "#1E293B",
-            }}
-          >
-            {item.text}
-          </Text>
-        </View>
-        {wide ? (
-          <Ionicons name="arrow-forward" size={14} color={isDark ? "rgba(203,213,225,0.55)" : "rgba(100,116,139,0.6)"} />
-        ) : null}
+        </PrismCard>
       </Pressable>
     </Animated.View>
   );
@@ -124,6 +132,16 @@ export interface AssistantEmptyStateProps {
 
 /** 课程表助手（非大肥鱼模式）空状态：顶部欢迎语 + 贴近输入框的分类建议卡片 */
 export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: AssistantEmptyStateProps) {
+  const { colorScheme } = usePrismTheme();
+  const { width, fontScale } = useWindowDimensions();
+  const headingSize = useScaledFont(25);
+  const headingLineHeight = useScaledFont(33);
+  const greetingSize = useScaledFont(14);
+  const copySize = useScaledFont(13);
+  const copyLineHeight = useScaledFont(19);
+  const groupHeadingSize = useScaledFont(12.5);
+  const hintSize = useScaledFont(11);
+  const singleColumn = width < 320 * Math.max(1, copySize * fontScale / 13);
   const last = ASSISTANT_SUGGESTIONS.length - 1;
   const oddTail = ASSISTANT_SUGGESTIONS.length % 2 === 1;
 
@@ -151,9 +169,9 @@ export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: 
         <Text
           style={{
             marginTop: 18,
-            fontSize: 14,
+            fontSize: greetingSize,
             fontWeight: "600",
-            color: isDark ? "#94A3B8" : "#64748B",
+            color: colorScheme.onSurfaceVariant,
           }}
         >
           你好 👋
@@ -161,11 +179,11 @@ export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: 
         <Text
           style={{
             marginTop: 4,
-            fontSize: 25,
-            lineHeight: 33,
+            fontSize: headingSize,
+            lineHeight: headingLineHeight,
             fontWeight: "800",
             letterSpacing: 0.2,
-            color: isDark ? "#F1F5F9" : "#0F172A",
+            color: colorScheme.onSurface,
           }}
         >
           今天想怎么安排课表？
@@ -173,9 +191,9 @@ export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: 
         <Text
           style={{
             marginTop: 6,
-            fontSize: 13,
-            lineHeight: 19,
-            color: isDark ? "#94A3B8" : "#64748B",
+            fontSize: copySize,
+            lineHeight: copyLineHeight,
+            color: colorScheme.onSurfaceVariant,
           }}
         >
           一句话就能调课、查课、建课表，改完会先给你确认。
@@ -193,12 +211,12 @@ export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: 
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 5 }}>
-            <Ionicons name="sparkles" size={12} color={isDark ? "#7DD3FC" : "#0EA5E9"} />
-            <Text style={{ fontSize: 12.5, fontWeight: "800", color: isDark ? "#CBD5E1" : "#334155" }}>
+            <Ionicons name="sparkles" size={12} color={colorScheme.primary} />
+            <Text style={{ fontSize: groupHeadingSize, fontWeight: "800", color: colorScheme.onSurface }}>
               试试这样说
             </Text>
           </View>
-          <Text style={{ fontSize: 11, color: isDark ? "#64748B" : "#94A3B8" }}>点一下直接发送</Text>
+          <Text style={{ fontSize: hintSize, color: colorScheme.onSurfaceVariant }}>点一下直接发送</Text>
         </View>
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 9 }}>
           {ASSISTANT_SUGGESTIONS.map((item, index) => (
@@ -207,7 +225,7 @@ export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: 
               item={item}
               index={index}
               isDark={isDark}
-              wide={oddTail && index === last}
+              wide={singleColumn || (oddTail && index === last)}
               reducedMotion={reducedMotion}
               onPress={() => onPick(item.text)}
             />

@@ -32,7 +32,7 @@ import {
 import { playSfx } from "@/services/soundEffects";
 import { useSettings } from "@/store/useSettings";
 import { useWhalePersona } from "@/store/useWhalePersona";
-import { renderQuality } from "@/utils/renderQuality";
+import { appRenderQuality } from "@/utils/renderQuality";
 import { renderPersonaText } from "@/utils/whalePersona";
 
 const ACTIONS = require("../../assets/whale/pet-actions-v2.png");
@@ -305,10 +305,10 @@ function ActiveWaveScene({
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
   const bgTint = useSettings((s) => s.backgroundTint);
-  const quality = useSettings((s) => s.renderQuality);
+  const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const reduced = useReducedMotion();
 
-  const qualitySpec = renderQuality(quality);
+  const qualitySpec = appRenderQuality(liquidGlassMode);
   const isSmooth = !qualitySpec.idleAnimation;
   const isRetreat = wave.kind === "leave" || wave.kind === "exit";
 
@@ -917,10 +917,10 @@ function WhaleTransition({ mode, onDone }: { mode: Mode; onDone: () => void }) {
   const reduced = useReducedMotion();
   const { width, height } = useWindowDimensions();
   const persona = useWhalePersona((s) => s.persona);
-  const quality = useSettings((s) => s.renderQuality);
+  const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
 
-  const qualitySpec = renderQuality(quality);
+  const qualitySpec = appRenderQuality(liquidGlassMode);
   const particleCount = qualitySpec.particles === 0 ? 6 : qualitySpec.particles >= 20 ? 18 : 12;
   const duration = reduced ? 280 : mode === "summon" ? 2450 : 1950;
   const sceneScale = Math.min(

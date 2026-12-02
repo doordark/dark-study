@@ -1,4 +1,4 @@
-import { FarmReturnSummary } from "@/components/farm/FarmReturnSummary";
+import { FarmReturnSummary, type FarmReturnItems } from "@/components/farm/FarmReturnSummary";
 import {
   FarmHeaderBar,
   FarmMapOverlays,
@@ -86,7 +86,7 @@ export function FarmTopHud({
 }
 
 export interface FarmMapHudProps {
-  recap: { mature: number[]; orders: CropKind[]; reports: number } | null;
+  recap: FarmReturnItems | null;
   recapHidden: boolean;
   recapManuallyOpen: boolean;
   onRecapVisibleChange: (visible: boolean) => void;

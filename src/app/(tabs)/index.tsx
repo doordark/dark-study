@@ -7,6 +7,7 @@ export default function ScheduleTab() {
   const schedule = useActiveSchedule();
   return (
     <CourseScheduleScreen
+      inTabBar
       // 切换课表或调整开学日期后重置浏览状态（回到当前周）
       key={`${schedule.id}:${schedule.startDate}`}
       onImport={() => router.push("/import")}

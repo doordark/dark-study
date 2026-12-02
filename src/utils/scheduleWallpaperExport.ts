@@ -1,4 +1,4 @@
-import { Platform, Share } from "react-native";
+import { Linking, Platform, Share } from "react-native";
 
 import {
   BACKGROUND_PRESETS,
@@ -6,20 +6,36 @@ import {
 } from "@/constants/backgrounds";
 import { coursePalette, WEEKDAY_LABELS } from "@/constants/palette";
 import type { Course, Schedule } from "@/types";
-import { addDays, mondayOf, parseIsoDate } from "@/utils/time";
+import {
+  addDays,
+  countDistinctCourses,
+  formatWeeksCompact,
+  mondayOf,
+  parseIsoDate,
+} from "@/utils/time";
 
 export const WALLPAPER_DEFAULT_WIDTH = 1080;
 export const WALLPAPER_DEFAULT_HEIGHT = 1920;
 
-const ANDROID_FLAG_GRANT_READ_URI_PERMISSION = 1;
 const TO_DATA_URL_TIMEOUT_MS = 12_000;
+
+export type WallpaperBgMode = "aurora" | "gradient" | "solid" | "image";
+export type WallpaperCardStyle = "frosted" | "solid" | "bar";
 
 export interface WallpaperPosterConfig {
   schedule: Schedule;
   week: number;
+  allWeeks?: boolean;
   tint: BackgroundTint;
   posterDark: boolean;
   showWeekend: boolean;
+  bgMode?: WallpaperBgMode;
+  bgImageUri?: string | null;
+  bgImageDim?: number;
+  cardStyle?: WallpaperCardStyle;
+  showClassroom?: boolean;
+  showTeacher?: boolean;
+  showPeriodTime?: boolean;
   width?: number;
   height?: number;
 }
@@ -65,7 +81,15 @@ export interface WallpaperPosterLayout {
   width: number;
   height: number;
   week: number;
+  allWeeks: boolean;
+  badgeTitle: string;
   posterDark: boolean;
+  bgMode: WallpaperBgMode;
+  solidColor: string;
+  bgImageUri: string | null;
+  bgImageDimColor: string;
+  cardStyle: WallpaperCardStyle;
+  showPeriodTime: boolean;
   scheduleName: string;
   dateRange: string;
   semesterRange: string;
@@ -104,16 +128,17 @@ export interface ExportWallpaperPngOptions {
   width?: number;
   height?: number;
   title?: string;
-  /** Android 行为："share" 调起系统图片查看/设为壁纸/分享；"save" 通过 SAF 保存到用户所选目录 */
-  androidAction?: "share" | "save";
+  /** "save" 直接保存到本地相册；"share" 拉起系统社交媒体分享面板 */
+  action?: "save" | "share";
 }
 
 export interface ExportWallpaperPngResult {
   uri: string;
   fileName: string;
   format: "png" | "svg";
-  method: "download" | "share" | "intent" | "saf";
+  method: "download" | "share" | "gallery";
   canceled?: boolean;
+  permissionDenied?: boolean;
 }
 
 function charVisualUnits(ch: string): number {
@@ -145,7 +170,6 @@ export function wrapPosterText(
     const w = charVisualUnits(ch);
     if (units + w > maxUnitsPerLine && current.length > 0) {
       if (lines.length === maxLines - 1) {
-        // 最后一行截断并追加省略号
         while (current.length > 1 && units + 0.85 > maxUnitsPerLine) {
           const popped = current.slice(-1);
           current = current.slice(0, -1);
@@ -180,7 +204,7 @@ export function escapeSvgXml(value: string): string {
 
 export function buildWallpaperFileName(
   scheduleName: string,
-  week: number,
+  week: number | "all",
   ext: "png" | "svg" = "png",
 ): string {
   const safeBase =
@@ -188,6 +212,9 @@ export function buildWallpaperFileName(
       .trim()
       .replace(/[\\/:*?"<>|\s]+/g, "_")
       .slice(0, 40) || "schedule";
+  if (week === "all") {
+    return `DarkStudy-${safeBase}-All.${ext}`;
+  }
   const safeWeek = Math.max(1, Math.floor(Number(week) || 1));
   return `DarkStudy-${safeBase}-W${safeWeek}.${ext}`;
 }
@@ -215,34 +242,58 @@ export function computeScheduleWallpaperLayout(
     Math.round(config.height ?? WALLPAPER_DEFAULT_HEIGHT),
   );
   const { schedule, tint, posterDark, showWeekend } = config;
+  const bgMode: WallpaperBgMode = config.bgMode ?? "aurora";
+  const bgImageUri =
+    bgMode === "image" && typeof config.bgImageUri === "string" && config.bgImageUri.trim()
+      ? config.bgImageUri.trim()
+      : null;
+  const effectiveBgMode: WallpaperBgMode =
+    bgMode === "image" && !bgImageUri ? "aurora" : bgMode;
+  const rawDim =
+    typeof config.bgImageDim === "number" && Number.isFinite(config.bgImageDim)
+      ? Math.max(0, Math.min(0.65, config.bgImageDim))
+      : 0.35;
+  const bgImageDimColor = posterDark
+    ? `rgba(6,10,20,${rawDim})`
+    : `rgba(248,250,252,${rawDim})`;
+  const cardStyle: WallpaperCardStyle = config.cardStyle ?? "frosted";
+  const showClassroom = config.showClassroom !== false;
+  const showTeacher = config.showTeacher !== false;
+  const showPeriodTime = config.showPeriodTime !== false;
+
   const totalWeeks = Math.max(1, schedule.totalWeeks || 18);
+  const allWeeks = Boolean(config.allWeeks);
   const week = Math.min(totalWeeks, Math.max(1, Math.floor(config.week || 1)));
 
   const preset = BACKGROUND_PRESETS[tint] ?? BACKGROUND_PRESETS.sky;
   const gradientColors = posterDark ? preset.glassDark : preset.glassLight;
+  const solidColor = posterDark ? preset.dark[1] : preset.light[2];
   const glowSrc = posterDark ? preset.glassDarkGlowRgb : preset.glassLightGlowRgb;
   const glowRgb: readonly [string, string, string] = [
     glowSrc[0],
     glowSrc[1],
     glowSrc[2],
   ];
-  const glowOpacities: readonly [number, number, number] = posterDark
-    ? [0.36, 0.32, 0.26]
-    : [0.42, 0.36, 0.3];
+  const glowOpacities: readonly [number, number, number] =
+    effectiveBgMode === "aurora"
+      ? posterDark
+        ? [0.36, 0.32, 0.26]
+        : [0.42, 0.36, 0.3]
+      : [0, 0, 0];
 
   const inkPrimary = posterDark ? "#F8FAFC" : "#0F172A";
   const inkMuted = posterDark
-    ? "rgba(226,232,240,0.72)"
-    : "rgba(51,65,85,0.74)";
+    ? "rgba(226,232,240,0.74)"
+    : "rgba(51,65,85,0.76)";
   const gridLine = posterDark
     ? "rgba(255,255,255,0.10)"
     : "rgba(15,23,42,0.09)";
   const surfaceBg = posterDark
-    ? "rgba(15,23,42,0.50)"
-    : "rgba(255,255,255,0.66)";
+    ? "rgba(15,23,42,0.52)"
+    : "rgba(255,255,255,0.68)";
   const surfaceBorder = posterDark
-    ? "rgba(255,255,255,0.16)"
-    : "rgba(255,255,255,0.84)";
+    ? "rgba(255,255,255,0.18)"
+    : "rgba(255,255,255,0.86)";
 
   const padX = Math.round(width * 0.044);
   const headerTopY = Math.round(height * 0.045);
@@ -284,7 +335,7 @@ export function computeScheduleWallpaperLayout(
     (_, i) => {
       const weekday = i + 1;
       const x = card.x + axisWidth + i * colWidth;
-      const date = weekStart ? addDays(weekStart, i) : null;
+      const date = !allWeeks && weekStart ? addDays(weekStart, i) : null;
       return {
         weekday,
         shortLabel: (WEEKDAY_LABELS[i] ?? `周${weekday}`).replace("周", ""),
@@ -315,16 +366,49 @@ export function computeScheduleWallpaperLayout(
     };
   });
 
-  const weekCourses: Course[] = schedule.courses.filter(
-    (c) => c.weeks.includes(week) && c.weekday >= 1 && c.weekday <= dayCount,
-  );
+  const visibleCourses: Course[] = schedule.courses.filter((c) => {
+    if (c.weekday < 1 || c.weekday > dayCount) return false;
+    return allWeeks ? true : c.weeks.includes(week);
+  });
 
   const nameFontSize = showWeekend ? 23 : 27;
   const nameLineHeight = showWeekend ? 30 : 35;
   const metaFontSize = showWeekend ? 18 : 21;
 
-  const courses: WallpaperCourseBlock[] = weekCourses.map((course, idx) => {
-    const palette = coursePalette[course.color] ?? coursePalette.sky;
+  const fillOpacity =
+    cardStyle === "solid"
+      ? posterDark
+        ? 0.42
+        : 0.34
+      : cardStyle === "bar"
+        ? posterDark
+          ? 0.14
+          : 0.1
+        : posterDark
+          ? 0.25
+          : 0.2;
+  const strokeOpacity =
+    cardStyle === "solid"
+      ? posterDark
+        ? 0.64
+        : 0.52
+      : cardStyle === "bar"
+        ? posterDark
+          ? 0.22
+          : 0.16
+        : posterDark
+          ? 0.36
+          : 0.3;
+
+  interface IndexedCourseSpan {
+    course: Course;
+    origIdx: number;
+    startIdx: number;
+    endIdx: number;
+    span: number;
+  }
+
+  const courseSpans: IndexedCourseSpan[] = visibleCourses.map((course, origIdx) => {
     const startIdx = Math.max(
       0,
       rawPeriods.findIndex((p) => p.index === course.startPeriod),
@@ -339,60 +423,165 @@ export function computeScheduleWallpaperLayout(
             rawPeriods.length - 1,
             startIdx + Math.max(0, course.endPeriod - course.startPeriod),
           );
-    const span = Math.max(1, endIdx - startIdx + 1);
+    return {
+      course,
+      origIdx,
+      startIdx,
+      endIdx,
+      span: Math.max(1, endIdx - startIdx + 1),
+    };
+  });
+
+  // 同一天存在重叠节次时（总课表常见单双周同节次不同课）自动分栏并排
+  const laneLayout = new Map<number, { lane: number; laneCount: number }>();
+  for (let d = 1; d <= dayCount; d++) {
+    const dayItems = courseSpans
+      .filter((item) => item.course.weekday === d)
+      .sort((a, b) => a.startIdx - b.startIdx || b.span - a.span);
+    if (dayItems.length === 0) continue;
+
+    // 划分连通重叠簇
+    const clusters: IndexedCourseSpan[][] = [];
+    let currentCluster: IndexedCourseSpan[] = [];
+    let clusterEnd = -1;
+    for (const item of dayItems) {
+      if (currentCluster.length === 0 || item.startIdx <= clusterEnd) {
+        currentCluster.push(item);
+        clusterEnd = Math.max(clusterEnd, item.endIdx);
+      } else {
+        clusters.push(currentCluster);
+        currentCluster = [item];
+        clusterEnd = item.endIdx;
+      }
+    }
+    if (currentCluster.length > 0) clusters.push(currentCluster);
+
+    for (const cluster of clusters) {
+      const laneEndIdx: number[] = [];
+      const assigned: { origIdx: number; lane: number }[] = [];
+      for (const item of cluster) {
+        let targetLane = laneEndIdx.findIndex((end) => end < item.startIdx);
+        if (targetLane === -1) {
+          targetLane = laneEndIdx.length;
+          laneEndIdx.push(item.endIdx);
+        } else {
+          laneEndIdx[targetLane] = item.endIdx;
+        }
+        assigned.push({ origIdx: item.origIdx, lane: targetLane });
+      }
+      const laneCount = Math.max(1, laneEndIdx.length);
+      for (const entry of assigned) {
+        laneLayout.set(entry.origIdx, { lane: entry.lane, laneCount });
+      }
+    }
+  }
+
+  const courses: WallpaperCourseBlock[] = courseSpans.map((item) => {
+    const { course, origIdx, startIdx, span } = item;
+    const palette = coursePalette[course.color] ?? coursePalette.sky;
+    const { lane, laneCount } = laneLayout.get(origIdx) ?? {
+      lane: 0,
+      laneCount: 1,
+    };
 
     const colX = card.x + axisWidth + (course.weekday - 1) * colWidth;
     const insetX = 6;
     const insetY = 5;
-    const bx = colX + insetX;
+    const innerW = Math.max(40, colWidth - insetX * 2);
+    const laneGap = 4;
+    const bw =
+      laneCount > 1
+        ? Math.max(28, (innerW - laneGap * (laneCount - 1)) / laneCount)
+        : innerW;
+    const bx = colX + insetX + (laneCount > 1 ? lane * (bw + laneGap) : 0);
     const by = gridTopY + startIdx * rowHeight + insetY;
-    const bw = Math.max(40, colWidth - insetX * 2);
     const bh = Math.max(48, span * rowHeight - insetY * 2);
 
-    const textAvailWidth = Math.max(24, bw - 26);
-    const maxNameUnits = Math.max(2.2, textAvailWidth / nameFontSize);
-    const maxMetaUnits = Math.max(2.5, textAvailWidth / metaFontSize);
+    const courseNameFontSize =
+      laneCount > 1
+        ? Math.max(17, Math.round(nameFontSize * (laneCount >= 3 ? 0.72 : 0.82)))
+        : nameFontSize;
+    const courseNameLineHeight =
+      laneCount > 1
+        ? Math.max(22, Math.round(nameLineHeight * (laneCount >= 3 ? 0.76 : 0.84)))
+        : nameLineHeight;
+    const courseMetaFontSize =
+      laneCount > 1
+        ? Math.max(14, Math.round(metaFontSize * (laneCount >= 3 ? 0.78 : 0.86)))
+        : metaFontSize;
 
-    const hasClassroom = Boolean(course.classroom?.trim());
-    const hasTeacher = Boolean(course.teacher?.trim());
-    const reserveForMeta = hasClassroom && bh >= 112 ? 32 : 0;
-    const reserveForTeacher = hasTeacher && bh >= 176 ? 26 : 0;
+    const textAvailWidth = Math.max(20, bw - (laneCount > 1 ? 18 : 26));
+    const maxNameUnits = Math.max(1.8, textAvailWidth / courseNameFontSize);
+    const maxMetaUnits = Math.max(2.0, textAvailWidth / courseMetaFontSize);
+
+    const hasClassroom = showClassroom && Boolean(course.classroom?.trim());
+    const hasTeacher = showTeacher && Boolean(course.teacher?.trim());
+    const weekTag =
+      allWeeks && course.weeks.length > 0
+        ? formatWeeksCompact(course.weeks)
+        : "";
+
+    const rawMeta = allWeeks
+      ? hasClassroom
+        ? course.classroom.trim()
+        : weekTag
+      : hasClassroom
+        ? course.classroom.trim()
+        : "";
+    const rawSecondary = allWeeks
+      ? hasClassroom && weekTag
+        ? hasTeacher && laneCount === 1
+          ? `${weekTag} · ${course.teacher.trim()}`
+          : weekTag
+        : !hasClassroom && hasTeacher
+          ? course.teacher.trim()
+          : ""
+      : hasTeacher
+        ? course.teacher.trim()
+        : "";
+
+    const reserveForMeta = Boolean(rawMeta) && bh >= 108 ? 32 : 0;
+    const reserveForTeacher = Boolean(rawSecondary) && bh >= 164 ? 26 : 0;
     const maxNameLines = Math.max(
       1,
       Math.min(
         span >= 3 ? 4 : 3,
         Math.floor(
-          (bh - 20 - reserveForMeta - reserveForTeacher) / nameLineHeight,
+          (bh - 20 - reserveForMeta - reserveForTeacher) / courseNameLineHeight,
         ),
       ),
     );
 
-    const nameLines = wrapPosterText(course.name, maxNameUnits, maxNameLines);
+    const nameLines = wrapPosterText(
+      course.name,
+      maxNameUnits,
+      maxNameLines,
+    );
     const metaText =
       reserveForMeta > 0
-        ? (wrapPosterText(course.classroom.trim(), maxMetaUnits, 1)[0] ?? "")
+        ? (wrapPosterText(rawMeta, maxMetaUnits, 1)[0] ?? "")
         : "";
     const teacherText =
       reserveForTeacher > 0
-        ? (wrapPosterText(course.teacher.trim(), maxMetaUnits, 1)[0] ?? "")
+        ? (wrapPosterText(rawSecondary, maxMetaUnits, 1)[0] ?? "")
         : "";
 
     return {
-      id: course.id || `course-${idx}`,
-      clipId: `wp-clip-${idx}`,
+      id: course.id || `course-${origIdx}`,
+      clipId: `wp-clip-${dayCount}d-${allWeeks ? "all" : week}-${origIdx}`,
       x: bx,
       y: by,
       width: bw,
       height: bh,
       rx: 18,
       accentColor: palette.solid,
-      fillOpacity: posterDark ? 0.25 : 0.2,
-      strokeOpacity: posterDark ? 0.36 : 0.3,
+      fillOpacity,
+      strokeOpacity,
       nameLines,
-      nameFontSize,
-      nameLineHeight,
+      nameFontSize: courseNameFontSize,
+      nameLineHeight: courseNameLineHeight,
       metaText,
-      metaFontSize,
+      metaFontSize: courseMetaFontSize,
       teacherText,
     };
   });
@@ -405,14 +594,24 @@ export function computeScheduleWallpaperLayout(
     width,
     height,
     week,
+    allWeeks,
+    badgeTitle: allWeeks ? "学期总课表" : `第 ${week} 周`,
     posterDark,
+    bgMode: effectiveBgMode,
+    solidColor,
+    bgImageUri,
+    bgImageDimColor,
+    cardStyle,
+    showPeriodTime,
     scheduleName: scheduleTitle,
-    dateRange: formatWeekDateRange(schedule, week),
+    dateRange: allWeeks ? `共 ${totalWeeks} 周` : formatWeekDateRange(schedule, week),
     semesterRange:
       schedule.startDate && schedule.endDate
         ? `${schedule.startDate} ~ ${schedule.endDate}`
         : schedule.startDate || "",
-    courseCountLabel: `本周共 ${weekCourses.length} 节次排课`,
+    courseCountLabel: allWeeks
+      ? `本学期共 ${countDistinctCourses(visibleCourses)} 门课 · ${visibleCourses.length} 条排课`
+      : `本周共 ${visibleCourses.length} 节次排课`,
     gradientColors,
     glowRgb,
     glowOpacities,
@@ -472,13 +671,28 @@ export function buildScheduleWallpaperSvgMarkup(
 
   parts.push("</defs>");
 
-  // 背景渐变 + 三团极光光晕
-  parts.push(
-    `<rect x="0" y="0" width="${l.width}" height="${l.height}" fill="url(#wp-bg)" />`,
-    `<circle cx="${Math.round(l.width * 0.18)}" cy="${Math.round(l.height * 0.14)}" r="${Math.round(l.width * 0.56)}" fill="url(#wp-glow1)" />`,
-    `<circle cx="${Math.round(l.width * 0.85)}" cy="${Math.round(l.height * 0.32)}" r="${Math.round(l.width * 0.52)}" fill="url(#wp-glow2)" />`,
-    `<circle cx="${Math.round(l.width * 0.5)}" cy="${Math.round(l.height * 0.9)}" r="${Math.round(l.width * 0.58)}" fill="url(#wp-glow3)" />`,
-  );
+  // 背景底图 / 纯色 / 渐变 + 极光光晕
+  if (l.bgMode === "solid") {
+    parts.push(
+      `<rect x="0" y="0" width="${l.width}" height="${l.height}" fill="${escapeSvgXml(l.solidColor)}" />`,
+    );
+  } else {
+    parts.push(
+      `<rect x="0" y="0" width="${l.width}" height="${l.height}" fill="url(#wp-bg)" />`,
+    );
+    if (l.bgMode === "image" && l.bgImageUri) {
+      parts.push(
+        `<image href="${escapeSvgXml(l.bgImageUri)}" x="0" y="0" width="${l.width}" height="${l.height}" preserveAspectRatio="xMidYMid slice" />`,
+        `<rect x="0" y="0" width="${l.width}" height="${l.height}" fill="${escapeSvgXml(l.bgImageDimColor)}" />`,
+      );
+    } else if (l.bgMode === "aurora") {
+      parts.push(
+        `<circle cx="${Math.round(l.width * 0.18)}" cy="${Math.round(l.height * 0.14)}" r="${Math.round(l.width * 0.56)}" fill="url(#wp-glow1)" />`,
+        `<circle cx="${Math.round(l.width * 0.85)}" cy="${Math.round(l.height * 0.32)}" r="${Math.round(l.width * 0.52)}" fill="url(#wp-glow2)" />`,
+        `<circle cx="${Math.round(l.width * 0.5)}" cy="${Math.round(l.height * 0.9)}" r="${Math.round(l.width * 0.58)}" fill="url(#wp-glow3)" />`,
+      );
+    }
+  }
 
   // 页眉
   const headerBaseY = l.badge.y + 30;
@@ -486,7 +700,7 @@ export function buildScheduleWallpaperSvgMarkup(
     `<text x="${l.card.x}" y="${headerBaseY}" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="22" font-weight="700" letter-spacing="3.5">DARK STUDY · TIMETABLE</text>`,
     `<text x="${l.card.x}" y="${headerBaseY + 62}" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="48" font-weight="800">${escapeSvgXml(l.scheduleName)}</text>`,
     `<rect x="${l.badge.x}" y="${l.badge.y}" width="${l.badge.width}" height="${l.badge.height}" rx="${l.badge.rx}" ry="${l.badge.rx}" fill="${escapeSvgXml(l.surfaceBg)}" stroke="${escapeSvgXml(l.surfaceBorder)}" stroke-width="2" />`,
-    `<text x="${l.badge.x + l.badge.width - 26}" y="${l.badge.y + 48}" text-anchor="end" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="32" font-weight="800">第 ${l.week} 周</text>`,
+    `<text x="${l.badge.x + l.badge.width - 26}" y="${l.badge.y + 48}" text-anchor="end" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="32" font-weight="800">${escapeSvgXml(l.badgeTitle)}</text>`,
   );
   if (l.dateRange) {
     parts.push(
@@ -510,8 +724,11 @@ export function buildScheduleWallpaperSvgMarkup(
         `<line x1="${day.x.toFixed(1)}" y1="${l.gridTopY}" x2="${day.x.toFixed(1)}" y2="${l.card.y + l.card.height}" stroke="${escapeSvgXml(l.gridLine)}" stroke-width="1.5" />`,
       );
     }
+    const dayHeaderY = day.dateLabel
+      ? l.card.y + 42
+      : l.card.y + l.headerRowHeight / 2 + 10;
     parts.push(
-      `<text x="${day.centerX.toFixed(1)}" y="${l.card.y + 42}" text-anchor="middle" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="27" font-weight="800">${escapeSvgXml(day.shortLabel)}</text>`,
+      `<text x="${day.centerX.toFixed(1)}" y="${dayHeaderY.toFixed(1)}" text-anchor="middle" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="27" font-weight="800">${escapeSvgXml(day.shortLabel)}</text>`,
     );
     if (day.dateLabel) {
       parts.push(
@@ -529,10 +746,16 @@ export function buildScheduleWallpaperSvgMarkup(
       );
     }
     const axisCx = l.card.x + l.axisWidth / 2;
-    parts.push(
-      `<text x="${axisCx.toFixed(1)}" y="${(p.centerY - 4).toFixed(1)}" text-anchor="middle" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="25" font-weight="800">${p.index}</text>`,
-      `<text x="${axisCx.toFixed(1)}" y="${(p.centerY + 23).toFixed(1)}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="18" font-weight="600">${escapeSvgXml(p.startTime)}</text>`,
-    );
+    if (l.showPeriodTime) {
+      parts.push(
+        `<text x="${axisCx.toFixed(1)}" y="${(p.centerY - 4).toFixed(1)}" text-anchor="middle" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="25" font-weight="800">${p.index}</text>`,
+        `<text x="${axisCx.toFixed(1)}" y="${(p.centerY + 23).toFixed(1)}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="18" font-weight="600">${escapeSvgXml(p.startTime)}</text>`,
+      );
+    } else {
+      parts.push(
+        `<text x="${axisCx.toFixed(1)}" y="${(p.centerY + 9).toFixed(1)}" text-anchor="middle" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="26" font-weight="800">${p.index}</text>`,
+      );
+    }
   }
 
   // 课程色块
@@ -684,11 +907,14 @@ async function rasterizeSvgOnWeb(
   }
 }
 
+export function openAppPermissionSettings(): void {
+  void Linking.openSettings();
+}
+
 /**
- * 跨平台一键导出 / 分享高清课表壁纸 PNG：
- * - Web：将 SVG 通过 Image + Canvas 栅格化为 1080×1920 高清 PNG 下载（失败自动回退 .svg）
- * - iOS：调用 react-native-svg `toDataURL` 写入缓存 PNG 并拉起系统分享 / 存相册面板
- * - Android：调用 `toDataURL` 写入缓存 PNG，通过 contentUri 调起系统图片查看/分享/设为壁纸（或 SAF 直存本地目录）
+ * 跨平台高清课表壁纸导出：
+ * - action = "save"：直接保存到系统相册（expo-media-library writeOnly 权限），Web 触发下载
+ * - action = "share"：调用 expo-sharing 弹出系统社交媒体分享面板
  */
 export async function exportWallpaperPng(
   options: ExportWallpaperPngOptions,
@@ -705,9 +931,28 @@ export async function exportWallpaperPng(
     ? options.fileName
     : `${options.fileName.replace(/\.svg$/i, "")}.png`;
   const title = options.title || "Dark Study 课表壁纸";
+  const action = options.action ?? "save";
 
   if (Platform.OS === "web") {
     const pngBlob = await rasterizeSvgOnWeb(options.svgMarkup, width, height);
+    const WebFileCtor = globalThis.File;
+    if (
+      action === "share" &&
+      pngBlob &&
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function" &&
+      typeof WebFileCtor !== "undefined"
+    ) {
+      try {
+        const shareFile = new WebFileCtor([pngBlob], pngFileName, { type: "image/png" });
+        if (!navigator.canShare || navigator.canShare({ files: [shareFile] })) {
+          await navigator.share({ title, files: [shareFile] });
+          return { uri: "", fileName: pngFileName, format: "png", method: "share" };
+        }
+      } catch {
+        // 回退至下载
+      }
+    }
     if (pngBlob) {
       const uri = triggerWebBlobDownload(pngBlob, pngFileName);
       return { uri, fileName: pngFileName, format: "png", method: "download" };
@@ -738,80 +983,53 @@ export async function exportWallpaperPng(
   file.create({ overwrite: true });
   await file.write(base64, { encoding: "base64" });
 
-  if (Platform.OS === "ios") {
-    const res = await Share.share({ url: file.uri, title });
-    return {
-      uri: file.uri,
-      fileName: pngFileName,
-      format: "png",
-      method: "share",
-      canceled: res.action === Share.dismissedAction,
-    };
-  }
-
-  const legacyFs = await import("expo-file-system/legacy");
-  const saveViaSaf = async (): Promise<ExportWallpaperPngResult> => {
-    const perm =
-      await legacyFs.StorageAccessFramework.requestDirectoryPermissionsAsync();
+  if (action === "save") {
+    const MediaLibrary = await import("expo-media-library");
+    const perm = await MediaLibrary.requestPermissionsAsync(true, ["photo"]);
     if (!perm.granted) {
       return {
         uri: file.uri,
         fileName: pngFileName,
         format: "png",
-        method: "saf",
-        canceled: true,
+        method: "gallery",
+        permissionDenied: true,
       };
     }
-    const targetUri = await legacyFs.StorageAccessFramework.createFileAsync(
-      perm.directoryUri,
-      pngFileName,
-      "image/png",
-    );
-    await legacyFs.StorageAccessFramework.writeAsStringAsync(
-      targetUri,
-      base64,
-      { encoding: legacyFs.EncodingType.Base64 },
-    );
+    await MediaLibrary.Asset.create(file.uri);
     return {
-      uri: targetUri,
+      uri: file.uri,
       fileName: pngFileName,
       format: "png",
-      method: "saf",
+      method: "gallery",
     };
-  };
-
-  if (options.androidAction === "save") {
-    return saveViaSaf();
   }
 
-  try {
-    const contentUri = await legacyFs.getContentUriAsync(file.uri);
-    const { startActivityAsync } = await import("expo-intent-launcher");
-    await startActivityAsync("android.intent.action.VIEW", {
-      data: contentUri,
-      type: "image/png",
-      flags: ANDROID_FLAG_GRANT_READ_URI_PERMISSION,
+  // 一键分享：弹出系统社交媒体分享面板
+  const Sharing = await import("expo-sharing");
+  if (await Sharing.isAvailableAsync()) {
+    await Sharing.shareAsync(file.uri, {
+      mimeType: "image/png",
+      dialogTitle: title,
+      UTI: "public.png",
     });
     return {
-      uri: contentUri,
+      uri: file.uri,
       fileName: pngFileName,
       format: "png",
-      method: "intent",
+      method: "share",
     };
-  } catch {
-    if (typeof file.preview === "function") {
-      try {
-        await file.preview({ mimeType: "image/png", title });
-        return {
-          uri: file.uri,
-          fileName: pngFileName,
-          format: "png",
-          method: "intent",
-        };
-      } catch {
-        // 回退至 SAF 选择目录保存
-      }
-    }
-    return saveViaSaf();
   }
+
+  const shareRes = await Share.share({
+    url: file.uri,
+    title,
+    message: title,
+  });
+  return {
+    uri: file.uri,
+    fileName: pngFileName,
+    format: "png",
+    method: "share",
+    canceled: shareRes.action === Share.dismissedAction,
+  };
 }

@@ -2,28 +2,28 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
-  Switch,
   Text,
-  TextInput,
   View,
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { PrismSegmentedControl } from "@/components/prism/PrismSegmentedControl";
+import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import { Backdrop } from "@/components/Backdrop";
 import { PersonaSlider } from "@/components/PersonaSlider";
-import { WhaleAvatar } from "@/components/WhaleAvatar";
 import { DesktopPetSettings } from "@/components/DesktopPetSettings";
 import { WhaleVoiceSettings } from "@/components/WhaleVoiceSettings";
+import { successHaptic } from "@/utils/haptics";
 import {
   PrismButton,
   PrismCard,
+  PrismSwitch,
+  PrismTextField,
   PrismDialog,
-  SelectionCheck,
 } from "@/components/prism";
 import { buildWhaleAgentPromptPreview } from "@/services/whaleAgent";
 import { consolidateWhaleMemory } from "@/services/whaleReflection";
@@ -40,17 +40,14 @@ import {
 import {
   AppCorner,
   getListInsets,
-  resolveSurfaceColor,
 } from "@/theme/prismTokens";
 import {
-  COMMUNITY_WHALE_SKILL_PROMPT,
   COMMUNITY_WHALE_TEMPLATES,
   DEFAULT_WHALE_PERSONA,
   getWhaleAgentConfig,
   getWhaleStylePreview,
   normalizeWhalePersona,
   WHALE_DESCRIPTION_MAX,
-  WHALE_PRESETS,
   WHALE_QUICK_DIRECTIVE_MAX,
   WHALE_TRAITS,
   type WhalePersona,
@@ -94,29 +91,12 @@ const QUICK_DIRECTIVE_CHIPS = [
 ] as const;
 
 const THINKING_OPTIONS: readonly {
-  mode: WhaleThinkingMode;
+  key: WhaleThinkingMode;
   label: string;
-  badge: string;
-  desc: string;
 }[] = [
-  {
-    mode: "auto",
-    label: "智能按需",
-    badge: "推荐",
-    desc: "查资料、问榜单或复杂问题自动开启深度思考；日常闲聊极速灵动",
-  },
-  {
-    mode: "enabled",
-    label: "始终深思",
-    badge: "最聪明",
-    desc: "每轮都开启 DeepSeek 深度推理与多步检索引证，响应略慢但更稳",
-  },
-  {
-    mode: "disabled",
-    label: "极速直出",
-    badge: "省流",
-    desc: "关闭思考链，最快响应、最省 Token，仍支持一键联网搜索",
-  },
+  { key: "auto", label: "智能按需" },
+  { key: "enabled", label: "始终深思" },
+  { key: "disabled", label: "极速直出" },
 ];
 
 function Card({ children }: { children: ReactNode }) {
@@ -129,25 +109,6 @@ function Card({ children }: { children: ReactNode }) {
       {children}
     </PrismCard>
   );
-}
-
-function usePrismInputStyle() {
-  const { colorScheme } = usePrismTheme();
-  const fontSize = useScaledFont(13);
-  return {
-    style: {
-      marginTop: 8,
-      borderRadius: AppCorner.md,
-      borderCurve: "continuous" as const,
-      backgroundColor: resolveSurfaceColor(colorScheme, "block"),
-      paddingHorizontal: 14,
-      paddingVertical: 12,
-      fontSize,
-      lineHeight: Math.round(fontSize * 1.45),
-      color: colorScheme.onSurface,
-    },
-    placeholderTextColor: rgba(colorScheme.onSurfaceVariant, 0.58),
-  };
 }
 
 function Field({
@@ -169,7 +130,6 @@ function Field({
 }) {
   const { colorScheme } = usePrismTheme();
   const labelSize = useScaledFont(12);
-  const inputProps = usePrismInputStyle();
   return (
     <View style={{ marginTop: 16 }}>
       <Text
@@ -181,7 +141,7 @@ function Field({
       >
         {label}
       </Text>
-      <TextInput
+      <PrismTextField
         accessibilityLabel={label}
         value={value}
         onChangeText={onChange}
@@ -189,8 +149,7 @@ function Field({
         multiline={multiline}
         textAlignVertical={multiline ? "top" : "center"}
         placeholder={placeholder}
-        placeholderTextColor={inputProps.placeholderTextColor}
-        style={[inputProps.style, multiline ? { minHeight } : undefined]}
+        inputStyle={multiline ? { minHeight } : undefined}
       />
       {multiline ? (
         <Text
@@ -212,12 +171,12 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
   const { isDark, colorScheme } = usePrismTheme();
   const titleSize = useScaledFont(15);
   const subSize = useScaledFont(11.5);
-  const inputProps = usePrismInputStyle();
 
   const [draft, setDraft] = useState(() => normalizeWhalePersona(persona));
   const [saved, setSaved] = useState(false);
   const [showSliders, setShowSliders] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [loadedTemplateName, setLoadedTemplateName] = useState<string | null>(null);
 
   const save = useWhalePersona((s) => s.save);
   const updateAgent = useWhalePersona((s) => s.updateAgent);
@@ -245,9 +204,6 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
       traits: normalizeWhalePersona(persona).traits,
     });
 
-  const isCommunityPrompt =
-    draft.description.trim() === COMMUNITY_WHALE_SKILL_PROMPT.trim();
-
   const applyQuickDirective = (nextText: string, enabled = true) => {
     setQuickDraft(nextText);
     updateAgent({ quickDirective: nextText, quickDirectiveEnabled: enabled });
@@ -262,10 +218,6 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
     setSaved(true);
   };
 
-  const switchTrack = {
-    true: colorScheme.primary,
-    false: rgba(colorScheme.onSurfaceVariant, 0.35),
-  };
 
   return (
     <>
@@ -283,11 +235,10 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
               想临时改口风或加任务要求直接写这里，立即注入 Agent，不破坏下方主体人设。
             </Text>
           </View>
-          <Switch
+          <PrismSwitch
             accessibilityLabel="启用临时补充指令"
             value={liveAgent.quickDirectiveEnabled}
             onValueChange={(v) => updateAgent({ quickDirectiveEnabled: v })}
-            trackColor={switchTrack}
           />
         </View>
 
@@ -304,7 +255,7 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
           ))}
         </View>
 
-        <TextInput
+        <PrismTextField
           accessibilityLabel="临时补充指令"
           value={quickDraft}
           onChangeText={(t) => {
@@ -315,8 +266,8 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
           multiline
           textAlignVertical="top"
           placeholder="例如：今天帮我查资料时尽量给时间线和原始结论，少废话但保留大肥鱼语气…"
-          placeholderTextColor={inputProps.placeholderTextColor}
-          style={[inputProps.style, { minHeight: 74 }]}
+          inputStyle={{ minHeight: 74 }}
+          style={{ marginTop: 8 }}
         />
 
         <View style={{ marginTop: 10, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
@@ -350,30 +301,13 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
 
       {/* 2. 核心身份 + 中国社区大肥鱼 Skill / SOUL 提示词 */}
       <Card>
-        <View style={{ flexDirection: "row", alignItems: "center" }}>
-          <View
-            style={{
-              marginRight: 12,
-              borderRadius: AppCorner.md,
-              backgroundColor: rgba(colorScheme.primary, isDark ? 0.18 : 0.12),
-              padding: 4,
-            }}
-          >
-            <WhaleAvatar size={50} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: titleSize + 1, fontWeight: "700", color: colorScheme.onSurface }}>
-              大肥鱼 Agent 灵魂与 Skill 提示词
-            </Text>
-            <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
-              默认搭载社区经典“蓝色大肥鱼” SOUL + Skill 设定；保存后主聊天、桌宠与农场访客同步生效。
-            </Text>
-          </View>
-        </View>
+        <Text style={{ fontSize: titleSize + 1, fontWeight: "700", color: colorScheme.onSurface }}>
+          我的大肥鱼
+        </Text>
 
-        <View style={{ marginTop: 16 }}>
+        <View style={{ marginTop: 14 }}>
           <Text style={{ fontSize: 12, fontWeight: "600", color: colorScheme.onSurfaceVariant }}>
-            一键套用社区风味模板（保留你的名字与称呼）
+            人格预设模板
           </Text>
           <View style={{ marginTop: 8, flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
             {COMMUNITY_WHALE_TEMPLATES.map((tpl) => {
@@ -384,14 +318,17 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
                   radius={AppCorner.md}
                   padding={10}
                   isSelected={active}
-                  fill={active ? rgba(colorScheme.primary, isDark ? 0.2 : 0.12) : undefined}
+                  fillsSelection
+                  haptic
                   accessibilityRole="button"
-                  onPress={() =>
+                  onPress={() => {
                     update({
                       description: tpl.description,
                       traits: { ...tpl.traits },
-                    })
-                  }
+                    });
+                    successHaptic();
+                    setLoadedTemplateName(tpl.label);
+                  }}
                   style={{ minWidth: "46%", flex: 1 }}
                 >
                   <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
@@ -400,14 +337,16 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
                         flex: 1,
                         fontSize: 12.5,
                         fontWeight: "700",
-                        color: active ? colorScheme.primary : colorScheme.onSurface,
+                        color: active ? colorScheme.onPrimary : colorScheme.onSurface,
                       }}
                     >
                       {tpl.label}
                     </Text>
-                    {active ? <SelectionCheck size={16} /> : null}
+                    {active ? (
+                      <Ionicons name="checkmark-circle" size={16} color={colorScheme.onPrimary} />
+                    ) : null}
                   </View>
-                  <Text style={{ marginTop: 2, fontSize: 10, lineHeight: 15, color: colorScheme.onSurfaceVariant }}>
+                  <Text style={{ marginTop: 2, fontSize: 10, lineHeight: 15, color: active ? rgba(colorScheme.onPrimary, 0.85) : colorScheme.onSurfaceVariant }}>
                     {tpl.subtitle}
                   </Text>
                 </PrismCard>
@@ -429,34 +368,21 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
           maxLength={20}
         />
 
-        <View style={{ marginTop: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+        <View style={{ marginTop: 16 }}>
           <Text style={{ fontSize: 12, fontWeight: "600", color: colorScheme.onSurfaceVariant }}>
-            角色灵魂与 Skill Agent 提示词
+            她的设定
           </Text>
-          {!isCommunityPrompt ? (
-            <PrismButton
-              label="载入社区默认大肥鱼 Skill"
-              variant="tonal"
-              size="compact"
-              tintColor={colorScheme.primary}
-              onPress={() => update({ description: COMMUNITY_WHALE_SKILL_PROMPT })}
-            />
-          ) : (
-            <Text style={{ fontSize: 10.5, fontWeight: "600", color: colorScheme.success }}>
-              已使用社区原味 Skill
-            </Text>
-          )}
         </View>
-        <TextInput
-          accessibilityLabel="角色灵魂与 Skill Agent 提示词"
+        <PrismTextField
+          accessibilityLabel="她的设定"
           value={draft.description}
           onChangeText={(description) => update({ description })}
           maxLength={WHALE_DESCRIPTION_MAX}
           multiline
           textAlignVertical="top"
           placeholder="填写大肥鱼核心身份、世界观、玩梗分寸与 Agent 工作准则…"
-          placeholderTextColor={inputProps.placeholderTextColor}
-          style={[inputProps.style, { minHeight: 220 }]}
+          inputStyle={{ minHeight: 220 }}
+          style={{ marginTop: 8 }}
         />
         <Text style={{ marginTop: 4, textAlign: "right", fontSize: 10, color: colorScheme.onSurfaceVariant }}>
           {draft.description.length}/{WHALE_DESCRIPTION_MAX}
@@ -493,45 +419,6 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
             fill={rgba(colorScheme.primary, isDark ? 0.1 : 0.07)}
             style={{ marginTop: 12 }}
           >
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {WHALE_PRESETS.map((preset) => {
-                const selected = WHALE_TRAITS.every(
-                  ({ key }) => draft.traits[key] === preset.traits[key],
-                );
-                return (
-                  <PrismCard
-                    key={preset.label}
-                    radius={12}
-                    padding={10}
-                    isSelected={selected}
-                    fill={selected ? rgba(colorScheme.primary, isDark ? 0.2 : 0.12) : undefined}
-                    accessibilityRole="button"
-                    onPress={() => update({ traits: { ...preset.traits } })}
-                    style={{ minWidth: "45%", flex: 1 }}
-                  >
-                    <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
-                      <Text
-                        style={{
-                          flex: 1,
-                          fontSize: 12,
-                          fontWeight: "700",
-                          color: selected ? colorScheme.primary : colorScheme.onSurface,
-                        }}
-                      >
-                        {preset.label}
-                      </Text>
-                      {selected ? <SelectionCheck size={15} /> : null}
-                    </View>
-                    <Text style={{ marginTop: 2, fontSize: 10, color: colorScheme.onSurfaceVariant }}>
-                      {preset.description}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
-            </View>
-            <Text style={{ marginTop: 8, fontSize: 10, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
-              预设仅微调下方 5 项滑条，你写的角色提示词全文会完整保留。
-            </Text>
             {WHALE_TRAITS.map((trait) => (
               <PersonaSlider
                 key={trait.key}
@@ -611,6 +498,20 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
           setConfirmReset(false);
         }}
       />
+
+      <PrismDialog
+        visible={loadedTemplateName !== null}
+        onClose={() => setLoadedTemplateName(null)}
+        title="灵魂载入成功~~~"
+        message={loadedTemplateName ? `已套用「${loadedTemplateName}」` : undefined}
+        actions={[
+          {
+            label: "好耶",
+            role: "default",
+            onPress: () => setLoadedTemplateName(null),
+          },
+        ]}
+      />
     </>
   );
 }
@@ -618,20 +519,13 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
 function AgentSkillsEditor() {
   const { isDark, colorScheme } = usePrismTheme();
   const titleSize = useScaledFont(15);
-  const subSize = useScaledFont(11.5);
-  const inputProps = usePrismInputStyle();
 
   const persona = useWhalePersona((s) => s.persona);
   const updateAgent = useWhalePersona((s) => s.updateAgent);
-  const apiKey = useSettings((s) => s.apiKey);
-  const whalePhrase = useSettings((s) => s.whalePhrase);
-  const setWhalePhrase = useSettings((s) => s.setWhalePhrase);
   const whaleShareGrades = useSettings((s) => s.whaleShareGrades);
   const setWhaleShareGrades = useSettings((s) => s.setWhaleShareGrades);
 
   const agent = getWhaleAgentConfig(persona);
-  const [phraseDraft, setPhraseDraft] = useState<string | null>(null);
-  const [phraseSaved, setPhraseSaved] = useState(false);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
 
   const promptPreview = useMemo(
@@ -639,273 +533,105 @@ function AgentSkillsEditor() {
     [persona, showPromptPreview],
   );
 
-  const currentPhrase = phraseDraft ?? whalePhrase;
-  const switchTrack = {
-    true: colorScheme.primary,
-    false: rgba(colorScheme.onSurfaceVariant, 0.35),
-  };
-
   const skillItems: readonly {
     key: keyof typeof agent.skills;
     icon: keyof typeof Ionicons.glyphMap;
     title: string;
-    desc: string;
   }[] = [
     {
       key: "schedule",
       icon: "calendar-outline",
-      title: "课表操控技能",
-      desc: "允许通过自然语言增删改课程、按周调课与合并课表",
+      title: "读取与操作课表",
     },
     {
       key: "wallpaper",
       icon: "color-palette-outline",
-      title: "背景色调与口令技能",
-      desc: "允许聊天时直接帮她换软件色调光效、修改召唤口令",
+      title: "调整主题与背景",
     },
     {
       key: "image",
       icon: "image-outline",
-      title: "氛围配图技能",
-      desc: "允许按描述生成插画配图（不占用 DeepSeek Token）",
+      title: "生成图片",
     },
     {
       key: "pet",
       icon: "sparkles-outline",
-      title: "桌宠呼出与收回",
-      desc: "允许在对话中叫她跳到屏幕边陪着你或乖乖游回水里",
+      title: "桌宠操作",
     },
   ];
 
   return (
     <>
-      {/* 1. DeepSeek 官方联网搜索 & 读网页 */}
-      <Card>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Ionicons name="globe-outline" size={16} color={colorScheme.primary} />
-              <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
-                DeepSeek 官方联网搜索
-              </Text>
-            </View>
-            <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 18, color: colorScheme.onSurfaceVariant }}>
-              直连 DeepSeek 官方内置工具（deepseek_web_search + deepseek_read_url）与官方搜索接口，自动多词检索、精读网页正文并附可点击参考来源，复用你已填的 DeepSeek API Key。
-            </Text>
-          </View>
-          <Switch
-            accessibilityLabel="开启 DeepSeek 官方联网搜索"
-            value={agent.webSearchEnabled}
-            onValueChange={(webSearchEnabled) => updateAgent({ webSearchEnabled })}
-            trackColor={switchTrack}
-          />
-        </View>
-        {!apiKey ? (
-          <PrismCard
-            radius={AppCorner.md}
-            padding={12}
-            fill={colorScheme.warningContainer}
-            accessibilityRole="button"
-            onPress={() => router.push("/settings/ai")}
-            style={{ marginTop: 12 }}
-            contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 }}
-          >
-            <Text style={{ flex: 1, fontSize: 11.5, fontWeight: "600", color: colorScheme.onWarningContainer }}>
-              尚未填写 DeepSeek API Key，点此前往配置后即可使用官方联网搜索
-            </Text>
-            <Ionicons name="chevron-forward" size={15} color={colorScheme.warning} />
-          </PrismCard>
-        ) : (
-          <PrismCard
-            radius={AppCorner.md}
-            padding={10}
-            fill={colorScheme.successContainer}
-            style={{ marginTop: 12 }}
-          >
-            <Text style={{ fontSize: 11, fontWeight: "500", color: colorScheme.onSuccessContainer }}>
-              ✓ 已绑定 DeepSeek API Key · 遇到不支持内置工具的第三方代理会自动无缝回退备用检索
-            </Text>
-          </PrismCard>
-        )}
-      </Card>
-
-      {/* 2. 深度思考策略 */}
+      {/* 1. 思考模式 */}
       <Card>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Ionicons name="bulb-outline" size={16} color={colorScheme.tertiary} />
           <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
-            思考深度模式
+            思考模式
           </Text>
         </View>
-        <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 18, color: colorScheme.onSurfaceVariant }}>
-          控制大肥鱼回答前是否开启 DeepSeek 深度思考链，让查资料、排课和复杂推理更聪明。
+        <View style={{ marginTop: 12 }}>
+          <PrismSegmentedControl
+            options={THINKING_OPTIONS}
+            value={agent.thinkingMode}
+            onChange={(thinkingMode) => updateAgent({ thinkingMode })}
+          />
+        </View>
+      </Card>
+
+      {/* 2. 本地技能 */}
+      <Card>
+        <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
+          本地技能
         </Text>
-        <View style={{ marginTop: 12, gap: 8 }}>
-          {THINKING_OPTIONS.map((opt) => {
-            const active = agent.thinkingMode === opt.mode;
+        <View style={{ marginTop: 12, gap: 10 }}>
+          {skillItems.map((item) => {
+            const enabled =
+              item.key === "schedule"
+                ? agent.skills.schedule && whaleShareGrades
+                : agent.skills[item.key];
             return (
               <PrismCard
-                key={opt.mode}
+                key={item.key}
                 radius={AppCorner.md}
-                padding={12}
-                isSelected={active}
-                fill={active ? rgba(colorScheme.primary, isDark ? 0.2 : 0.12) : undefined}
-                accessibilityRole="radio"
-                onPress={() => updateAgent({ thinkingMode: opt.mode })}
+                padding={11}
+                contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
               >
-                <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: "700",
-                        color: active ? colorScheme.primary : colorScheme.onSurface,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                    <View
-                      style={{
-                        borderRadius: AppCorner.full,
-                        backgroundColor: colorScheme.primaryContainer,
-                        paddingHorizontal: 8,
-                        paddingVertical: 2,
-                      }}
-                    >
-                      <Text style={{ fontSize: 10, fontWeight: "700", color: colorScheme.onPrimaryContainer }}>
-                        {opt.badge}
-                      </Text>
-                    </View>
-                  </View>
-                  {active ? <SelectionCheck size={18} /> : null}
+                <View
+                  style={{
+                    marginRight: 12,
+                    width: 36,
+                    height: 36,
+                    borderRadius: 12,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    backgroundColor: rgba(colorScheme.primary, isDark ? 0.2 : 0.12),
+                  }}
+                >
+                  <Ionicons name={item.icon} size={18} color={colorScheme.primary} />
                 </View>
-                <Text style={{ marginTop: 4, fontSize: 11, lineHeight: 16, color: colorScheme.onSurfaceVariant }}>
-                  {opt.desc}
-                </Text>
+                <View style={{ flex: 1, paddingRight: 8 }}>
+                  <Text style={{ fontSize: 13.5, fontWeight: "700", color: colorScheme.onSurface }}>
+                    {item.title}
+                  </Text>
+                </View>
+                <PrismSwitch
+                  accessibilityLabel={item.title}
+                  value={enabled}
+                  onValueChange={(v) => {
+                    updateAgent({ skills: { ...agent.skills, [item.key]: v } });
+                    if (item.key === "schedule") {
+                      setWhaleShareGrades(v);
+                    }
+                  }}
+                />
               </PrismCard>
             );
           })}
         </View>
       </Card>
 
-      {/* 3. 本地 App 技能开关 */}
-      <Card>
-        <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
-          Agent 本地技能权限
-        </Text>
-        <Text style={{ marginTop: 4, fontSize: subSize, color: colorScheme.onSurfaceVariant }}>
-          按需启停大肥鱼能主动触发的应用能力，实时作用于下一轮对话。
-        </Text>
-        <View style={{ marginTop: 12, gap: 10 }}>
-          {skillItems.map((item) => (
-            <PrismCard
-              key={item.key}
-              radius={AppCorner.md}
-              padding={11}
-              contentStyle={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
-            >
-              <View
-                style={{
-                  marginRight: 12,
-                  width: 36,
-                  height: 36,
-                  borderRadius: 12,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: rgba(colorScheme.primary, isDark ? 0.2 : 0.12),
-                }}
-              >
-                <Ionicons name={item.icon} size={18} color={colorScheme.primary} />
-              </View>
-              <View style={{ flex: 1, paddingRight: 8 }}>
-                <Text style={{ fontSize: 12.5, fontWeight: "700", color: colorScheme.onSurface }}>
-                  {item.title}
-                </Text>
-                <Text style={{ marginTop: 2, fontSize: 10.5, lineHeight: 15, color: colorScheme.onSurfaceVariant }}>
-                  {item.desc}
-                </Text>
-              </View>
-              <Switch
-                accessibilityLabel={item.title}
-                value={agent.skills[item.key]}
-                onValueChange={(v) =>
-                  updateAgent({ skills: { ...agent.skills, [item.key]: v } })
-                }
-                trackColor={switchTrack}
-              />
-            </PrismCard>
-          ))}
-        </View>
-      </Card>
-
-      {/* 4. 成绩与空课感知开关 */}
-      <Card>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-          <View style={{ flex: 1, paddingRight: 12 }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-              <Ionicons name="school-outline" size={16} color={colorScheme.primary} />
-              <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
-                允许大肥鱼参考成绩与空课
-              </Text>
-            </View>
-            <Text style={{ marginTop: 4, fontSize: subSize, lineHeight: 17, color: colorScheme.onSurfaceVariant }}>
-              开启后大肥鱼可结合成绩绩点与空课表给出复习规划建议，关闭后不再向 AI 传入成绩数据
-            </Text>
-          </View>
-          <Switch
-            accessibilityLabel="允许大肥鱼参考成绩与空课"
-            value={whaleShareGrades}
-            onValueChange={setWhaleShareGrades}
-            trackColor={switchTrack}
-          />
-        </View>
-      </Card>
-
-      {/* 5. 召唤口令 */}
-      <Card>
-        <Text style={{ fontSize: titleSize, fontWeight: "700", color: colorScheme.onSurface }}>
-          召唤口令
-        </Text>
-        <Text style={{ marginTop: 4, fontSize: subSize, color: colorScheme.onSurfaceVariant }}>
-          在普通助手对话中发送该口令可快速唤出 {persona.name}（2～12 个字）
-        </Text>
-        <View style={{ marginTop: 12, flexDirection: "row", alignItems: "center", gap: 8 }}>
-          <TextInput
-            accessibilityLabel="召唤口令"
-            value={currentPhrase}
-            onChangeText={(v) => {
-              setPhraseDraft(v);
-              setPhraseSaved(false);
-            }}
-            maxLength={12}
-            placeholder="2～12 个字"
-            placeholderTextColor={inputProps.placeholderTextColor}
-            style={[inputProps.style, { flex: 1, marginTop: 0, paddingVertical: 10 }]}
-          />
-          <PrismButton
-            label="保存"
-            variant="filled"
-            size="section"
-            onPress={() => {
-              const cleaned = currentPhrase.replace(/[\s「」"“”'']/g, "").slice(0, 12);
-              if (cleaned.length < 2) {
-                Alert.alert("口令太短", "请至少输入 2 个有效字符。");
-                return;
-              }
-              setWhalePhrase(cleaned);
-              setPhraseDraft(null);
-              setPhraseSaved(true);
-            }}
-          />
-        </View>
-        {phraseSaved ? (
-          <Text style={{ marginTop: 6, fontSize: 11, color: colorScheme.success }}>
-            已更新召唤口令为「{whalePhrase}」
-          </Text>
-        ) : null}
-      </Card>
-
-      {/* 5. 完整系统提示词只读预览 */}
+      {/* 3. 完整系统提示词只读预览 */}
       <Card>
         <Pressable
           accessibilityRole="button"
@@ -980,7 +706,6 @@ function MemoryEditor() {
   const { colorScheme } = usePrismTheme();
   const titleSize = useScaledFont(15);
   const subSize = useScaledFont(11.5);
-  const inputProps = usePrismInputStyle();
 
   const persona = useWhalePersona((s) => s.persona);
   const apiKey = useSettings((s) => s.apiKey);
@@ -1041,11 +766,7 @@ function MemoryEditor() {
     }
   };
 
-  const switchTrack = {
-    true: colorScheme.primary,
-    false: rgba(colorScheme.onSurfaceVariant, 0.35),
-  };
-  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const blockSurface = usePrismNestedFill("block");
 
   return (
     <>
@@ -1158,11 +879,10 @@ function MemoryEditor() {
               {facts.length}/{MAX_WHALE_FACTS} 事实 · {activeLoops.length} 牵挂 · {episodes.length} 回忆 · {reflections.length} 洞察
             </Text>
           </View>
-          <Switch
+          <PrismSwitch
             accessibilityLabel="自动记住长期偏好"
             value={autoMemory}
             onValueChange={setAutoMemory}
-            trackColor={switchTrack}
           />
         </View>
 
@@ -1180,11 +900,10 @@ function MemoryEditor() {
               每积累 14 轮对话静默整理一次重复事实、沉淀相处洞察与共同梗
             </Text>
           </View>
-          <Switch
+          <PrismSwitch
             accessibilityLabel="自动反思与整理记忆"
             value={autoReflect}
             onValueChange={setAutoReflect}
-            trackColor={switchTrack}
           />
         </PrismCard>
 
@@ -1307,13 +1026,12 @@ function MemoryEditor() {
                 核心事实已满额，新增高重要度自动事实会自动替换最久未用的低权重条目。
               </Text>
             ) : null}
-            <TextInput
+            <PrismTextField
               accessibilityLabel="搜索长期记忆"
               value={query}
               onChangeText={setQuery}
               placeholder="找一条记忆…"
-              placeholderTextColor={inputProps.placeholderTextColor}
-              style={inputProps.style}
+              style={{ marginTop: 8 }}
             />
             {!visibleFacts.length ? (
               <Text style={{ paddingVertical: 24, textAlign: "center", fontSize: 12, color: colorScheme.onSurfaceVariant }}>
@@ -1552,7 +1270,7 @@ function MemoryEditor() {
 function CompanionSettingsPanel() {
   const { colorScheme } = usePrismTheme();
   const [sub, setSub] = useState<"voice" | "pet">("voice");
-  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const cardSurface = usePrismNestedFill("block");
   return (
     <>
       <View
@@ -1610,14 +1328,11 @@ export function WhaleSettingsScreen() {
   const { width } = useWindowDimensions();
   const listInsets = getListInsets(width);
   const headerTitleSize = useScaledFont(22);
-  const headerSubSize = useScaledFont(11.5);
 
   const persona = useWhalePersona((s) => s.persona);
   const personaHydrated = useWhalePersona((s) => s.hydrated);
   const memoryHydrated = useWhaleMemory((s) => s.hydrated);
   const [tab, setTab] = useState<"soul" | "skills" | "memory" | "companion">("soul");
-
-  const cardSurface = resolveSurfaceColor(colorScheme, "card");
 
   return (
     <View style={{ flex: 1 }}>
@@ -1638,7 +1353,7 @@ export function WhaleSettingsScreen() {
           >
             <PrismButton
               icon="chevron-back"
-              variant="tonal"
+              variant="glass"
               size="bar"
               accessibilityLabel="返回"
               onPress={() =>
@@ -1650,65 +1365,26 @@ export function WhaleSettingsScreen() {
                 numberOfLines={1}
                 style={{ fontSize: headerTitleSize, fontWeight: "800", color: colorScheme.onSurface }}
               >
-                {persona.name} Agent
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={{ marginTop: 2, fontSize: headerSubSize, color: colorScheme.onSurfaceVariant }}
-              >
-                人设灵魂 · 官方搜索技能 · 记忆与桌宠一站调整
+                关于大肥鱼
               </Text>
             </View>
           </View>
 
-          <View
-            style={{
-              marginHorizontal: listInsets.margin,
-              marginBottom: 16,
-              flexDirection: "row",
-              borderRadius: AppCorner.md,
-              backgroundColor: cardSurface,
-              padding: 4,
-              gap: 4,
-            }}
-          >
-            <SurfaceScope level="card">
-              {(
-                [
-                  { key: "soul", label: "灵魂人设" },
-                  { key: "skills", label: "技能大脑" },
-                  { key: "memory", label: "记忆大脑" },
-                  { key: "companion", label: "声音桌宠" },
-                ] as const
-              ).map((t) => {
-                const active = tab === t.key;
-                return (
-                  <PrismCard
-                    key={t.key}
-                    radius={AppCorner.sm}
-                    isSelected={active}
-                    fillsSelection
-                    haptic
-                    accessibilityRole="tab"
-                    onPress={() => setTab(t.key)}
-                    style={{ flex: 1 }}
-                    contentStyle={{ minHeight: 42, alignItems: "center", justifyContent: "center" }}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={{
-                        fontSize: 12,
-                        fontWeight: "700",
-                        color: active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant,
-                      }}
-                    >
-                      {t.label}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
-            </SurfaceScope>
-          </View>
+          <PrismSegmentedControl
+            style={{ marginHorizontal: listInsets.margin, marginBottom: 16 }}
+            itemStyle={{ minHeight: 46 }}
+            radius={AppCorner.full}
+            shadow="dock"
+            role="tab"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { key: "soul", label: "灵魂人设" },
+              { key: "skills", label: "技能大脑" },
+              { key: "memory", label: "记忆大脑" },
+              { key: "companion", label: "声音桌宠" },
+            ]}
+          />
 
           <ScrollView
             keyboardShouldPersistTaps="handled"

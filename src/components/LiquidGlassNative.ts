@@ -8,7 +8,9 @@ export type PrismGlassPreset =
   | "lens"
   | "alert"
   | "menu"
-  | "tinted";
+  | "tinted"
+  | "card"
+  | "sheet";
 
 export type NativeGlassPreset = "legacy" | PrismGlassPreset;
 
@@ -29,6 +31,7 @@ export interface NativeLiquidGlassViewProps extends ViewProps {
   luminanceLift: number;
   // FlClash prism_ui optical props
   preset?: NativeGlassPreset;
+  refreshToken?: number;
   qualityTier?: "none" | "standard" | "ultra";
   haze?: number;
   hazeBlur?: number;
@@ -51,17 +54,43 @@ export interface NativeLiquidGlassViewProps extends ViewProps {
   glowReach?: number;
   glowWash?: number;
   lensZoom?: number;
+  lensLift?: number;
 }
 
 const MODULE_NAME = "DarkStudyLiquidGlass";
 const isAndroid = Platform.OS === "android";
 const androidSdk = isAndroid ? Number(Platform.Version) : 0;
 
-const hasNativeModule =
-  isAndroid && androidSdk >= 31 && !!requireOptionalNativeModule(MODULE_NAME);
+const nativeModule =
+  isAndroid && androidSdk >= 31
+    ? requireOptionalNativeModule<{
+        supportsDockContentLens?: () => boolean;
+        supportsThemeCrossFade?: () => boolean;
+        captureThemeCrossFade?: (maxHoldMs: number) => Promise<boolean>;
+        revealThemeCrossFade?: (durationMs: number) => Promise<boolean>;
+      }>(MODULE_NAME)
+    : null;
+const hasNativeModule = !!nativeModule;
 
 export const hasNativeLiquidGlass = hasNativeModule;
 export const hasAgslLiquidGlass = hasNativeModule && androidSdk >= 33;
+
+export function supportsNativeThemeCrossFade(): boolean {
+  try {
+    return Boolean(nativeModule?.revealThemeCrossFade && nativeModule.supportsThemeCrossFade?.());
+  } catch {
+    return false;
+  }
+}
+
+export async function captureNativeThemeCrossFade(maxHoldMs = 260): Promise<boolean> {
+  if (!nativeModule?.captureThemeCrossFade) return false;
+  try {
+    return await nativeModule.captureThemeCrossFade(maxHoldMs);
+  } catch {
+    return false;
+  }
+}
 
 export const NativeLiquidGlassView: ComponentType<NativeLiquidGlassViewProps> | null =
   hasNativeModule
@@ -76,3 +105,29 @@ export const NativeLiquidGlassTargetView: ComponentType<
       "LiquidGlassTargetView",
     )
   : null;
+
+export interface NativeDockContentLensProps extends ViewProps {
+  lensFrame?: [left: number, top: number, width: number, height: number, lift: number];
+  slotGeometry?: [
+    firstCenter: number,
+    pitch: number,
+    slotCount: number,
+    trackHeight: number,
+    bleed: number,
+  ];
+  isDark?: boolean;
+  inkColor: number;
+  dispersionEnabled: boolean;
+}
+
+export const NativeDockContentLensView = nativeModule?.supportsDockContentLens?.()
+  ? requireNativeView<NativeDockContentLensProps>(MODULE_NAME, "DockContentLensView")
+  : null;
+
+export async function revealNativeThemeCrossFade(durationMs: number): Promise<boolean> {
+  try {
+    return (await nativeModule?.revealThemeCrossFade?.(durationMs)) ?? false;
+  } catch {
+    return false;
+  }
+}

@@ -1172,7 +1172,7 @@ export function FarmPersonalChatSheet({
                     ).pose
                   : "neutral"
               }
-              size={30}
+              size={50}
               centered
             />
           }

@@ -1,7 +1,6 @@
 import { router } from "expo-router";
 import React, { Suspense, useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, FlatList, Platform, View, type ListRenderItemInfo } from "react-native";
-import Animated, { FadeInDown } from "react-native-reanimated";
+import { ActivityIndicator, FlatList, Platform, View, type ListRenderItemInfo } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Backdrop } from "@/components/Backdrop";
@@ -16,7 +15,7 @@ import {
   type SemTab,
   type SortKey,
 } from "@/components/grades/GradesHeaderSection";
-import { getDockBottomClearance, PrismCard } from "@/components/prism";
+import { getDockBottomClearance, prismAlert, PrismCard } from "@/components/prism";
 import {
   runTextImportTask,
   startMediaImport,
@@ -27,6 +26,7 @@ import { useActiveSchedule, useStore } from "@/store/useStore";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
 import type {
+  CustomGpaScaleConfig,
   GpaScaleId,
   GradeRecord,
   GradeRetakePolicy,
@@ -37,14 +37,14 @@ import type {
 import {
   calcGradeStats,
   computeGraduationProgress,
-  getGpaScaleMeta,
-  getRetakePolicyMeta,
   GRADE_SEMESTERS,
   isGradeIncluded,
   resolveEffectiveGrades,
-  resolveRetakePolicy,
+  resolveGradeGpa,
+  resolveRuleGpaScale,
   semesterLabel,
 } from "@/utils/grades";
+import { selectHaptic } from "@/utils/haptics";
 
 const LazyGradeEditorPanel = React.lazy(() =>
   import("@/components/GradeEditorPanel").then((m) => ({
@@ -84,11 +84,6 @@ const LazyGraduationProgressCard = React.lazy(() =>
 const LazyScheduleGradeImportModal = React.lazy(
   () => import("@/components/grades/ScheduleGradeImportModal"),
 );
-const LazyGpaScalePickerModal = React.lazy(() =>
-  import("@/components/grades/GradePickersModal").then((m) => ({
-    default: m.GpaScalePickerModal,
-  })),
-);
 const LazyGradeImportSheetModal = React.lazy(() =>
   import("@/components/grades/GradePickersModal").then((m) => ({
     default: m.GradeImportSheetModal,
@@ -124,12 +119,10 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   const updateGrade = useStore((s) => s.updateGrade);
   const removeGrade = useStore((s) => s.removeGrade);
   const removeGrades = useStore((s) => s.removeGrades);
-  const recalculateGradesGpa = useStore((s) => s.recalculateGradesGpa);
   const addGradeRule = useStore((s) => s.addGradeRule);
   const updateGradeRule = useStore((s) => s.updateGradeRule);
   const removeGradeRule = useStore((s) => s.removeGradeRule);
   const gpaScale = useSettings((s) => s.gpaScale);
-  const setGpaScale = useSettings((s) => s.setGpaScale);
   const graduationCreditTargets = useSettings(
     (s) => s.graduationCreditTargets,
   );
@@ -141,11 +134,11 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   const [editingGrade, setEditingGrade] = useState<GradeRecord | undefined>();
   const [ruleVisible, setRuleVisible] = useState(false);
   const [editingRule, setEditingRule] = useState<GradeRule | undefined>();
+  const [ruleDeleteMode, setRuleDeleteMode] = useState(false);
   const [yearVisible, setYearVisible] = useState(false);
   const [editingYear, setEditingYear] = useState<GradeYear | undefined>();
   const [importSheet, setImportSheet] = useState(false);
   const [pasteOpen, setPasteOpen] = useState(false);
-  const [scalePickerOpen, setScalePickerOpen] = useState(false);
   const [projectionOpen, setProjectionOpen] = useState(false);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [graduationOpen, setGraduationOpen] = useState(false);
@@ -166,7 +159,10 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
 
   const activeRule =
     gradeRules.find((r) => r.id === activeGradeRuleId) ?? gradeRules[0];
-  const scaleMeta = getGpaScaleMeta(gpaScale);
+  const resolvedScale = useMemo(
+    () => resolveRuleGpaScale(activeRule, gpaScale),
+    [activeRule, gpaScale],
+  );
 
   const currentYear = gradeYears.find((y) => y.id === yearScope);
   const semScope: SemTab = currentYear ? semTab : "all";
@@ -181,7 +177,6 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   );
 
   const yearName = (id: string) => yearNameById.get(id) ?? "未分学年";
-  const typeName = (id: string) => typeNameById.get(id) ?? "未分类";
 
   const scopedGrades = useMemo(
     () =>
@@ -194,13 +189,13 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   );
 
   const effectiveScope = useMemo(
-    () => resolveEffectiveGrades(activeRule, scopedGrades, gradeYears),
-    [activeRule, scopedGrades, gradeYears],
+    () => resolveEffectiveGrades(activeRule, scopedGrades, gradeYears, gpaScale),
+    [activeRule, scopedGrades, gradeYears, gpaScale],
   );
 
   const stats = useMemo(
-    () => calcGradeStats(activeRule, scopedGrades, gradeYears),
-    [activeRule, scopedGrades, gradeYears],
+    () => calcGradeStats(activeRule, scopedGrades, gradeYears, gpaScale),
+    [activeRule, scopedGrades, gradeYears, gpaScale],
   );
 
   const graduationSummary = useMemo(() => {
@@ -233,7 +228,8 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
         return g.credit == null || g.credit <= 0;
       }
       if (filterKey === "missingGpa") {
-        return g.gpa == null || !Number.isFinite(g.gpa);
+        const effGpa = resolveGradeGpa(g, resolvedScale.scale, resolvedScale.custom);
+        return effGpa == null || !Number.isFinite(effGpa);
       }
       if (filterKey === "excluded") {
         return (
@@ -247,14 +243,18 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     if (sortBy === "default") return filtered;
     const copy = [...filtered];
     copy.sort((a, b) => {
-      if (sortBy === "gpa") return (b.gpa ?? -1) - (a.gpa ?? -1);
+      const gpaA =
+        resolveGradeGpa(a, resolvedScale.scale, resolvedScale.custom) ?? -1;
+      const gpaB =
+        resolveGradeGpa(b, resolvedScale.scale, resolvedScale.custom) ?? -1;
+      if (sortBy === "gpa") return gpaB - gpaA;
       if (sortBy === "credit") return (b.credit ?? -1) - (a.credit ?? -1);
       const sa =
         a.scoreType === "numeric" && a.score.trim() ? Number(a.score) : -1;
       const sb =
         b.scoreType === "numeric" && b.score.trim() ? Number(b.score) : -1;
       if (sb !== sa) return sb - sa;
-      return (b.gpa ?? -1) - (a.gpa ?? -1);
+      return gpaB - gpaA;
     });
     return copy;
   }, [
@@ -264,6 +264,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     sortBy,
     activeRule,
     effectiveScope,
+    resolvedScale,
   ]);
 
   const defaultTargetYearId =
@@ -288,7 +289,10 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     setSemTab("all");
     setSelectMode(false);
     setSelectedIds([]);
-    if (id !== "all") setActiveGradeYear(id);
+    if (id !== "all") {
+      setActiveGradeYear(id);
+      setAnalyticsOpen(false);
+    }
   };
 
   const switchSem = (next: SemTab) => {
@@ -354,27 +358,24 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     if (yearScope === editingYear.id) setYearScope("all");
   };
 
-  const handleSelectScale = (next: GpaScaleId) => {
-    setScalePickerOpen(false);
-    if (next === gpaScale) return;
-    setGpaScale(next);
-    const meta = getGpaScaleMeta(next);
-    if (!grades.length) return;
-    Alert.alert(
-      `已切换为「${meta.label}」`,
-      "是否按新绩点制重新换算现有成绩的绩点？（仅重算有原始分数的课程）",
+  const handleDeleteRule = (rule: GradeRule) => {
+    if (gradeRules.length <= 1) {
+      prismAlert("至少保留一条规则", "无法删除最后一条计算规则");
+      setRuleDeleteMode(false);
+      return;
+    }
+    prismAlert(
+      "删除计算规则",
+      `确定删除规则「${rule.name}」？不会删除你的成绩数据。`,
       [
-        { text: "保持原绩点", style: "cancel" },
+        { text: "取消", style: "cancel" },
         {
-          text: "立即重算",
+          text: "删除",
+          style: "destructive",
           onPress: () => {
-            const count = recalculateGradesGpa(next);
-            Alert.alert(
-              "重算完成",
-              count > 0
-                ? `已按「${meta.label}」更新 ${count} 门课程的绩点。`
-                : "所有成绩的绩点均已与新制式一致。",
-            );
+            const nextCount = gradeRules.length - 1;
+            removeGradeRule(rule.id);
+            if (nextCount <= 1) setRuleDeleteMode(false);
           },
         },
       ],
@@ -430,7 +431,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   const toggleSelectedInclusion = () => {
     if (!activeRule || !selectedGrades.length) return;
     if (!adjustableSelected.length) {
-      Alert.alert(
+      prismAlert(
         "这些课程已按类型排除",
         "可在「编辑规则」里调整不计入的课程类型",
       );
@@ -446,7 +447,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
 
   const deleteSelected = () => {
     if (!selectedIds.length) return;
-    Alert.alert(
+    prismAlert(
       "删除所选成绩",
       `将删除 ${selectedIds.length} 门成绩，删除后不可恢复。`,
       [
@@ -468,7 +469,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     if (!currentYear || semScope === "all") return;
     const ids = scopedGrades.map((g) => g.id);
     if (!ids.length) return;
-    Alert.alert(
+    prismAlert(
       "清空本学期成绩",
       `将删除「${currentYear.name} · ${semesterLabel(semScope)}」的全部 ${ids.length} 门成绩，此操作不可恢复。`,
       [
@@ -490,6 +491,8 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     name: string;
     excludedTypes: string[];
     retakePolicy: GradeRetakePolicy;
+    gpaScale: GpaScaleId;
+    customGpaScale?: CustomGpaScaleConfig;
     clearManual: boolean;
   }) => {
     if (editingRule) {
@@ -497,6 +500,8 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
         name: data.name,
         excludedTypes: data.excludedTypes,
         retakePolicy: data.retakePolicy,
+        gpaScale: data.gpaScale,
+        customGpaScale: data.customGpaScale,
         ...(data.clearManual ? { excludedCourseIds: [] } : {}),
       });
     } else {
@@ -504,6 +509,8 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
       updateGradeRule(id, {
         excludedTypes: data.excludedTypes,
         retakePolicy: data.retakePolicy,
+        gpaScale: data.gpaScale,
+        customGpaScale: data.customGpaScale,
       });
     }
     setRuleVisible(false);
@@ -534,31 +541,6 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
       ? `${currentYear.name} · 学年总成绩`
       : `${currentYear.name} · ${semesterLabel(semScope)}`
     : "全部学年总成绩";
-  const ruleName = activeRule?.name ?? "默认规则";
-  const activeRetakePolicy = resolveRetakePolicy(activeRule?.retakePolicy);
-  const activeRetakeMeta = getRetakePolicyMeta(activeRetakePolicy);
-  const ruleHint =
-    activeRule == null
-      ? "全部课程计入"
-      : [
-          activeRule.excludedTypes.length
-            ? `已排除 ${activeRule.excludedTypes
-                .map((id) => typeName(id))
-                .join("、")}`
-            : null,
-          activeRule.excludedCourseIds.length
-            ? `手动排除 ${activeRule.excludedCourseIds.length} 门`
-            : null,
-          activeRetakePolicy !== "all"
-            ? `${activeRetakeMeta.shortLabel}${
-                stats.overriddenCount > 0
-                  ? `（覆盖 ${stats.overriddenCount} 条）`
-                  : ""
-              }`
-            : null,
-        ]
-          .filter(Boolean)
-          .join(" · ") || "全部课程计入";
 
   const overviewRows: GradeOverviewRow[] = currentYear
     ? GRADE_SEMESTERS.map((s) => ({
@@ -570,6 +552,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
             (g) => g.yearId === currentYear.id && g.semester === s.kind,
           ),
           gradeYears,
+          gpaScale,
         ),
         onPress: () => switchSem(s.kind),
       }))
@@ -580,6 +563,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
           activeRule,
           grades.filter((g) => g.yearId === y.id),
           gradeYears,
+          gpaScale,
         ),
         onPress: () => switchYear(y.id),
       }));
@@ -600,10 +584,16 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
         : semScope === "all"
           ? semesterLabel(g.semester)
           : null;
+      const displayGpa = resolveGradeGpa(
+        g,
+        resolvedScale.scale,
+        resolvedScale.custom,
+      );
 
       return (
         <GradeRowCard
           grade={g}
+          displayGpa={displayGpa}
           typeLabel={typeNameById.get(g.type) ?? "未分类"}
           termLabel={termLabel}
           included={included}
@@ -625,6 +615,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
       semScope,
       yearNameById,
       typeNameById,
+      resolvedScale,
       selectMode,
       selectedSet,
       visibleGrades.length,
@@ -634,26 +625,22 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     ],
   );
 
-  const analyticsSlot = analyticsOpen ? (
-    <Animated.View entering={FadeInDown.springify()} className="mt-3">
+  const analyticsSlot = analyticsOpen && yearScope === "all" ? (
+    <View className="mt-3">
       <Suspense fallback={<CardSuspenseFallback />}>
         <LazyGradeAnalyticsCard
           grades={grades}
           gradeYears={gradeYears}
-          gradeTypes={gradeTypes}
           rule={activeRule}
           scale={gpaScale}
           onCollapse={() => setAnalyticsOpen(false)}
         />
       </Suspense>
-    </Animated.View>
+    </View>
   ) : null;
 
   const graduationSlot = (
-    <Animated.View
-      entering={FadeInDown.delay(105).springify()}
-      className="mt-3"
-    >
+    <View className="mt-3">
       {graduationOpen ? (
         <Suspense fallback={<CardSuspenseFallback />}>
           <LazyGraduationProgressCard
@@ -670,16 +657,14 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
           onExpand={() => setGraduationOpen(true)}
         />
       )}
-    </Animated.View>
+    </View>
   );
 
   const listHeader = (
     <GradesHeaderSection
-      scaleShortLabel={scaleMeta.shortLabel}
-      scaleMaxGpa={scaleMeta.maxGpa}
+      scaleMaxGpa={resolvedScale.maxGpa}
       canGoBack={inTabBar ? false : undefined}
       onBack={() => (router.canGoBack() ? router.back() : router.replace("/"))}
-      onOpenScalePicker={() => setScalePickerOpen(true)}
       gradeYears={gradeYears}
       yearScope={yearScope}
       currentYear={currentYear}
@@ -692,15 +677,19 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
       stats={stats}
       gradeRules={gradeRules}
       activeRule={activeRule}
-      ruleName={ruleName}
-      ruleHint={ruleHint}
+      ruleDeleteMode={ruleDeleteMode}
       analyticsOpen={analyticsOpen}
       onSelectRule={setActiveGradeRule}
       onEditRule={openRuleEditor}
+      onEnterRuleDeleteMode={() => {
+        selectHaptic();
+        setRuleDeleteMode(true);
+      }}
+      onExitRuleDeleteMode={() => setRuleDeleteMode(false)}
+      onDeleteRule={handleDeleteRule}
       onOpenProjection={() => setProjectionOpen(true)}
       onOpenImportSheet={openImportSheet}
       onToggleAnalytics={() => setAnalyticsOpen((v) => !v)}
-      onOpenScheduleImport={openScheduleImport}
       analyticsSlot={analyticsSlot}
       graduationSlot={graduationSlot}
       overviewTitle={overviewTitle}
@@ -733,10 +722,11 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   );
 
   const listFooter = <View className="h-2" />;
+  const ScreenBackground = inTabBar ? View : Backdrop;
 
   return (
     <View className="flex-1">
-      <Backdrop>
+      <ScreenBackground style={{ flex: 1 }}>
         <FlatList
           data={visibleGrades}
           keyExtractor={keyExtractor}
@@ -767,7 +757,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
             onDeleteSelected={deleteSelected}
           />
         ) : null}
-      </Backdrop>
+      </ScreenBackground>
 
       {editorVisible ? (
         <Suspense fallback={null}>
@@ -776,6 +766,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
             grade={editingGrade}
             defaultYearId={defaultTargetYearId}
             defaultSemester={defaultSemester}
+            activeRule={activeRule}
             onClose={() => setEditorVisible(false)}
             onSave={submitGrade}
             onDelete={removeGrade}
@@ -804,24 +795,16 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
       {ruleVisible ? (
         <Suspense fallback={null}>
           <LazyGradeRuleEditor
+            key={editingRule?.id ?? "new-rule"}
             visible
             rule={editingRule}
             canDelete={gradeRules.length > 1}
+            fallbackScale={gpaScale}
             onClose={() => setRuleVisible(false)}
             onSave={saveRule}
             onDelete={() => {
               if (editingRule) removeGradeRule(editingRule.id);
             }}
-          />
-        </Suspense>
-      ) : null}
-
-      {scalePickerOpen ? (
-        <Suspense fallback={null}>
-          <LazyGpaScalePickerModal
-            gpaScale={gpaScale}
-            onSelect={handleSelectScale}
-            onClose={() => setScalePickerOpen(false)}
           />
         </Suspense>
       ) : null}

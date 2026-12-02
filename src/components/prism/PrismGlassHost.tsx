@@ -16,10 +16,8 @@ import {
 import { NativeLiquidGlassTargetView } from "@/components/LiquidGlassNative";
 import { GlassTargetProvider } from "@/components/prism/GlassTargetContext";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
-import { useSettings } from "@/store/useSettings";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import { resolveSurfaceColor } from "@/theme/prismTokens";
-import { renderQuality } from "@/utils/renderQuality";
 
 export interface PrismGlassHostProps {
   /** 可滚动正文内容，放于原生 BlurTarget 内供悬浮控件实时采样与折射 */
@@ -30,7 +28,7 @@ export interface PrismGlassHostProps {
   backgroundColor?: string;
   /** 透明背景模式（例如包裹透明浮层时关闭默认底色） */
   transparentBackground?: boolean;
-  /** 显式开关 BlurTarget 捕获；默认遵循 liquidGlassMode 与 renderQuality */
+  /** 显式开关 BlurTarget 捕获；默认遵循 liquidGlassMode */
   captureEnabled?: boolean;
   style?: StyleProp<ViewStyle>;
 }
@@ -48,15 +46,13 @@ export function PrismGlassHost({
   style,
 }: PrismGlassHostProps) {
   const { colorScheme, liquidGlassMode } = usePrismTheme();
-  const quality = useSettings((s) => s.renderQuality);
   const reduceTransparency = useReducedTransparency();
 
   const shouldCapture =
     Boolean(overlay) &&
     (captureEnabled ?? true) &&
     liquidGlassMode !== "none" &&
-    !reduceTransparency &&
-    renderQuality(quality).blur;
+    !reduceTransparency;
 
   const targetRef = useRef<ComponentRef<typeof View> | null>(null);
   const [targetId, setTargetId] = useState<number | undefined>(undefined);

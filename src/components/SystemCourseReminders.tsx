@@ -1,5 +1,7 @@
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { prismAlert, PrismButton, PrismCard, PrismChip, PrismRow } from "@/components/prism";
 import { useMemo, useRef, useState } from "react";
-import { Alert, Pressable, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 
 import { useForegroundClock } from "@/hooks/useForegroundClock";
 import {
@@ -34,6 +36,7 @@ function CourseSelection({
   schedule: ReturnType<typeof useActiveSchedule>;
   minutes: number;
 }) {
+  const { colorScheme } = usePrismTheme();
   const [expanded, setExpanded] = useState(false);
   const [filter, setFilter] = useState<FilterKind>("week");
   const [busy, setBusy] = useState(false);
@@ -111,7 +114,7 @@ function CourseSelection({
       messages.push(
         "日程保存在系统日历「Dark Study 课程」中，同天调课重新导入会自动原地更新；请在系统时钟核对闹钟开关。",
       );
-      Alert.alert("课程导入结果", messages.join("\n\n"));
+      prismAlert("课程导入结果", messages.join("\n\n"));
     } finally {
       lock.current = false;
       setBusy(false);
@@ -120,7 +123,7 @@ function CourseSelection({
 
   const confirmClearCalendar = () => {
     if (lock.current || !schedule) return;
-    Alert.alert(
+    prismAlert(
       "清空系统日历中的当前课表？",
       `将删除系统日历「Dark Study 课程」中由「${schedule.name}」导入的全部历史日程，不影响其他日历或系统闹钟。`,
       [
@@ -133,7 +136,7 @@ function CourseSelection({
             setBusy(true);
             void clearCourseCalendar(schedule.id)
               .then((removed) => {
-                Alert.alert(
+                prismAlert(
                   "清理完成",
                   removed > 0
                     ? `已移除 ${removed} 条旧课程日程。`
@@ -141,7 +144,7 @@ function CourseSelection({
                 );
               })
               .catch((error) => {
-                Alert.alert(
+                prismAlert(
                   "清理失败",
                   error instanceof Error ? error.message : "无法访问系统日历",
                 );
@@ -157,16 +160,19 @@ function CourseSelection({
   };
 
   return (
-    <View className="mt-4 border-t border-slate-300/25 pt-3 dark:border-white/10">
-      <Pressable disabled={busy} onPress={() => setExpanded((v) => !v)}>
-        <Text className="py-1 text-xs font-bold text-sky-600 dark:text-sky-300">
-          {expanded ? "收起手机闹钟 / 系统日历导入" : "添加到手机闹钟 / 系统日历 ▾"}
-        </Text>
-      </Pressable>
+    <View className="mt-4 border-t pt-3" style={{ borderColor: colorScheme.divider }}>
+      <PrismButton
+        label={expanded ? "收起手机闹钟 / 系统日历导入" : "添加到手机闹钟 / 系统日历"}
+        icon={expanded ? "chevron-up" : "chevron-down"}
+        disabled={busy}
+        size="section"
+        variant="text"
+        onPress={() => setExpanded((value) => !value)}
+      />
 
       {expanded ? (
         <View className="mt-2">
-          <Text className="mb-2.5 text-xs leading-4 text-slate-500 dark:text-slate-400">
+          <Text className="mb-2.5 text-xs leading-4" style={{ color: colorScheme.onSurfaceVariant }}>
             按上方提前 {minutes} 分钟设置导入。闹钟支持未来 24 小时内的课程；系统日程可导入整学期并在同天调课后原地更新。
           </Text>
 
@@ -182,26 +188,15 @@ function CourseSelection({
             ).map(([key, label]) => {
               const on = filter === key;
               return (
-                <Pressable
+                <PrismChip
                   key={key}
+                  label={label}
+                  selected={on}
                   disabled={busy}
+                  size="sm"
+                  accessibilityRole="radio"
                   onPress={() => setFilter(key)}
-                  className={`rounded-lg border px-2.5 py-1.5 ${
-                    on
-                      ? "border-sky-500/70 bg-sky-500/20"
-                      : "border-transparent bg-slate-400/10"
-                  }`}
-                >
-                  <Text
-                    className={`text-[11px] font-semibold ${
-                      on
-                        ? "text-sky-700 dark:text-sky-300"
-                        : "text-slate-600 dark:text-slate-300"
-                    }`}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
+                />
               );
             })}
           </View>
@@ -220,34 +215,29 @@ function CourseSelection({
                   .map((c) => c.id);
                 const allIn = ids.length > 0 && ids.every((id) => selectedIds.has(id));
                 return (
-                  <Pressable
+                  <PrismChip
                     key={name}
+                    label={name}
+                    selected={allIn}
+                    icon={allIn ? "checkmark" : "add"}
+                    size="sm"
+                    accessibilityRole="checkbox"
                     disabled={busy}
                     onPress={() => toggleCourseName(name)}
-                    className={`rounded-full border px-2.5 py-1 ${
-                      allIn
-                        ? "border-sky-500/70 bg-sky-500/20"
-                        : "border-slate-300/30 bg-white/25 dark:border-white/10 dark:bg-white/[0.05]"
-                    }`}
-                  >
-                    <Text
-                      className={`text-[10.5px] font-semibold ${
-                        allIn
-                          ? "text-sky-700 dark:text-sky-300"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      {allIn ? "✓ " : "+ "}
-                      {name}
-                    </Text>
-                  </Pressable>
+                  />
                 );
               })}
             </ScrollView>
           ) : null}
 
           <View className="mb-2 flex-row flex-wrap items-center gap-4">
-            <Pressable
+            <PrismButton
+              label={courses.length > 0 &&
+                courses.every((c) => selectedIds.has(c.id))
+                  ? "取消勾选当前列表"
+                  : "全选当前列表"}
+              size="section"
+              variant="text"
               disabled={busy}
               onPress={() => {
                 const visibleIds = courses.map((c) => c.id);
@@ -260,116 +250,63 @@ function CourseSelection({
                     : [...new Set([...prev, ...visibleIds])],
                 );
               }}
-            >
-              <Text className="py-1 text-xs font-semibold text-sky-600 dark:text-sky-300">
-                {courses.length > 0 &&
-                courses.every((c) => selectedIds.has(c.id))
-                  ? "取消勾选当前列表"
-                  : "全选当前列表"}
-              </Text>
-            </Pressable>
+            />
             {selected.length > 0 ? (
-              <Pressable disabled={busy} onPress={() => setSelected([])}>
-                <Text className="py-1 text-xs text-slate-500 dark:text-slate-400">
-                  清空已选
-                </Text>
-              </Pressable>
+              <PrismButton label="清空已选" size="section" variant="text" disabled={busy} onPress={() => setSelected([])} />
             ) : null}
           </View>
 
-          <Text className="mb-2 text-xs text-slate-500 dark:text-slate-400">
+          <Text className="mb-2 text-xs" style={{ color: colorScheme.onSurfaceVariant }}>
             总已选 {picked.length} / {allCourses.length} 次上课 · 可设闹钟{" "}
             {alarmCount} 次
           </Text>
 
           {!courses.length ? (
-            <Text className="py-2 text-xs text-slate-500">
+            <Text className="py-2 text-xs" style={{ color: colorScheme.onSurfaceVariant }}>
               当前筛选条件下没有待上课程
             </Text>
           ) : null}
 
           <ScrollView style={{ maxHeight: 280 }} nestedScrollEnabled>
             {courses.map((c) => (
-              <Pressable
-                key={c.id}
-                disabled={busy}
-                accessibilityRole="checkbox"
-                accessibilityState={{
-                  checked: selectedIds.has(c.id),
-                  disabled: busy,
-                }}
-                onPress={() =>
-                  setSelected((prev) =>
-                    prev.includes(c.id)
-                      ? prev.filter((id) => id !== c.id)
-                      : [...prev, c.id],
-                  )
-                }
-                className={`mb-2 rounded-xl p-3 ${
-                  selectedIds.has(c.id) ? "bg-sky-400/20" : "bg-slate-400/10"
-                }`}
-              >
-                <Text className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  {selectedIds.has(c.id) ? "☑" : "□"} {c.name}
-                </Text>
-                <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  {new Date(c.start).toLocaleDateString()} · {c.time}
-                  {c.classroom ? ` · ${c.classroom}` : ""}
-                </Text>
-                <Text className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                  {canImportAlarm(c, minutes, now.getTime())
-                    ? "可导入闹钟与日程"
-                    : "仅可导入日程"}
-                </Text>
-              </Pressable>
+              <PrismCard key={c.id} style={{ marginBottom: 8 }}>
+                <PrismRow
+                  title={c.name}
+                  subtitle={`${new Date(c.start).toLocaleDateString()} · ${c.time}${c.classroom ? ` · ${c.classroom}` : ""}\n${canImportAlarm(c, minutes, now.getTime()) ? "可导入闹钟与日程" : "仅可导入日程"}`}
+                  selected={selectedIds.has(c.id)}
+                  accessibilityRole="checkbox"
+                  disabled={busy}
+                  onPress={() =>
+                    setSelected((prev) => prev.includes(c.id) ? prev.filter((id) => id !== c.id) : [...prev, c.id])
+                  }
+                />
+              </PrismCard>
             ))}
           </ScrollView>
 
           <View className="mt-2.5 flex-row flex-wrap gap-2">
-            <Pressable
+            <PrismButton
+              label={busy ? "正在处理…" : "导入闹钟 + 日程"}
+              size="section"
+              variant="filled"
               disabled={busy || !picked.length}
               onPress={() => void run("both")}
-              className={`rounded-xl bg-sky-600 px-3.5 py-2.5 ${
-                busy || !picked.length ? "opacity-40" : ""
-              }`}
-            >
-              <Text className="text-xs font-semibold text-white">
-                {busy ? "正在处理…" : "导入闹钟 + 日程"}
-              </Text>
-            </Pressable>
-            <Pressable
+            />
+            <PrismButton
+              label={busy ? "正在处理…" : `仅闹钟（${alarmCount}）`}
+              size="section"
+              variant="filled"
               disabled={busy || !alarmCount}
               onPress={() => void run("alarm")}
-              className={`rounded-xl bg-sky-500 px-3.5 py-2.5 ${
-                busy || !alarmCount ? "opacity-40" : ""
-              }`}
-            >
-              <Text className="text-xs font-semibold text-white">
-                {busy ? "正在处理…" : `仅闹钟（${alarmCount}）`}
-              </Text>
-            </Pressable>
-            <Pressable
+            />
+            <PrismButton
+              label={busy ? "正在处理…" : `仅日程（${picked.length}）`}
+              size="section"
+              variant="filled"
               disabled={busy || !picked.length}
               onPress={() => void run("calendar")}
-              className={`rounded-xl bg-sky-500 px-3.5 py-2.5 ${
-                busy || !picked.length ? "opacity-40" : ""
-              }`}
-            >
-              <Text className="text-xs font-semibold text-white">
-                {busy ? "正在处理…" : `仅日程（${picked.length}）`}
-              </Text>
-            </Pressable>
-            <Pressable
-              disabled={busy}
-              onPress={confirmClearCalendar}
-              className={`rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 ${
-                busy ? "opacity-40" : ""
-              }`}
-            >
-              <Text className="text-xs font-semibold text-rose-600 dark:text-rose-300">
-                清空日历快照
-              </Text>
-            </Pressable>
+            />
+            <PrismButton label="清空日历快照" size="section" variant="destructive" disabled={busy} onPress={confirmClearCalendar} />
           </View>
         </View>
       ) : null}

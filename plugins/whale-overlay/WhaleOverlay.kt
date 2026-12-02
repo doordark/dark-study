@@ -415,7 +415,7 @@ private class SheetBank(
   }
 
   private fun decodeAsset(file: String, sample: Int): Bitmap? =
-    context.assets.open("whale-overlay/$file").use { stream ->
+    openWhaleOverlayAtlas(context, file).use { stream ->
       val opts = BitmapFactory.Options().apply {
         inScaled = false
         inMutable = false

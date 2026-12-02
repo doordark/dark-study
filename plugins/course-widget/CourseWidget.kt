@@ -9,7 +9,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -395,6 +398,93 @@ object CourseWidgetEngine {
     return renderWidget(context, payload, provider, width, height, now, 0)
   }
 
+  private fun safeParseColor(hex: String?, fallback: Int): Int {
+    if (hex.isNullOrBlank()) return fallback
+    return try {
+      Color.parseColor(hex)
+    } catch (_: Exception) {
+      fallback
+    }
+  }
+
+  private fun withAlpha(color: Int, alpha: Int): Int =
+    Color.argb(alpha.coerceIn(0, 255), Color.red(color), Color.green(color), Color.blue(color))
+
+  private fun normalizeSurfaceStyle(raw: String): String = when (raw) {
+    "porcelain" -> "frosted"
+    "tinted" -> "prism"
+    "prism", "glass", "frosted", "flat" -> raw
+    else -> "prism"
+  }
+
+  private fun buildThemeBgBitmap(
+    context: Context,
+    themeColors: JSONObject,
+    style: String,
+    dark: Boolean,
+  ): Bitmap {
+    val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+    val w = 360
+    val h = 240
+    val radiusPx = (24f * density).coerceAtMost(w / 4f)
+    val strokePx = (1f * density).coerceAtLeast(1f).toInt()
+
+    val bgDark = safeParseColor(themeColors.optString("bgDark"), Color.parseColor("#162030"))
+    val bgDarkEnd = safeParseColor(themeColors.optString("bgDarkEnd"), Color.parseColor("#111826"))
+    val borderDark = safeParseColor(themeColors.optString("borderDark"), Color.parseColor("#3A88B8"))
+    val bgLight = safeParseColor(themeColors.optString("bgLight"), Color.parseColor("#E3F4FF"))
+    val bgLightEnd = safeParseColor(themeColors.optString("bgLightEnd"), Color.parseColor("#CDEAFE"))
+    val borderLight = safeParseColor(themeColors.optString("borderLight"), Color.parseColor("#93D2F7"))
+    val porcelainDark = safeParseColor(themeColors.optString("porcelainDark"), bgDark)
+    val porcelainLight = safeParseColor(themeColors.optString("porcelainLight"), bgLight)
+    val porcelainLightEnd = safeParseColor(themeColors.optString("porcelainLightEnd"), bgLightEnd)
+
+    val (startColor, endColor, strokeColor) = when (style) {
+      "prism" -> if (dark) {
+        Triple(withAlpha(porcelainDark, 0xB8), withAlpha(bgDark, 0xC7), Color.parseColor("#3DFFFFFF"))
+      } else {
+        Triple(Color.parseColor("#ADFFFFFF"), withAlpha(porcelainLight, 0xBD), Color.parseColor("#E0FFFFFF"))
+      }
+      "glass" -> if (dark) {
+        Triple(withAlpha(bgDark, 0xAD), withAlpha(bgDarkEnd, 0xC7), withAlpha(borderDark, 0xB8))
+      } else {
+        Triple(withAlpha(bgLight, 0xC2), withAlpha(bgLightEnd, 0xD1), Color.parseColor("#EBFFFFFF"))
+      }
+      "frosted" -> if (dark) {
+        Triple(withAlpha(porcelainDark, 0xEB), withAlpha(bgDark, 0xF0), withAlpha(borderDark, 0x7A))
+      } else {
+        Triple(withAlpha(porcelainLight, 0xEB), withAlpha(porcelainLightEnd, 0xF0), withAlpha(borderLight, 0x9E))
+      }
+      else -> if (dark) {
+        Triple(bgDark, bgDarkEnd, borderDark)
+      } else {
+        Triple(bgLight, bgLightEnd, borderLight)
+      }
+    }
+
+    val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val base = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(startColor, endColor)).apply {
+      shape = GradientDrawable.RECTANGLE
+      cornerRadius = radiusPx
+      setStroke(strokePx, strokeColor)
+      setBounds(0, 0, w, h)
+    }
+    base.draw(canvas)
+
+    if (style == "glass") {
+      val sheenStart = Color.parseColor(if (dark) "#29FFFFFF" else "#85FFFFFF")
+      val sheenEnd = Color.parseColor(if (dark) "#0AFFFFFF" else "#22FFFFFF")
+      GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(sheenStart, sheenEnd)).apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = radiusPx
+        setStroke(strokePx, strokeColor)
+        setBounds(0, 0, w, h)
+      }.draw(canvas)
+    }
+    return bmp
+  }
+
   private fun renderWidget(
     context: Context,
     payload: JSONObject,
@@ -413,14 +503,21 @@ object CourseWidgetEngine {
       "dark" -> true
       else -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
     }
-    val accent = payload.optString("accent", "default").takeIf { Regex("[a-z]+").matches(it) } ?: "default"
-    val surfaceStyle = payload.optString("style", "frosted").takeIf { it in setOf("frosted", "porcelain", "tinted") } ?: "frosted"
+    val accent = payload.optString("accent", "theme").takeIf { Regex("[a-z]+").matches(it) } ?: "default"
+    val surfaceStyle = normalizeSurfaceStyle(payload.optString("style", "prism"))
     val displayMode = payload.optString("mode", "upcoming").takeIf { it in setOf("upcoming", "today", "week") } ?: "upcoming"
     val mode = if (dark) "dark" else "light"
     val ink = Color.parseColor(if (dark) "#F8FAFC" else "#172033")
     val muted = Color.parseColor(if (dark) "#9EB0C9" else "#64748B")
     val kaomojiColor = Color.parseColor(if (dark) "#94A3B8" else "#7B879B")
-    val brand = colorResource(context, "course_widget_brand_${accent}_$mode", Color.parseColor(if (dark) "#7DD3FC" else "#0284C7"))
+    val themeColors = payload.optJSONObject("themeColors")
+    val useDynamicTheme = accent == "theme" && themeColors != null
+    val brandFallback = Color.parseColor(if (dark) "#7DD3FC" else "#0284C7")
+    val brand = if (useDynamicTheme) {
+      safeParseColor(themeColors?.optString(if (dark) "brandDark" else "brandLight"), brandFallback)
+    } else {
+      colorResource(context, "course_widget_brand_${accent}_$mode", brandFallback)
+    }
     val background = drawableResource(
       context,
       "course_widget_bg_${accent}_${surfaceStyle}_$mode",
@@ -431,7 +528,14 @@ object CourseWidgetEngine {
     val (metaDate, metaWeekday) = dateAndWeekText(schedule, now, !compact)
 
     val view = RemoteViews(context.packageName, R.layout.course_widget)
-    view.setInt(android.R.id.background, "setBackgroundResource", background)
+    if (useDynamicTheme && themeColors != null) {
+      view.setInt(android.R.id.background, "setBackgroundResource", android.R.color.transparent)
+      view.setViewVisibility(R.id.widget_dynamic_bg, View.VISIBLE)
+      view.setImageViewBitmap(R.id.widget_dynamic_bg, buildThemeBgBitmap(context, themeColors, surfaceStyle, dark))
+    } else {
+      view.setViewVisibility(R.id.widget_dynamic_bg, View.GONE)
+      view.setInt(android.R.id.background, "setBackgroundResource", background)
+    }
     view.setTextColor(R.id.widget_title, ink)
     view.setTextColor(R.id.widget_meta, muted)
     view.setTextColor(R.id.widget_weekday, brand)

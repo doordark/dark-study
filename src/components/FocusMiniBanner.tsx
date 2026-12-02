@@ -1,6 +1,8 @@
+import { useFocusEffect } from "expo-router";
+import { useAnimationActive } from "@/hooks/useAnimationActive";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Pressable, Text, View } from "react-native";
+import React, { useCallback, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
 import Animated, { FadeIn, FadeOut, useReducedMotion } from "react-native-reanimated";
 
 import { GlassContainer } from "@/components/GlassContainer";
@@ -53,6 +55,7 @@ export function FocusMiniBanner({
   );
 
   const reducedMotion = useReducedMotion();
+  const foreground = useAnimationActive();
   const [clockNow, setClockNow] = useState<number>(() => Date.now());
   const ambientIdxRef = useRef(0);
 
@@ -107,8 +110,8 @@ export function FocusMiniBanner({
     onSessionFinished?.(result);
   }, [completeActiveFocusSession, onSessionFinished]);
 
-  useEffect(() => {
-    if (!activeId) return;
+  useFocusEffect(useCallback(() => {
+    if (!foreground || !activeId) return;
     const syncOnce = () => {
       const now = Date.now();
       setClockNow(now);
@@ -119,19 +122,15 @@ export function FocusMiniBanner({
     };
     const initTimer = setTimeout(syncOnce, 0);
     const interval = isRunning ? setInterval(syncOnce, 500) : null;
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") syncOnce();
-    });
     return () => {
       clearTimeout(initTimer);
       if (interval) clearInterval(interval);
-      sub.remove();
     };
-  }, [activeId, handleNaturalFinish, isRunning, tickOrSyncFocusSession]);
+  }, [activeId, foreground, handleNaturalFinish, isRunning, tickOrSyncFocusSession]));
 
   // 弹窗关闭后，若开启轻音伴读仍在前台轻柔提示，停止/卸载即清理
-  useEffect(() => {
-    if (!isRunning || !ambientOn) return;
+  useFocusEffect(useCallback(() => {
+    if (!foreground || !isRunning || !ambientOn) return;
     const timer = setInterval(() => {
       const note =
         AMBIENT_CHIME_NOTES[ambientIdxRef.current % AMBIENT_CHIME_NOTES.length];
@@ -143,7 +142,7 @@ export function FocusMiniBanner({
       });
     }, AMBIENT_CHIME_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [ambientOn, isRunning]);
+  }, [ambientOn, foreground, isRunning]));
 
   if (!activeFocusSession) return null;
 

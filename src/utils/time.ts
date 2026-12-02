@@ -74,6 +74,11 @@ export function mondayOf(date: Date): Date {
   return addDays(d, -offset);
 }
 
+export function semesterEndForWeeks(startDate: string, weeks: number): string {
+  const count = Math.max(1, Math.min(30, Math.round(weeks)));
+  return toIsoDate(addDays(mondayOf(parseIsoDate(startDate)), count * 7 - 1));
+}
+
 /** 由开学/放假日期推导总周数（放假日所在周算最后一周，UTC 午夜计算避免夏令时偏差） */
 export function weeksFromDates(startDate: string, endDate: string): number {
   const s = parseIsoDate(startDate);
@@ -373,21 +378,21 @@ export function findConflicts(
     weekIndex == null
       ? courses
       : courses.filter((c) => c.weeks.includes(weekIndex));
-  const entries = list.map((course) => ({
-    weeks: new Set(course.weeks),
-    time: periods ? getCourseTime(periods, course.startPeriod, course.endPeriod, course) : undefined,
-  }));
+  const weeksByCourse = weekIndex == null ? list.map((course) => new Set(course.weeks)) : null;
+  const times = periods
+    ? list.map((course) => getCourseTime(periods, course.startPeriod, course.endPeriod, course))
+    : null;
   for (let i = 0; i < list.length; i++) {
     for (let j = i + 1; j < list.length; j++) {
       const a = list[i];
       const b = list[j];
       if (a.weekday !== b.weekday) continue;
-      const at = entries[i].time;
-      const bt = entries[j].time;
+      const at = times?.[i];
+      const bt = times?.[j];
       if (at && bt) {
         if (at.startMinutes >= bt.endMinutes || at.endMinutes <= bt.startMinutes) continue;
       } else if (a.startPeriod > b.endPeriod || a.endPeriod < b.startPeriod) continue;
-      if (!a.weeks.some((w) => entries[j].weeks.has(w))) continue;
+      if (weeksByCourse && !a.weeks.some((w) => weeksByCourse[j].has(w))) continue;
       addConflict(a.id, b.name);
       addConflict(b.id, a.name);
     }

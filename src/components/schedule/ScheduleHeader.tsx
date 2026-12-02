@@ -9,6 +9,7 @@ import {
   useWindowDimensions,
   type ScrollViewInstance,
 } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
   FadeIn,
   FadeOut,
@@ -16,8 +17,9 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { FocusMiniBanner } from "@/components/FocusMiniBanner";
-import { GlassContainer } from "@/components/GlassContainer";
 import { PrismCard } from "@/components/prism";
+import { PrismPill } from "@/components/prism/PrismPill";
+import { PrismSelectionTrack } from "@/components/prism/PrismSelectionTrack";
 import {
   undoSchedulePreview,
   useLastScheduleChange,
@@ -30,7 +32,7 @@ import {
 } from "@/store/useStudyProgress";
 import { rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
 import type { Course, Schedule } from "@/types";
 import {
   TASK_TYPES,
@@ -41,6 +43,11 @@ import { selectHaptic } from "@/utils/haptics";
 import { courseIdentityKey } from "@/utils/studyProgress";
 
 export type ScheduleViewMode = "day" | "week";
+
+const SCHEDULE_MODES = ["day", "week"] as const;
+const WEEK_ITEM_WIDTH = 34;
+const WEEK_ITEM_GAP = 6;
+const WEEK_TRACK_PADDING = 6;
 
 export interface HolidayUndoNotice {
   scheduleId: string;
@@ -184,8 +191,7 @@ const ScheduleFocusBanners = React.memo(function ScheduleFocusBanners({
     tab: "focus" | "attendance",
   ) => void;
 }) {
-  const { colorScheme, liquidGlassMode } = usePrismTheme();
-  const useGlassSurface = liquidGlassMode !== "none";
+  const { colorScheme } = usePrismTheme();
   const activeFocusSession = useStudyProgress((s) => s.activeFocusSession);
   const [focusDoneNotice, setFocusDoneNotice] =
     useState<FocusSessionCompletion | null>(null);
@@ -253,13 +259,7 @@ const ScheduleFocusBanners = React.memo(function ScheduleFocusBanners({
 
       {focusDoneNotice && !activeFocusSession && !studyModalOpen ? (
         <View style={styles.bannerSlot}>
-          {useGlassSurface ? (
-            <GlassContainer radius={16} intensity={40} borderOpacity={0.25}>
-              {doneInner}
-            </GlassContainer>
-          ) : (
-            <PrismCard radius={AppCorner.md}>{doneInner}</PrismCard>
-          )}
+          <PrismCard radius={AppCorner.md}>{doneInner}</PrismCard>
         </View>
       ) : null}
     </>
@@ -297,15 +297,18 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
   onOpenStudyModal,
 }: ScheduleHeaderProps) {
   const { colorScheme, liquidGlassMode } = usePrismTheme();
-  const useGlassSurface = liquidGlassMode !== "none";
   const reducedMotion = useReducedMotion();
-  const { width: winW } = useWindowDimensions();
+  const allowControlFade = !reducedMotion && liquidGlassMode === "none";
+  const { width: winW, fontScale } = useWindowDimensions();
   const weekScrollRef = useRef<ScrollViewInstance>(null);
+  const weekScrollGesture = useMemo(() => Gesture.Native(), []);
   const [taskBannerCollapsed, setTaskBannerCollapsed] = useState(false);
   const courseTasks = useStore((s) => s.courseTasks);
 
-  const weekTitleSize = useScaledFont(24);
-  const dateSubSize = useScaledFont(12);
+  const weekTitleSize = useScaledFont(22);
+  const dateSubSize = useScaledFont(11.5);
+  // With large text, place the controls on their own line for both date states.
+  const stackedHeader = winW < 356 + Math.max(0, weekTitleSize * fontScale / 22 - 1) * 180;
 
   const upcomingTasks = useMemo(
     () => getUpcomingTasks(courseTasks, nowMs, 5),
@@ -314,9 +317,9 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
 
   /** 横向周次条自动滚到当前选中周居中 */
   useEffect(() => {
-    // 每颗周次胶囊 34px + 6px 间距 = 40px，容器左右外边距各 16px，内部左右内边距各 6px
     const viewportW = Math.max(0, winW - 32);
-    const x = Math.max(0, (activeWeek - 1) * 40 + 23 - viewportW / 2);
+    const center = (activeWeek - 1) * (WEEK_ITEM_WIDTH + WEEK_ITEM_GAP) + WEEK_TRACK_PADDING + WEEK_ITEM_WIDTH / 2;
+    const x = Math.max(0, center - viewportW / 2);
     const id = setTimeout(() => {
       weekScrollRef.current?.scrollTo({ x, animated: !reducedMotion });
     }, 40);
@@ -326,60 +329,38 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
   const topTask = upcomingTasks.length > 0 ? upcomingTasks[0] : null;
   const topCountdown = topTask ? formatTaskCountdown(topTask.dueAt, nowMs) : null;
 
-  const cardSurface = resolveSurfaceColor(colorScheme, "card");
-  const pillSurfaceStyle = useGlassSurface
-    ? {
-        borderWidth: 1,
-        borderColor: isDark
-          ? "rgba(255,255,255,0.12)"
-          : "rgba(255,255,255,0.45)",
-        backgroundColor: isDark
-          ? "rgba(255,255,255,0.07)"
-          : "rgba(255,255,255,0.52)",
-      }
-    : {
-        backgroundColor: cardSurface,
-      };
-
   const viewSwitcherContent = (
-    <View style={styles.switcherRow}>
-      {(
-        [
-          ["day", "today"],
-          ["week", "grid"],
-        ] as const
-      ).map(([key, icon]) => {
-        const active = mode === key;
-        return (
-          <Pressable
-            key={key}
-            onPress={() => onChangeMode(key)}
-            onLongPress={onAfterHoursPermission}
-            delayLongPress={1400}
-            accessibilityRole="button"
-            accessibilityLabel={key === "day" ? "日视图" : "周视图"}
-            style={[
-              styles.switcherBtn,
-              active ? { backgroundColor: colorScheme.primary } : null,
-            ]}
-          >
+    <PrismPill style={styles.switcherPill}>
+      <PrismSelectionTrack
+        selectedIndex={mode === "day" ? 0 : 1}
+        itemWidth={30}
+        insetX={4.5}
+        insetY={4.5}
+        radius={AppCorner.full}
+        style={styles.switcherRow}
+        draggable
+        onSelect={(index) => onChangeMode(SCHEDULE_MODES[index])}
+        options={SCHEDULE_MODES.map((key) => ({
+          label: key === "day" ? "日视图" : "周视图",
+          onLongPress: onAfterHoursPermission,
+          delayLongPress: 1400,
+          content: (
             <Ionicons
-              name={icon}
+              name={key === "day" ? "today" : "grid"}
               size={14}
-              color={
-                active ? colorScheme.onPrimary : colorScheme.onSurfaceVariant
-              }
+              color={mode === key ? colorScheme.primary : colorScheme.onSurfaceVariant}
             />
-          </Pressable>
-        );
-      })}
-    </View>
+          ),
+        }))}
+      />
+    </PrismPill>
   );
 
   const clockContent = (
-    <Pressable
+    <PrismPill
       onPress={onClockTap}
-      style={[
+      accessibilityLabel={clockText}
+      contentStyle={[
         styles.clockBtn,
         secretCharge > 0
           ? {
@@ -428,62 +409,46 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
           ))}
         </View>
       ) : null}
-    </Pressable>
+    </PrismPill>
   );
 
   const weekBarContent = (
-    <ScrollView
-      ref={weekScrollRef}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      style={{ flexGrow: 0 }}
-      contentContainerStyle={styles.weekScrollContent}
-    >
-      {Array.from({ length: totalWeeks }, (_, i) => i + 1).map((w) => {
-        const isNow = currentRealWeek !== null && w === currentRealWeek;
-        const isSel = w === activeWeek;
-        return (
-          <Pressable
-            key={w}
-            onPress={() => onSelectWeek(w)}
-            accessibilityRole="button"
-            accessibilityLabel={`第 ${w} 周`}
-            accessibilityState={{ selected: isSel }}
-          >
-            <View
-              style={[
-                styles.weekChip,
-                isSel
-                  ? { backgroundColor: colorScheme.primary }
-                  : isNow
-                    ? {
-                        backgroundColor: rgba(
-                          colorScheme.primary,
-                          isDark ? 0.2 : 0.12,
-                        ),
-                      }
-                    : null,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.weekChipText,
-                  {
-                    color: isSel
-                      ? colorScheme.onPrimary
-                      : isNow
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                  },
-                ]}
-              >
-                {w}
-              </Text>
-            </View>
-          </Pressable>
-        );
-      })}
-    </ScrollView>
+    <GestureDetector gesture={weekScrollGesture}>
+      <ScrollView
+        ref={weekScrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.weekScroll}
+        contentContainerStyle={styles.weekScrollContent}
+      >
+        <PrismSelectionTrack
+          selectedIndex={activeWeek - 1}
+          markedIndex={currentRealWeek == null ? undefined : currentRealWeek - 1}
+          itemWidth={WEEK_ITEM_WIDTH}
+          gap={WEEK_ITEM_GAP}
+          insetX={1}
+          style={styles.weekTrack}
+          draggable
+          scrollGesture={weekScrollGesture}
+          onSelect={(index) => onSelectWeek(index + 1)}
+          options={Array.from({ length: totalWeeks }, (_, index) => {
+            const week = index + 1;
+            return {
+              label: `第 ${week} 周`,
+              content: (
+                <Text style={[styles.weekChipText, {
+                  color: week === activeWeek || week === currentRealWeek
+                    ? colorScheme.primary
+                    : colorScheme.onSurfaceVariant,
+                }]}>
+                  {week}
+                </Text>
+              ),
+            };
+          })}
+        />
+      </ScrollView>
+    </GestureDetector>
   );
 
   const taskBannerContent =
@@ -689,119 +654,72 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
           </View>
         </View>
 
-        <View style={styles.titleRow}>
-          <View style={styles.titleCol}>
-            <Pressable
-              onLongPress={onWeekTitleLongPress}
-              delayLongPress={800}
-              style={{ width: "100%" }}
+        <View style={[styles.titleRow, stackedHeader && styles.stackedTitleRow]}>
+          <Pressable
+            onLongPress={onWeekTitleLongPress}
+            delayLongPress={800}
+            style={[styles.weekDateRow, stackedHeader && styles.stackedWeekDateRow]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.weekTitle,
+                { fontSize: weekTitleSize, color: colorScheme.onSurface },
+              ]}
             >
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.85}
-                style={[
-                  styles.weekTitle,
-                  { fontSize: weekTitleSize, color: colorScheme.onSurface },
-                ]}
-              >
-                第 {activeWeek} 周
-              </Text>
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.85}
-                style={[
-                  styles.dateSub,
-                  {
-                    fontSize: dateSubSize,
-                    color: colorScheme.onSurfaceVariant,
-                  },
-                ]}
-              >
-                {viewDateLabel} {viewWeekdayLabel}
-              </Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.rightControls}>
-            {/* 偏离今天/本周时出现「回今天」一键复位胶囊 */}
-            {showBackToToday ? (
-              <Animated.View
-                entering={reducedMotion ? undefined : FadeIn.duration(160)}
-                exiting={reducedMotion ? undefined : FadeOut.duration(140)}
-              >
-                <Pressable
-                  onPress={onJumpToToday}
-                  accessibilityRole="button"
-                  accessibilityLabel="回到今天"
-                  style={[
-                    styles.todayPill,
-                    {
-                      backgroundColor: rgba(
-                        colorScheme.primary,
-                        isDark ? 0.22 : 0.14,
-                      ),
-                    },
-                  ]}
+              第 {activeWeek} 周
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.dateSub,
+                {
+                  fontSize: dateSubSize,
+                  color: colorScheme.onSurfaceVariant,
+                },
+              ]}
+            >
+              {viewDateLabel} {viewWeekdayLabel}
+            </Text>
+          </Pressable>
+          <View style={[styles.rightControls, stackedHeader && styles.stackedRightControls]}>
+            <View style={styles.todaySlot}>
+              {showBackToToday ? (
+                <Animated.View
+                  entering={allowControlFade ? FadeIn.duration(160) : undefined}
+                  exiting={allowControlFade ? FadeOut.duration(140) : undefined}
                 >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.todayPillText,
-                      { color: colorScheme.primary },
-                    ]}
+                  <PrismPill
+                    onPress={onJumpToToday}
+                    accessibilityLabel="回到今天"
+                    contentStyle={styles.todayPill}
                   >
-                    今
-                  </Text>
-                </Pressable>
-              </Animated.View>
-            ) : null}
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.todayPillText,
+                        { color: colorScheme.primary },
+                      ]}
+                    >
+                      今
+                    </Text>
+                  </PrismPill>
+                </Animated.View>
+              ) : null}
+            </View>
 
             {/* 视图切换 */}
-            {useGlassSurface ? (
-              <GlassContainer
-                radius={14}
-                intensity={42}
-                borderOpacity={0.2}
-                style={{ height: 32, justifyContent: "center" }}
-              >
-                {viewSwitcherContent}
-              </GlassContainer>
-            ) : (
-              <PrismCard radius={14} style={{ height: 32 }}>
-                {viewSwitcherContent}
-              </PrismCard>
-            )}
+            {viewSwitcherContent}
 
             {/* 时钟 */}
-            {useGlassSurface ? (
-              <GlassContainer
-                radius={14}
-                intensity={42}
-                borderOpacity={0.2 + secretCharge * 0.045}
-                style={{ height: 32, justifyContent: "center" }}
-              >
-                {clockContent}
-              </GlassContainer>
-            ) : (
-              <PrismCard radius={14} style={{ height: 32 }}>
-                {clockContent}
-              </PrismCard>
-            )}
+            {clockContent}
           </View>
         </View>
       </View>
 
       {/* ---------- 周次横向选择（自动滚至当前周居中） ---------- */}
       <View style={styles.weekBarOuter}>
-        {useGlassSurface ? (
-          <GlassContainer radius={16} intensity={40} borderOpacity={0.2}>
-            {weekBarContent}
-          </GlassContainer>
-        ) : (
-          <PrismCard radius={AppCorner.md}>{weekBarContent}</PrismCard>
-        )}
+        <PrismPill>{weekBarContent}</PrismPill>
       </View>
 
       {/* ---------- 番茄专注 / 短休迷你悬浮条（关闭学习弹窗后仍持续计时） ---------- */}
@@ -816,12 +734,15 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
       {topTask && topCountdown ? (
         <View style={styles.bannerSlot}>
           {taskBannerCollapsed ? (
-            <Pressable
+            <PrismCard
+              radius={17}
               onPress={() => {
                 selectHaptic();
                 setTaskBannerCollapsed(false);
               }}
-              style={[styles.quickToolPill, pillSurfaceStyle]}
+              style={styles.quickToolCard}
+              contentStyle={styles.quickToolPill}
+              accessibilityRole="button"
             >
               <Ionicons
                 name="alarm-outline"
@@ -842,11 +763,7 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
                 color={colorScheme.onSurfaceVariant}
                 style={{ marginLeft: 4 }}
               />
-            </Pressable>
-          ) : useGlassSurface ? (
-            <GlassContainer radius={16} intensity={40} borderOpacity={0.22}>
-              {taskBannerContent}
-            </GlassContainer>
+            </PrismCard>
           ) : (
             <PrismCard radius={AppCorner.md}>{taskBannerContent}</PrismCard>
           )}
@@ -945,7 +862,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   semesterBadge: {
-    flexShrink: 0,
+    flexShrink: 1,
     borderRadius: AppCorner.full,
     paddingHorizontal: 8,
     paddingVertical: 2,
@@ -958,62 +875,67 @@ const styles = StyleSheet.create({
     marginTop: 2,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    columnGap: 8,
+    gap: 6,
+    minHeight: 32,
   },
-  titleCol: {
+  stackedTitleRow: {
+    flexDirection: "column",
+    alignItems: "stretch",
+  },
+  weekDateRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
     flex: 1,
     minWidth: 0,
+    gap: 5,
+  },
+  stackedWeekDateRow: {
+    flex: 0,
   },
   weekTitle: {
+    flexShrink: 0,
     fontWeight: "800",
-    lineHeight: 29,
   },
   dateSub: {
-    marginTop: 2,
+    flexShrink: 1,
     fontWeight: "500",
-    lineHeight: 16,
   },
   rightControls: {
     flexShrink: 0,
     flexDirection: "row",
     alignItems: "center",
-    columnGap: 6,
+    columnGap: 4,
+  },
+  stackedRightControls: {
+    alignSelf: "flex-end",
+  },
+  todaySlot: {
+    width: 28,
+    minHeight: 32,
   },
   todayPill: {
-    height: 32,
-    minWidth: 32,
+    minHeight: 32,
+    width: 28,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 14,
-    paddingHorizontal: 10,
   },
   todayPillText: {
     fontSize: 11.5,
     fontWeight: "700",
   },
+  switcherPill: { paddingHorizontal: 2 },
   switcherRow: {
     height: 32,
-    flexDirection: "row",
-    alignItems: "center",
-    padding: 2,
-  },
-  switcherBtn: {
-    height: "100%",
-    width: 32,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 11,
   },
   clockBtn: {
-    height: 32,
+    minHeight: 32,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
   },
   clockText: {
-    marginLeft: 4,
+    marginLeft: 3,
     fontSize: 11.5,
     fontWeight: "600",
     fontVariant: ["tabular-nums"],
@@ -1037,24 +959,16 @@ const styles = StyleSheet.create({
     flexShrink: 0,
     paddingHorizontal: 16,
   },
-  weekScrollContent: {
-    paddingHorizontal: 6,
-    paddingVertical: 5,
-    gap: 6,
-    alignItems: "center",
-  },
-  weekChip: {
-    height: 28,
-    minWidth: 34,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 10,
-    paddingHorizontal: 6,
-  },
+  weekScroll: { flexGrow: 0, borderRadius: AppCorner.full, overflow: "hidden" },
+  weekScrollContent: { paddingHorizontal: WEEK_TRACK_PADDING, paddingVertical: 3 },
+  weekTrack: { height: 32 },
   weekChipText: {
     fontSize: 12,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
+  },
+  quickToolCard: {
+    alignSelf: "flex-start",
   },
   quickToolPill: {
     height: 34,

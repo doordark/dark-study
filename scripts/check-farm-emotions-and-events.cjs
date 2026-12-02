@@ -65,11 +65,14 @@ const bridged = emotion.whaleEmotionToFarmEmotion(
 assert.equal(emotion.describeFarmEmotion(bridged).pose, 'happy');
 
 // Memory persistence preserves 4D numerical emotion
-const mems = memory.restoreFarmMemories({
+const persistedMoods = {
   gu: { affinity: 40, turns: [], emotion: { joy: 88, energy: 77, calm: 90, social: 80, reason: '收到花束', updatedAt: now } },
-});
+};
+const mems = memory.restoreFarmMemories(persistedMoods, now);
 assert.equal(mems.gu.emotion.joy, 88);
 assert.equal(mems.gu.emotion.reason, '收到花束');
+const afterOffline = memory.restoreFarmMemories(persistedMoods, now + 24 * 3_600_000);
+assert.ok(afterOffline.gu.emotion.joy < 88, 'restoring after time away still decays saved emotions');
 
 // 1b. Validate unified 4-archetype social reaction impacts across residents, vendors & AI visitors
 for (const actorId of ['door', 'gu', 'xiaoba', 'yujie', 'weigang', 'chicken', 'smith', 'farmer', 'chemist', 'traveler', 'huboqi', 'xushuiyin', 'huangbingqi', 'dafeiyu', 'claude', 'gpt', 'gemini']) {
@@ -86,11 +89,11 @@ assert.equal(memory.localSocialReaction('door有几个儿子？'), 'neutral');
 
 // Fiery Yujie plunges into angry pose immediately without silent stonewalling; Stonewall Xiaoba enters refusal immediately on insult
 const yujieHit = emotion.evaluateNpcSocialImpact({ actorId: 'yujie', current: emotion.createInitialFarmEmotion('yujie', now), reaction: 'insult', interested: false, now });
-assert.equal(emotion.describeFarmEmotion(yujieHit.nextEmotion).pose, 'angry');
+assert.equal(emotion.describeFarmEmotion(yujieHit.nextEmotion, now).pose, 'angry');
 assert.equal(yujieHit.enteredRefusal, false, 'fiery Yujie stays vocal to clap back');
 const xiaobaHit = emotion.evaluateNpcSocialImpact({ actorId: 'xiaoba', current: emotion.createInitialFarmEmotion('xiaoba', now), reaction: 'insult', interested: false, now });
 assert.equal(xiaobaHit.enteredRefusal, true, 'stonewall Xiaoba enters refusal on insult');
-assert.equal(emotion.describeFarmEmotion(xiaobaHit.nextEmotion).id, 'refusing');
+assert.equal(emotion.describeFarmEmotion(xiaobaHit.nextEmotion, now).id, 'refusing');
 const xiaobaHealed = emotion.evaluateNpcSocialImpact({ actorId: 'xiaoba', current: xiaobaHit.nextEmotion, reaction: 'apology', interested: false, now: now + 5000 });
 assert.equal(xiaobaHealed.brokeIce, true);
 assert.equal(emotion.isNpcRefusingChat(xiaobaHealed.nextEmotion, now + 5000), false);

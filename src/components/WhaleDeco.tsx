@@ -17,7 +17,7 @@ import Animated, {
 import { BACKGROUND_PRESETS, resolveTint } from "@/constants/backgrounds";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { useSettings } from "@/store/useSettings";
-import { renderQuality } from "@/utils/renderQuality";
+import { appRenderQuality } from "@/utils/renderQuality";
 
 /** 角色立绘来自作者三视图；星光/泡泡等贴图来自 OpenMoji（CC BY-SA 4.0） */
 const CHIBI_HAPPY = require("../../assets/character/chibi-happy.png");
@@ -198,9 +198,9 @@ export function WhaleDeco({ active = true }: { active?: boolean }) {
   const focused = useIsFocused();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
-  const quality = useSettings((s) => s.renderQuality);
+  const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const backgroundTint = useSettings((s) => s.backgroundTint);
-  const count = renderQuality(quality).particles;
+  const count = appRenderQuality(liquidGlassMode).particles;
   if (!count) return null;
 
   const preset = BACKGROUND_PRESETS[resolveTint(backgroundTint)];

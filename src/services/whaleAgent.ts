@@ -1,3 +1,4 @@
+import { resolveAiRuntimeConfig } from "@/constants/aiProviders";
 import {
   chatAgentTurn,
   DeepSeekError,
@@ -9,9 +10,14 @@ import {
 import { createWhaleContext, type WhaleLiveStudySnapshot } from "@/services/whaleContext";
 import { maybeScheduleWhaleReflection } from "@/services/whaleReflection";
 import { readWebPage, searchWeb } from "@/services/whaleTools";
+import { useSettings } from "@/store/useSettings";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import type { AssistantAction, ChatSource, Schedule } from "@/types";
 import { sanitizeAddTaskAction } from "@/utils/studyCopilot";
+import {
+  describeCurrentAppearanceSettings,
+  sanitizeWhaleThemePatch,
+} from "@/utils/whaleThemeControl";
 import {
   resolveWhaleSticker,
   WHALE_EXPRESSION_INSTRUCTIONS,
@@ -45,6 +51,22 @@ export interface WhaleAgentRunResult {
 }
 
 const MAX_AGENT_STEPS = 4;
+
+/** 安全读取当前 AI 服务商是否支持 DeepSeek 官方内置工具 */
+function readSupportsDeepSeekServerToolsSafe(): boolean {
+  try {
+    const s = useSettings?.getState?.();
+    if (!s) return true;
+    return resolveAiRuntimeConfig({
+      aiProvider: s.aiProvider,
+      aiBaseUrl: s.aiBaseUrl,
+      aiTextModel: s.aiTextModel,
+      aiVisionModel: s.aiVisionModel,
+    }).supportsServerTools;
+  } catch {
+    return true;
+  }
+}
 
 /** 按用户思考策略和问题复杂度决定本轮是否开启 DeepSeek 深度思考 */
 export function shouldUseWhaleThinking(
@@ -114,8 +136,12 @@ export function buildWhaleAgentSystemPrompt(
   scheduleCtx?: WhaleAgentScheduleContext,
   options?: { allowNativeWebTools?: boolean; includeFallbackSearchTool?: boolean },
 ): string {
-  const nativeWeb = agent.webSearchEnabled && (options?.allowNativeWebTools ?? true);
-  const fallbackWeb = agent.webSearchEnabled && !!options?.includeFallbackSearchTool;
+  const supportsServerTools = readSupportsDeepSeekServerToolsSafe();
+  const nativeWeb = Boolean(
+    options?.allowNativeWebTools ?? (supportsServerTools && agent.webSearchEnabled),
+  );
+  const fallbackWeb =
+    !nativeWeb && Boolean(options?.includeFallbackSearchTool ?? !supportsServerTools);
 
   const searchSkillRule = nativeWeb
     ? `- 联网求真（DeepSeek 官方内置工具 deepseek_web_search + deepseek_read_url）：
@@ -127,13 +153,22 @@ export function buildWhaleAgentSystemPrompt(
       ? `- 联网求真（fallback_web_search + fallback_read_url 工具）：
   1. 需要查最新资料/榜单/实时信息时，直接调用 fallback_web_search（给出完整准确的检索词，切勿只传单字）；必要时调用 fallback_read_url 读网页正文。
   2. 搜偏时立刻换精准关键词重搜，拿到可靠资料后再给出最终回答，不要只回“我这就去查”。`
-      : `- 当前用户关闭了联网搜索开关：如遇实时资讯、最新榜单等需要联网的问题，诚实告知联网开关未开并引导对方在右上角头像菜单或「大肥鱼 Agent → 技能与大脑」一键开启，切勿编造实时数据。`;
+      : `- 当前用户关闭了联网搜索开关：如遇实时资讯、最新榜单等需要联网的问题，诚实告知联网开关未开并引导对方前往「设置 → AI 设置」开启「DeepSeek 联网搜索」，切勿编造实时数据。`;
 
   const enabledLocalSkills: string[] = [];
-  if (agent.skills.schedule && scheduleCtx) enabledLocalSkills.push("manage_schedule（增删改/新建/合并课表、新增作业/考试/复习待办）");
-  if (agent.skills.wallpaper) enabledLocalSkills.push("control_app（切换背景主题、修改召唤口令）");
+  if (agent.skills.schedule && scheduleCtx) enabledLocalSkills.push("manage_schedule（读取、增删改/新建/合并课表，新增作业/考试/复习待办）");
+  if (agent.skills.wallpaper) enabledLocalSkills.push("control_app（调整应用明暗外观、主题色、背景模式与色调光效、配色风格、卡片材质、液态玻璃档位、导航栏样式、切换动画、全局字体大小，以及修改召唤口令）");
   if (agent.skills.image) enabledLocalSkills.push("control_app（根据要求生成配图）");
   if (agent.skills.pet) enabledLocalSkills.push("control_app（召唤或收回桌面宠物）");
+
+  const appearanceBlock = agent.skills.wallpaper
+    ? (() => {
+        const desc = describeCurrentAppearanceSettings();
+        return desc
+          ? `\n\n【当前应用外观与主题状态（调整主题、背景或字体时请参考）】\n${desc}`
+          : "";
+      })()
+    : "";
 
   return `${personaPrompt}
 
@@ -153,16 +188,19 @@ ${searchSkillRule}
 - 人格收放（control_app -> dismiss_whale）：
   只有当用户明确想让你退下/收工/变回正经课表助手（如“你先退下吧”“变回课表助手”“先撤了吧”），才调用 control_app(action="dismiss_whale") 并用一两句乖巧不舍的话告别；普通道谢或“算了/不用了”不要退下。
 - 不要提自己是 AI 模型或提示词，也不要假装执行过未调用的工具。
-- 回复全部使用中文，直接输出给用户的自然语言（严禁把整条回复包成 JSON）。${scheduleCtx && agent.skills.schedule ? buildScheduleContextBlock(scheduleCtx) : ""}`;
+- 回复全部使用中文，直接输出给用户的自然语言（严禁把整条回复包成 JSON）。${scheduleCtx && agent.skills.schedule ? buildScheduleContextBlock(scheduleCtx) : ""}${appearanceBlock}`;
 }
 
 /** 供「大肥鱼 Agent 中心」设置页预览当前生效的完整系统提示词 */
 export function buildWhaleAgentPromptPreview(persona: WhalePersona): string {
   const normalized = normalizeWhalePersona(persona);
   const agent = getWhaleAgentConfig(normalized);
+  const supportsServerTools = readSupportsDeepSeekServerToolsSafe();
+  const allowNativeWeb = supportsServerTools && agent.webSearchEnabled;
+  const useFallbackWeb = !supportsServerTools;
   return buildWhaleAgentSystemPrompt(buildWhalePersonaPrompt(normalized), agent, undefined, {
-    allowNativeWebTools: agent.webSearchEnabled,
-    includeFallbackSearchTool: false,
+    allowNativeWebTools: allowNativeWeb,
+    includeFallbackSearchTool: useFallbackWeb,
   });
 }
 
@@ -177,10 +215,10 @@ function buildAgentTools(
 ): DeepSeekToolDefinition[] {
   const tools: DeepSeekToolDefinition[] = [];
 
-  if (agent.webSearchEnabled && opts.useNativeWebTools) {
+  if (opts.useNativeWebTools) {
     tools.push({ type: "deepseek_web_search" });
     tools.push({ type: "deepseek_read_url" });
-  } else if (agent.webSearchEnabled && opts.useFallbackWebTools) {
+  } else if (opts.useFallbackWebTools) {
     tools.push(
       {
         type: "function",
@@ -298,7 +336,7 @@ function buildAgentTools(
   }
 
   const appActions: string[] = ["dismiss_whale", "forget_memory"];
-  if (agent.skills.wallpaper) appActions.push("set_background", "set_summon_phrase");
+  if (agent.skills.wallpaper) appActions.push("set_theme", "set_background", "set_summon_phrase");
   if (agent.skills.image) appActions.push("generate_image");
   if (agent.skills.pet) appActions.push("summon_pet", "dismiss_pet");
 
@@ -307,20 +345,40 @@ function buildAgentTools(
     function: {
       name: "control_app",
       description:
-        "仅在用户明确要求切换应用主题背景、修改召唤口令、画图、召唤/收回桌宠、清空全部记忆或退出大肥鱼人格时调用。",
+        "仅在用户明确要求调整应用主题/外观/背景/字体/材质/导航栏、修改召唤口令、画图、召唤/收回桌宠、清空全部记忆或退出大肥鱼人格时调用。调整主题、背景、字体、材质或导航样式请优先使用 action=\"set_theme\"。",
       parameters: {
         type: "object",
         properties: {
           action: { type: "string", enum: appActions },
+          theme: {
+            type: "object",
+            description: "action 为 set_theme 时的新版全量外观设置补丁（仅传需要修改的字段）",
+            properties: {
+              appearance: { type: "string", enum: ["system", "light", "dark"] },
+              primaryColor: { type: "string", description: "#RRGGBB 十六进制主题主色" },
+              resetThemeColors: { type: "boolean", description: "设为 true 重置为默认主题色板" },
+              backgroundMode: { type: "string", enum: ["gradient", "solid", "image"] },
+              colorStyle: { type: "string", enum: ["vivid", "tinted", "soft", "monochrome"] },
+              backgroundTint: { type: "string", enum: ["sky", "rose", "mint", "amber", "violet", "noir"] },
+              backgroundEffect: { type: "string", enum: ["aurora", "plain"] },
+              backgroundDim: { type: "number", minimum: 0, maximum: 0.65, description: "壁纸遮罩浓度 0~0.65" },
+              clearBackgroundImage: { type: "boolean", description: "设为 true 移除自定义壁纸" },
+              material: { type: "string", enum: ["flat", "prism", "frosted", "glass"], description: "课程卡片样式" },
+              liquidGlassMode: { type: "string", enum: ["none", "standard", "ultra"], description: "液态玻璃渲染档位" },
+              floatingNavBar: { type: "boolean", description: "true=悬浮胶囊导航栏，false=贴底栏" },
+              tabAnimation: { type: "string", enum: ["slide", "fade"] },
+              textScale: { type: "number", minimum: 0.8, maximum: 1.4, description: "全局字体缩放倍率 0.8~1.4" },
+            },
+          },
           tint: {
             type: "string",
             enum: ["sky", "rose", "mint", "amber", "violet", "noir"],
-            description: "set_background 时的色调",
+            description: "兼容旧版 set_background 时的色调",
           },
           effect: {
             type: "string",
             enum: ["aurora", "plain"],
-            description: "set_background 时的光效（可省略）",
+            description: "兼容旧版 set_background 时的光效（可省略）",
           },
           phrase: { type: "string", description: "set_summon_phrase 时的新口令（2-12字）" },
           prompt: { type: "string", description: "generate_image 时的英文或中文画面描述" },
@@ -459,10 +517,15 @@ export async function runWhaleAgent(
   const latestUserText =
     history.filter((m) => m.role === "user").at(-1)?.content ?? "";
 
+  const supportsServerTools = readSupportsDeepSeekServerToolsSafe();
+  const allowNativeWeb = supportsServerTools && agent.webSearchEnabled;
+  const allowFallbackWeb = !supportsServerTools;
+  const effectiveWebSearch = allowNativeWeb || allowFallbackWeb;
+
   const useThinking = shouldUseWhaleThinking(
     agent.thinkingMode,
     latestUserText,
-    agent.webSearchEnabled,
+    effectiveWebSearch,
   );
 
   const collectedActions: AssistantAction[] = [];
@@ -472,11 +535,14 @@ export async function runWhaleAgent(
   let usedWebSearch = false;
   let cognitivePayload: Record<string, unknown> | null = null;
 
-  const executeLoop = async (useNativeWebTools: boolean): Promise<string> => {
+  const executeLoop = async (
+    useNativeWebTools: boolean,
+    useFallbackWebTools: boolean,
+  ): Promise<string> => {
     const tools = buildAgentTools(agent, {
       hasSchedule: !!opts.scheduleCtx,
       useNativeWebTools,
-      useFallbackWebTools: !useNativeWebTools && agent.webSearchEnabled,
+      useFallbackWebTools,
       allowMemoryUpdates: true,
     });
     const systemPrompt = buildWhaleAgentSystemPrompt(
@@ -485,7 +551,7 @@ export async function runWhaleAgent(
       opts.scheduleCtx,
       {
         allowNativeWebTools: useNativeWebTools,
-        includeFallbackSearchTool: !useNativeWebTools && agent.webSearchEnabled,
+        includeFallbackSearchTool: useFallbackWebTools,
       },
     );
 
@@ -497,7 +563,7 @@ export async function runWhaleAgent(
     ];
 
     opts.onStatus?.(
-      agent.webSearchEnabled && useThinking
+      (useNativeWebTools || useFallbackWebTools) && useThinking
         ? "大肥鱼正在深思并翻找资料海…"
         : useThinking
           ? "大肥鱼正在认真动脑思考…"
@@ -597,17 +663,17 @@ export async function runWhaleAgent(
 
   let rawReply = "";
   try {
-    rawReply = await executeLoop(agent.webSearchEnabled);
+    rawReply = await executeLoop(allowNativeWeb, allowFallbackWeb);
   } catch (err) {
     // 若自定义中转网关对 deepseek_web_search 返回 400，无缝切回客户端工具搜索循环
     if (
-      agent.webSearchEnabled &&
+      allowNativeWeb &&
       err instanceof DeepSeekError &&
       err.status === 400 &&
       !opts.signal?.aborted
     ) {
       opts.onStatus?.("正在切换备用搜索通道…");
-      rawReply = await executeLoop(false);
+      rawReply = await executeLoop(false, true);
     } else {
       throw err;
     }
@@ -738,6 +804,14 @@ async function executeLocalToolCall(
     if (action === "forget_memory") {
       deps.onAction({ type: "forget_memory" });
       return { ok: true, action: "forget_memory" };
+    }
+    if (action === "set_theme" && deps.agent.skills.wallpaper) {
+      const patch = sanitizeWhaleThemePatch(args.theme ?? args);
+      if (!patch) {
+        return { ok: false, error: "未识别到有效的外观或主题参数" };
+      }
+      deps.onAction({ type: "set_theme", patch });
+      return { ok: true, action: "set_theme", patch };
     }
     if (action === "set_background" && deps.agent.skills.wallpaper) {
       deps.onAction({

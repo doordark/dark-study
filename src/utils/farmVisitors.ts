@@ -7,6 +7,7 @@ import {
   applyFarmEmotionDelta,
   clearFarmEmotionRefusal,
   createInitialFarmEmotion,
+  decayFarmEmotion,
   evaluateNpcSocialImpact,
   formatFarmEmotionForPrompt,
   isNpcRefusingChat,
@@ -473,7 +474,11 @@ export function resolveVisitorEmotion(
     return createInitialFarmEmotion('dark_xushuiyin', now);
   }
   const rec = state?.records?.[who];
-  const localNorm = normalizeFarmEmotion(rec?.emotion, who, undefined, now);
+  const localNorm = decayFarmEmotion(
+    normalizeFarmEmotion(rec?.emotion, who, undefined, now),
+    who,
+    now,
+  );
   if (who === 'dafeiyu' && whaleSync?.enabled !== false && (whaleSync?.emotion || whaleSync?.care)) {
     const decayed = whaleSync.emotion
       ? decayWhaleEmotion(whaleSync.emotion, now, whaleSync.persona)

@@ -1,3 +1,4 @@
+import { useSheetPresence } from "@/components/prism/PrismSheet";
 import { useLocalSearchParams } from "expo-router";
 import { useColorScheme } from "nativewind";
 import React, {
@@ -8,10 +9,12 @@ import React, {
   useRef,
   useState,
 } from "react";
-import { Alert, View, type StyleProp, type ViewStyle } from "react-native";
+import { View, type StyleProp, type ViewStyle } from "react-native";
 
 import type { AfterHoursKind } from "@/components/AfterHours";
 import { Backdrop } from "@/components/Backdrop";
+import { prismAlert } from "@/components/prism";
+import { TabEnterSection } from "@/components/prism/TabEnterSection";
 import {
   LazyAfterHours,
   LazyCourseEditorPanel,
@@ -33,6 +36,7 @@ import { WeekGrid } from "@/components/WeekGrid";
 import { GravityBadge } from "@/components/ZeroG";
 import { WEEKDAY_LABELS } from "@/constants/palette";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
+import { useHideMainTabChrome } from "@/hooks/useMainTabChrome";
 import { playSfx, playStarScaleNote } from "@/services/soundEffects";
 import { useDataSession } from "@/store/useDataSession";
 import { useScheduleTools } from "@/store/useScheduleTools";
@@ -52,6 +56,7 @@ import {
 } from "@/utils/time";
 
 export interface CourseScheduleScreenProps {
+  inTabBar?: boolean;
   /** 打开 AI 识图导入（可选，现已整合至底栏「编辑」半屏） */
   onImport?: () => void;
   /** 打开课程表助手（可选，主 Tab 架构下由悬浮球/桌宠接管） */
@@ -68,6 +73,7 @@ export interface CourseScheduleScreenProps {
 
 export function CourseScheduleScreen({
   onFarm,
+  inTabBar = false,
   style,
 }: CourseScheduleScreenProps) {
   const schedule = useActiveSchedule();
@@ -86,6 +92,7 @@ export function CourseScheduleScreen({
   const setDefaultScheduleView = useSettings((s) => s.setDefaultScheduleView);
   const showWeekend = useSettings((s) => s.showWeekend);
   const showOtherWeeks = useSettings((s) => s.showOtherWeeks);
+  const material = useSettings((s) => s.material);
   const compactWeekGrid = useSettings((s) => s.compactWeekGrid);
 
   // 将前台 30s 心跳量化为分钟粒度，避免同分钟内重复触发子组件重渲染
@@ -152,6 +159,7 @@ export function CourseScheduleScreen({
   ]);
 
   const [editorOpen, setEditorOpen] = useState(false);
+  const editorOpenSheet = useSheetPresence(editorOpen);
   const [editing, setEditing] = useState<Course | undefined>(undefined);
   const [editorInitialDraft, setEditorInitialDraft] = useState<
     Partial<Omit<Course, "id">> | undefined
@@ -161,18 +169,21 @@ export function CourseScheduleScreen({
   const [quickCourse, setQuickCourse] = useState<Course | null>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
+  const taskSheetOpenSheet = useSheetPresence(taskSheetOpen);
   const [taskSheetCourse, setTaskSheetCourse] = useState<Course | null>(null);
   const [taskSheetCreate, setTaskSheetCreate] = useState(false);
   const [taskSheetToken, setTaskSheetToken] = useState(0);
   const holidayUndo = useScheduleTools((s) => s.holidayUndo);
   const setHolidayUndo = useScheduleTools((s) => s.setHolidayUndo);
   const [studyModalOpen, setStudyModalOpen] = useState(false);
+  const studyModalOpenSheet = useSheetPresence(studyModalOpen);
   const [studyCourse, setStudyCourse] = useState<Course | null>(null);
   const [studyInitialTab, setStudyInitialTab] = useState<
     "focus" | "attendance"
   >("focus");
   const [nightOpen, setNightOpen] = useState(false);
   const [afterHours, setAfterHours] = useState<AfterHoursKind | null>(null);
+  useHideMainTabChrome(nightOpen || afterHours !== null);
 
   const dataRevision = useDataSession((s) => s.revision);
 
@@ -401,7 +412,7 @@ export function CourseScheduleScreen({
     if (!holidayUndo) return;
     if (holidayUndo.scheduleId !== activeScheduleId) {
       setHolidayUndo(null);
-      Alert.alert("已切换课表", "当前课表已切换，无法直接撤销上次调休。");
+      prismAlert("已切换课表", "当前课表已切换，无法直接撤销上次调休。");
       return;
     }
     selectHaptic();
@@ -469,9 +480,8 @@ export function CourseScheduleScreen({
           addCourse(draft);
         }
         setEditorOpen(false);
-        setEditing(undefined);
       } catch (error) {
-        Alert.alert(
+        prismAlert(
           "保存失败",
           error instanceof Error ? error.message : "课程数据无效",
         );
@@ -489,99 +499,105 @@ export function CourseScheduleScreen({
         ? "已放假"
         : "";
 
+  const ScreenBackground = inTabBar ? View : Backdrop;
+
   return (
     <View className="flex-1" style={style}>
-      <Backdrop>
-        <ScheduleHeader
-          schedule={schedule}
-          activeScheduleId={activeScheduleId}
-          activeWeek={activeWeek}
-          totalWeeks={totalWeeks}
-          currentRealWeek={currentRealWeek}
-          viewDateLabel={viewDateLabel}
-          viewWeekdayLabel={viewWeekdayLabel}
-          semesterBadge={semesterBadge}
-          showBackToToday={showBackToToday}
-          mode={mode}
-          clockText={clockText}
-          secretCharge={secretCharge}
-          isDark={isDark}
-          studyModalOpen={studyModalOpen}
-          holidayUndo={holidayUndo}
-          nowMs={minuteNowMs}
-          onOpenSwitcher={() => setSwitcherOpen(true)}
-          onAfterHoursPlatform={() => setAfterHours("platform")}
-          onAfterHoursPermission={() => setAfterHours("permission")}
-          onWeekTitleLongPress={handleWeekTitleLongPress}
-          onJumpToToday={jumpToToday}
-          onChangeMode={setMode}
-          onClockTap={handleClockTap}
-          onSelectWeek={setWeekIndex}
-          onUndoHolidayShift={handleUndoHolidayShift}
-          onDismissHolidayUndo={() => setHolidayUndo(null)}
-          onOpenTaskSheet={() => openTaskSheet()}
-          onOpenStudyModal={openStudyModal}
-        />
-
-        {mode === "day" ? (
-          <ScheduleDayView
-            dayState={dayState}
+      <ScreenBackground style={{ flex: 1 }}>
+        <TabEnterSection index={0}>
+          <ScheduleHeader
+            schedule={schedule}
+            activeScheduleId={activeScheduleId}
             activeWeek={activeWeek}
             totalWeeks={totalWeeks}
-            isCurrentRealWeek={isCurrentRealWeek}
-            todayWeekIndex={dateInfo.weekIndex}
-            todayWeekday={dateInfo.weekday}
-            todayNow={isViewingRealToday ? minuteDate : null}
-            courses={schedule.courses}
-            periods={schedule.periods}
-            conflicts={conflicts}
-            taskCountByCourseId={taskCountByCourseId}
-            gravityToken={gravityToken}
-            onSelectWeekday={setWeekday}
-            onGoToDay={goToDay}
-            onAfterHoursCoffee={() => setAfterHours("coffee")}
-            onCreateCourse={() => openCreate()}
-            onEditCourse={(c) => openEdit(c)}
-            onQuickActions={openQuickActions}
+            currentRealWeek={currentRealWeek}
+            viewDateLabel={viewDateLabel}
+            viewWeekdayLabel={viewWeekdayLabel}
+            semesterBadge={semesterBadge}
+            showBackToToday={showBackToToday}
+            mode={mode}
+            clockText={clockText}
+            secretCharge={secretCharge}
+            isDark={isDark}
+            studyModalOpen={studyModalOpen}
+            holidayUndo={holidayUndo}
+            nowMs={minuteNowMs}
+            onOpenSwitcher={() => setSwitcherOpen(true)}
+            onAfterHoursPlatform={() => setAfterHours("platform")}
+            onAfterHoursPermission={() => setAfterHours("permission")}
+            onWeekTitleLongPress={handleWeekTitleLongPress}
+            onJumpToToday={jumpToToday}
+            onChangeMode={setMode}
+            onClockTap={handleClockTap}
+            onSelectWeek={setWeekIndex}
+            onUndoHolidayShift={handleUndoHolidayShift}
+            onDismissHolidayUndo={() => setHolidayUndo(null)}
+            onOpenTaskSheet={() => openTaskSheet()}
+            onOpenStudyModal={openStudyModal}
           />
-        ) : (
-          <View className="mt-2 flex-1 px-2">
-            <WeekGrid
+        </TabEnterSection>
+
+        <TabEnterSection index={1} containsGlass={material !== "flat"} style={{ flex: 1 }}>
+          {mode === "day" ? (
+            <ScheduleDayView
+              dayState={dayState}
+              activeWeek={activeWeek}
+              totalWeeks={totalWeeks}
+              isCurrentRealWeek={isCurrentRealWeek}
+              todayWeekIndex={dateInfo.weekIndex}
+              todayWeekday={dateInfo.weekday}
+              todayNow={isViewingRealToday ? minuteDate : null}
               courses={schedule.courses}
               periods={schedule.periods}
-              startDate={schedule.startDate}
-              weekIndex={activeWeek}
-              weekCount={totalWeeks}
-              selectedWeekday={weekday}
-              todayWeek={currentRealWeek ?? undefined}
-              todayWeekday={dateInfo.weekday}
-              now={minuteDate}
-              showWeekend={showWeekend}
-              showOtherWeeks={showOtherWeeks}
-              compact={compactWeekGrid}
               conflicts={conflicts}
-              onPickDay={(day) => {
-                if (day === weekday) setMode("day");
-                else setWeekday(day);
-              }}
-              onPickCourse={(c) => openEdit(c)}
-              onLongPressCourse={(c) => openQuickActions(c)}
-              onPickEmptySlot={(day, period) =>
-                openCreate({
-                  weekday: day,
-                  startPeriod: period,
-                  endPeriod: Math.min(
-                    period + 1,
-                    schedule.periods[schedule.periods.length - 1]?.index ??
-                      period,
-                  ),
-                })
-              }
-              onWeekChange={setWeekIndex}
+              taskCountByCourseId={taskCountByCourseId}
+              gravityToken={gravityToken}
+              onSelectWeekday={setWeekday}
+              onGoToDay={goToDay}
+              onAfterHoursCoffee={() => setAfterHours("coffee")}
+              onCreateCourse={() => openCreate()}
+              onEditCourse={(c) => openEdit(c)}
+              onQuickActions={openQuickActions}
             />
-          </View>
-        )}
-      </Backdrop>
+          ) : (
+            <View className="mt-2 flex-1 px-2">
+              <WeekGrid
+                courses={schedule.courses}
+                periods={schedule.periods}
+                startDate={schedule.startDate}
+                weekIndex={activeWeek}
+                weekCount={totalWeeks}
+                selectedWeekday={weekday}
+                todayWeek={currentRealWeek ?? undefined}
+                todayWeekday={dateInfo.weekday}
+                now={minuteDate}
+                showWeekend={showWeekend}
+                showOtherWeeks={showOtherWeeks}
+                compact={compactWeekGrid}
+                conflicts={conflicts}
+                onPickDay={(day) => {
+                  if (day === weekday) setMode("day");
+                  else setWeekday(day);
+                }}
+                onPickCourse={(c) => openEdit(c)}
+                onLongPressCourse={(c) => openQuickActions(c)}
+                onPickEmptySlot={(day, period) =>
+                  openCreate({
+                    weekday: day,
+                    startPeriod: period,
+                    endPeriod: Math.min(
+                      period + 1,
+                      schedule.periods[schedule.periods.length - 1]?.index ??
+                        period,
+                    ),
+                  })
+                }
+                onWeekChange={setWeekIndex}
+              />
+            </View>
+          )}
+        </TabEnterSection>
+      </ScreenBackground>
 
       {gravityOff ? <GravityBadge key={gravityToken} /> : null}
 
@@ -602,11 +618,15 @@ export function CourseScheduleScreen({
         <ScheduleSwitcherModal onClose={() => setSwitcherOpen(false)} />
       ) : null}
 
-      {editorOpen ? (
+      {editorOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyCourseEditorPanel
             key={editorToken}
-            visible
+            visible={editorOpen}
+            onExited={() => {
+              setEditing(undefined);
+              editorOpenSheet.onExited();
+            }}
             periods={schedule.periods}
             currentWeek={activeWeek}
             totalWeeks={totalWeeks}
@@ -614,10 +634,7 @@ export function CourseScheduleScreen({
             initialDraft={editorInitialDraft}
             initialException={editorInitialException}
             exceptionSchedule={schedule}
-            onClose={() => {
-              setEditorOpen(false);
-              setEditing(undefined);
-            }}
+            onClose={() => setEditorOpen(false)}
             onSave={handleSave}
             onDelete={(id, confirmedSchedule, targetWeeks, recordOnly) => {
               const state = useStore.getState();
@@ -635,42 +652,43 @@ export function CourseScheduleScreen({
               else if (recordOnly) removeCourseOnce(id);
               else removeCourse(id);
               setEditorOpen(false);
-              setEditing(undefined);
             }}
           />
         </Suspense>
       ) : null}
 
-      {taskSheetOpen ? (
+      {taskSheetOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyCourseTaskSheet
             key={taskSheetToken}
-            visible
+            visible={taskSheetOpen}
+            onExited={() => {
+              setTaskSheetCourse(null);
+              setTaskSheetCreate(false);
+              taskSheetOpenSheet.onExited();
+            }}
             schedule={schedule}
             initialCourse={taskSheetCourse}
             initialCreate={taskSheetCreate}
-            onClose={() => {
-              setTaskSheetOpen(false);
-              setTaskSheetCourse(null);
-              setTaskSheetCreate(false);
-            }}
+            onClose={() => setTaskSheetOpen(false)}
           />
         </Suspense>
       ) : null}
 
-      {studyModalOpen ? (
+      {studyModalOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyCourseStudyModal
-            visible
+            visible={studyModalOpen}
+            onExited={() => {
+              setStudyCourse(null);
+              studyModalOpenSheet.onExited();
+            }}
             course={studyCourse}
             schedule={schedule}
             isDark={isDark}
             initialTab={studyInitialTab}
             onVisitFarm={onFarm}
-            onClose={() => {
-              setStudyModalOpen(false);
-              setStudyCourse(null);
-            }}
+            onClose={() => setStudyModalOpen(false)}
           />
         </Suspense>
       ) : null}

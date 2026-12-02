@@ -4,6 +4,7 @@ import { Image, Pressable, StyleSheet, View } from "react-native";
 import Animated, {
   Easing,
   cancelAnimation,
+  useAnimatedReaction,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -408,6 +409,8 @@ interface WhaleSkyCameoProps {
   top: number;
   motion: boolean;
   onTap: () => void;
+  trackX?: SharedValue<number>;
+  trackY?: SharedValue<number>;
 }
 
 const WHALE_DUST_SPECS = [
@@ -422,11 +425,14 @@ const WhaleSkyCameoActive = memo(function WhaleSkyCameoActive({
   top,
   motion,
   onTap,
+  trackX,
+  trackY,
 }: Omit<WhaleSkyCameoProps, "visible">) {
   const glide = useSharedValue(0);
   const bob = useSharedValue(0);
   const hop = useSharedValue(1);
   const sparkle = useSharedValue(0);
+  const travelWidth = w + 144;
 
   useEffect(() => {
     if (!motion) {
@@ -434,6 +440,8 @@ const WhaleSkyCameoActive = memo(function WhaleSkyCameoActive({
       cancelAnimation(bob);
       glide.value = 0.28;
       bob.value = 0;
+      if (trackX) trackX.value = -96 + 0.28 * travelWidth + 46;
+      if (trackY) trackY.value = top + 92;
       return;
     }
     glide.value = 0;
@@ -452,7 +460,16 @@ const WhaleSkyCameoActive = memo(function WhaleSkyCameoActive({
       cancelAnimation(glide);
       cancelAnimation(bob);
     };
-  }, [bob, glide, motion]);
+  }, [bob, glide, motion, top, trackX, trackY, travelWidth]);
+
+  useAnimatedReaction(
+    () => ({ g: glide.value, b: bob.value }),
+    ({ g, b }) => {
+      if (trackX) trackX.value = -96 + g * travelWidth + 46;
+      if (trackY) trackY.value = top + 92 + Math.sin(b * Math.PI * 2) * 7.5;
+    },
+    [top, trackX, trackY, travelWidth],
+  );
 
   useEffect(
     () => () => {
@@ -476,8 +493,6 @@ const WhaleSkyCameoActive = memo(function WhaleSkyCameoActive({
     }
     onTap();
   }, [hop, motion, onTap, sparkle]);
-
-  const travelWidth = w + 144;
 
   const animStyle = useAnimatedStyle(() => {
     const g = glide.value;
@@ -590,6 +605,8 @@ export const WhaleSkyCameo = memo(function WhaleSkyCameo({
   top,
   motion,
   onTap,
+  trackX,
+  trackY,
 }: WhaleSkyCameoProps) {
   if (!visible) return null;
   return (
@@ -598,6 +615,8 @@ export const WhaleSkyCameo = memo(function WhaleSkyCameo({
       top={top}
       motion={motion}
       onTap={onTap}
+      trackX={trackX}
+      trackY={trackY}
     />
   );
 });

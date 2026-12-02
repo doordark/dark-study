@@ -4,10 +4,26 @@ const path = require("node:path");
 const Module = require("node:module");
 const ts = require("typescript");
 
+function resolveTsFile(basePath) {
+  const candidates = [
+    basePath,
+    `${basePath}.ts`,
+    `${basePath}.tsx`,
+    path.join(basePath, "index.ts"),
+    path.join(basePath, "index.tsx"),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      return candidate;
+    }
+  }
+  return basePath;
+}
+
 function createLoader({ platformOs = "android", notificationsMock = null } = {}) {
   const cache = new Map();
   function load(relative) {
-    const filename = path.resolve(__dirname, "..", relative);
+    const filename = resolveTsFile(path.resolve(__dirname, "..", relative));
     if (cache.has(filename)) return cache.get(filename).exports;
     const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -22,12 +38,13 @@ function createLoader({ platformOs = "android", notificationsMock = null } = {})
         return notificationsMock;
       }
       if (request.startsWith("@/")) {
-        const base = `src/${request.slice(2)}`;
-        if (fs.existsSync(path.resolve(__dirname, "..", `${base}.ts`))) return load(`${base}.ts`);
-        if (fs.existsSync(path.resolve(__dirname, "..", `${base}/index.ts`))) return load(`${base}/index.ts`);
+        return load(path.resolve(__dirname, "..", "src", request.slice(2)));
       }
       if (request.endsWith(".json")) {
         return JSON.parse(fs.readFileSync(path.resolve(path.dirname(filename), request), "utf8"));
+      }
+      if (request.startsWith(".")) {
+        return load(path.resolve(path.dirname(filename), request));
       }
       return require(request);
     };
@@ -46,7 +63,6 @@ async function run() {
   assert.deepEqual(modeKeys, ["upcoming", "today", "week"], "WIDGET_DISPLAY_MODES exposes upcoming/today/week");
   const weekModeMeta = WIDGET_DISPLAY_MODES.find((m) => m.key === "week");
   assert.equal(weekModeMeta.label, "本周一览");
-  assert(weekModeMeta.desc.includes("周一至周日"), "week mode describes Mon-Sun overview");
 
   // 2. weekWidgetDays accuracy
   const schedule = {
@@ -262,6 +278,30 @@ async function run() {
   assert.equal(upNoRoom.courseId, "c-algo");
   assert.equal(upNoRoom.remainingMinutes, 10);
   assert.equal(upNoRoom.body, "10 分钟后开始");
+
+  const midnightSchedule = {
+    ...schedule,
+    courses: [{
+      ...schedule.courses[0],
+      weekday: 1,
+      startTime: "00:05",
+      endTime: "00:35",
+      weeks: [2, 2],
+    }],
+  };
+  const beforeMonday = new Date("2026-11-08T23:55:00");
+  const overnight = buildLiveClassBanner(midnightSchedule, beforeMonday, 10);
+  assert.deepEqual(
+    [overnight.phase, overnight.week, overnight.remainingMinutes],
+    ["upcoming", 2, 10],
+    "live banner includes a class at the lead boundary in the next teaching week",
+  );
+  assert.equal(buildLiveClassBanner(midnightSchedule, beforeMonday, 9).active, false);
+  assert.equal(
+    buildLiveClassBanner({ ...midnightSchedule, endDate: "2026-11-08" }, beforeMonday, 10).active,
+    false,
+    "live banner excludes an upcoming class past the end of term",
+  );
 
   // Ongoing at start boundary (08:00:00 of 08:00-09:45 = 105 min)
   const onStart = buildLiveClassBanner(schedule, new Date("2026-11-02T08:00:00"), 15);

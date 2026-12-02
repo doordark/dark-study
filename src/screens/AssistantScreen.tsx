@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import React, {
   startTransition,
   useCallback,
@@ -77,13 +77,14 @@ import { getWhaleAgentConfig, renderPersonaText } from "@/utils/whalePersona";
 /* -------------------------------------------------------------------------- */
 
 export function AssistantScreen() {
+  const router = useRouter();
   const { isDark } = usePrismTheme();
   const { width } = useWindowDimensions();
   const reducedMotion = useReducedMotion();
   const animationActive = useAnimationActive();
 
   const backgroundTint = useSettings((s) => s.backgroundTint);
-  const hasWallpaper = useSettings((s) => !!s.backgroundImage);
+  const hasWallpaper = useSettings((s) => s.backgroundMode === "image" && !!s.backgroundImage);
 
   const emotion = useWhaleMemory((s) => s.emotion);
   const bond = useWhaleMemory((s) => s.bond);

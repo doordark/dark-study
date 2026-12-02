@@ -1,26 +1,24 @@
+import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
+import { useAnimationActive } from "@/hooks/useAnimationActive";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AppState,
-  Modal,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
-  useWindowDimensions,
   View,
 } from "react-native";
-import Animated, {
-  Easing,
-  FadeInDown,
-  useReducedMotion,
-} from "react-native-reanimated";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
-  GlassContainer,
-  GlassTargetProvider,
-} from "@/components/GlassContainer";
+  PrismButton,
+  PrismCard,
+  PrismChip,
+  PrismSegmentedControl,
+  PrismSheet,
+  PrismTextField,
+  usePrismNestedFill,
+} from "@/components/prism";
 import { WhaleAvatar } from "@/components/WhaleAvatar";
 import {
   cancelFocusCompletionNotification,
@@ -31,6 +29,9 @@ import {
   useStudyProgress,
   type FocusSessionCompletion,
 } from "@/store/useStudyProgress";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
 import type { Course, Schedule } from "@/types";
 import {
   selectHaptic,
@@ -41,7 +42,6 @@ import {
 import {
   FOCUS_PRESET_MINUTES,
   SHORT_BREAK_MINUTES,
-  buildFarmRewardForFocus,
   computeAttendanceSummary,
   computeFocusRemainingSec,
   courseIdentityKey,
@@ -59,10 +59,11 @@ import { toIsoDate } from "@/utils/time";
 
 export interface CourseStudyModalProps {
   visible: boolean;
+  onExited?: () => void;
   onClose: () => void;
   course: Course | null;
   schedule: Schedule;
-  isDark: boolean;
+  isDark?: boolean;
   initialTab?: "focus" | "attendance";
   onVisitFarm?: () => void;
 }
@@ -76,61 +77,48 @@ const AMBIENT_CHIME_NOTES: readonly SfxId[] = [
   "star_note_6",
 ];
 const AMBIENT_CHIME_INTERVAL_MS = 45_000;
-
-const STATUS_META: Record<
-  AttendanceStatus,
-  {
-    label: string;
-    shortLabel: string;
-    icon: keyof typeof Ionicons.glyphMap;
-    color: string;
-    badgeClass: string;
-    textClass: string;
-  }
-> = {
-  present: {
-    label: "出勤 ✓",
-    shortLabel: "出勤",
-    icon: "checkmark-circle",
-    color: "#10B981",
-    badgeClass: "border-emerald-400/40 bg-emerald-500/15",
-    textClass: "text-emerald-700 dark:text-emerald-300",
-  },
-  leave: {
-    label: "请假",
-    shortLabel: "请假",
-    icon: "document-text-outline",
-    color: "#F59E0B",
-    badgeClass: "border-amber-400/40 bg-amber-500/15",
-    textClass: "text-amber-700 dark:text-amber-300",
-  },
-  absent: {
-    label: "缺勤",
-    shortLabel: "缺勤",
-    icon: "close-circle",
-    color: "#F43F5E",
-    badgeClass: "border-rose-400/40 bg-rose-500/15",
-    textClass: "text-rose-700 dark:text-rose-300",
-  },
+const FOCUS_GOAL_PRESETS = [30, 60, 90, 120] as const;
+const FOCUS_DURATION_HINTS: Record<number, string> = {
+  15: "轻度启动",
+  25: "标准番茄",
+  45: "深度沉浸",
 };
 
 export function CourseStudyModal(props: CourseStudyModalProps) {
-  if (!props.visible) return null;
-  return <CourseStudyModalBody {...props} />;
+  return (
+    <PrismSheet
+      fillHeight
+      visible={props.visible}
+      onExited={props.onExited}
+      onClose={props.onClose}
+      title="专注与考勤"
+      maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
+    >
+      <CourseStudyModalBody {...props} />
+    </PrismSheet>
+  );
 }
 
 function CourseStudyModalBody({
-  onClose,
+  visible,
+  onClose: _onClose,
   course,
   schedule,
-  isDark,
   initialTab = "focus",
-  onVisitFarm,
 }: CourseStudyModalProps) {
+  const { isDark, colorScheme } = usePrismTheme();
+  const blockSurface = usePrismNestedFill("block");
+  const insetSurface = usePrismNestedFill("inset");
+
   const attendanceByCourse = useStudyProgress((s) => s.attendanceByCourse);
   const customAbsenceLimits = useStudyProgress((s) => s.customAbsenceLimits);
   const focusLogs = useStudyProgress((s) => s.focusLogs);
-  const pendingFarmRewards = useStudyProgress((s) => s.pendingFarmRewards);
+  const dailyFocusGoalMinutes = useStudyProgress(
+    (s) => s.dailyFocusGoalMinutes,
+  );
+  const setDailyFocusGoalMinutes = useStudyProgress(
+    (s) => s.setDailyFocusGoalMinutes,
+  );
   const activeFocusSession = useStudyProgress((s) => s.activeFocusSession);
   const recordAttendance = useStudyProgress((s) => s.recordAttendance);
   const removeAttendanceRecord = useStudyProgress(
@@ -153,10 +141,6 @@ function CourseStudyModalBody({
   const setFocusNotificationId = useStudyProgress(
     (s) => s.setFocusNotificationId,
   );
-
-  const { height: winH } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const reducedMotion = useReducedMotion();
 
   const distinctCourses = useMemo(
     () => listDistinctScheduleCourses(schedule),
@@ -243,14 +227,15 @@ function CourseStudyModalBody({
     () => getTodayFocusMinutes(focusLogs),
     [focusLogs],
   );
-  const previewMinutes =
-    activeFocusSession && activeFocusSession.mode === "focus"
-      ? Math.max(1, Math.round(activeFocusSession.totalSec / 60))
-      : presetMin;
-  const previewReward = useMemo(
-    () => buildFarmRewardForFocus(previewMinutes, focusCourseName),
-    [previewMinutes, focusCourseName],
+  const [goalEditorOpen, setGoalEditorOpen] = useState(false);
+  const [goalInput, setGoalInput] = useState(() =>
+    String(dailyFocusGoalMinutes),
   );
+  const goalRatio = Math.min(
+    1,
+    dailyFocusGoalMinutes > 0 ? todayFocusMinutes / dailyFocusGoalMinutes : 0,
+  );
+  const goalReached = todayFocusMinutes >= dailyFocusGoalMinutes;
 
   const scheduleForSession = useCallback(
     async (session: ActiveFocusSession, prevNotifId?: string | null) => {
@@ -266,7 +251,7 @@ function CourseStudyModalBody({
       const body =
         session.mode === "break"
           ? `${mins} 分钟短休已结束，回来开启下一轮番茄钟吧！`
-          : `已完成 ${mins} 分钟专注，doordoor农场 dark币 已存入奖励箱！`;
+          : `已完成 ${mins} 分钟「${session.courseName}」专注，休息一下吧！`;
       const notifId = await scheduleFocusCompletionNotification(
         session.endAt,
         title,
@@ -306,9 +291,10 @@ function CourseStudyModalBody({
   );
 
   const activeSessionId = activeFocusSession?.id ?? null;
+  const foreground = useAnimationActive(visible);
 
   useEffect(() => {
-    if (!activeSessionId) return;
+    if (!foreground || !activeSessionId) return;
     const syncOnce = () => {
       const now = Date.now();
       setClockNow(now);
@@ -319,19 +305,14 @@ function CourseStudyModalBody({
     };
     const initTimer = setTimeout(syncOnce, 0);
     const interval = running ? setInterval(syncOnce, 500) : null;
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state === "active") syncOnce();
-    });
     return () => {
       clearTimeout(initTimer);
       if (interval) clearInterval(interval);
-      sub.remove();
     };
-  }, [activeSessionId, running, settleActiveSession, tickOrSyncFocusSession]);
+  }, [activeSessionId, foreground, running, settleActiveSession, tickOrSyncFocusSession]);
 
-  // 轻音伴读：专注/短休运行期间每 45 秒播放柔和星铃提示音，停止或卸载时自动清理
   useEffect(() => {
-    if (!running || !ambientOn) return;
+    if (!foreground || !running || !ambientOn) return;
     const timer = setInterval(() => {
       const note =
         AMBIENT_CHIME_NOTES[
@@ -345,7 +326,7 @@ function CourseStudyModalBody({
       });
     }, AMBIENT_CHIME_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [running, ambientOn]);
+  }, [running, ambientOn, foreground]);
 
   const handleSelectMode = (nextMode: FocusSessionMode) => {
     if (hasStarted) return;
@@ -484,881 +465,1364 @@ function CourseStudyModalBody({
     setCustomAbsenceLimit(activeCourseKey, next);
   };
 
-  const handleVisitFarm = () => {
-    tapHaptic();
-    onClose();
-    if (onVisitFarm) {
-      onVisitFarm();
-    } else {
-      router.push("/farm");
+  const handleSaveCustomGoal = () => {
+    const parsed = Number.parseInt(goalInput.trim(), 10);
+    if (!Number.isFinite(parsed) || parsed < 10 || parsed > 600) {
+      warnHaptic();
+      return;
     }
+    successHaptic();
+    setDailyFocusGoalMinutes(parsed);
+    setGoalInput(String(parsed));
+    setGoalEditorOpen(false);
   };
 
-  const sheetH = Math.max(420, Math.min(Math.round(winH * 0.86), winH - 32));
-  const bottomSafePad = Math.max(insets.bottom, 16) + 12;
+  const statusMeta = useMemo(
+    (): Record<
+      AttendanceStatus,
+      {
+        label: string;
+        shortLabel: string;
+        icon: keyof typeof Ionicons.glyphMap;
+        tint: string;
+        bg: string;
+      }
+    > => ({
+      present: {
+        label: "出勤 ✓",
+        shortLabel: "出勤",
+        icon: "checkmark-circle",
+        tint: colorScheme.success,
+        bg: colorScheme.successContainer,
+      },
+      leave: {
+        label: "请假",
+        shortLabel: "请假",
+        icon: "document-text-outline",
+        tint: colorScheme.warning,
+        bg: colorScheme.warningContainer,
+      },
+      absent: {
+        label: "缺勤",
+        shortLabel: "缺勤",
+        icon: "close-circle",
+        tint: colorScheme.destructive,
+        bg: colorScheme.errorContainer,
+      },
+    }),
+    [colorScheme],
+  );
+
+  const runButtonTint = running
+    ? colorScheme.warning
+    : sessionMode === "break"
+      ? colorScheme.success
+      : colorScheme.primary;
+  const statusPillBg =
+    running && sessionMode === "break"
+      ? colorScheme.successContainer
+      : running
+        ? colorScheme.primaryContainer
+        : colorScheme.warningContainer;
+  const statusPillText =
+    running && sessionMode === "break"
+      ? colorScheme.onSuccessContainer
+      : running
+        ? colorScheme.onPrimaryContainer
+        : colorScheme.onWarningContainer;
 
   return (
-    <Modal
-      visible
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <GlassTargetProvider>
-        <View className="flex-1 justify-end bg-black/45">
-          <Pressable className="flex-1" onPress={onClose} />
-          <Animated.View
-            entering={
-              reducedMotion
-                ? undefined
-                : FadeInDown.duration(220).easing(Easing.out(Easing.cubic))
-            }
-          >
-            <GlassContainer
-              variant="sheet"
-              radius={32}
-              borderOpacity={0.3}
-              style={{ height: sheetH, paddingBottom: bottomSafePad }}
-            >
-              {/* 顶部标题栏 */}
-              <View className="flex-row items-center justify-between px-5 pb-2.5 pt-5">
-                <View className="min-w-0 flex-1 pr-3">
-                  <Text
-                    numberOfLines={1}
-                    className="text-[17px] font-bold text-slate-800 dark:text-white"
-                  >
-                    学习闭环 · 专注与考勤
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400"
-                  >
-                    今日专注 {todayFocusMinutes} 分钟 · 农场奖励箱待领{" "}
-                    {pendingFarmRewards.length} 份
-                  </Text>
+    <View style={styles.root}>
+      <PrismSegmentedControl
+        role="tab"
+        size="sm"
+        value={tab}
+        onChange={setTab}
+        style={styles.tabSegment}
+        options={[
+          { key: "focus" as StudyTab, label: "学科番茄专注", icon: "timer-outline" },
+          {
+            key: "attendance" as StudyTab,
+            label: "考勤与缺勤预警",
+            icon: "shield-checkmark-outline",
+          },
+        ]}
+      />
+
+      {distinctCourses.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.courseScroll}
+          contentContainerStyle={styles.courseScrollContent}
+        >
+          {distinctCourses.map((item) => {
+            const isSel =
+              tab === "focus" && activeFocusSession
+                ? item.courseKey === focusCourseKey
+                : item.courseKey === activeCourseKey;
+            const lockedByFocus = tab === "focus" && hasStarted;
+            const itemSummary = computeAttendanceSummary(
+              item.slots,
+              attendanceByCourse[item.courseKey],
+              customAbsenceLimits[item.courseKey],
+            );
+            return (
+              <PrismChip
+                key={item.courseKey}
+                label={item.course.name}
+                size="sm"
+                selected={isSel}
+                disabled={lockedByFocus}
+                leading={
+                  itemSummary.riskLevel !== "safe" ? (
+                    <View
+                      style={[
+                        styles.riskDot,
+                        {
+                          backgroundColor: isSel
+                            ? colorScheme.onPrimary
+                            : itemSummary.riskLevel === "danger"
+                              ? colorScheme.destructive
+                              : colorScheme.warning,
+                        },
+                      ]}
+                    />
+                  ) : undefined
+                }
+                onPress={() => {
+                  selectHaptic();
+                  setManualKey(item.courseKey);
+                  setCelebration(null);
+                }}
+              />
+            );
+          })}
+        </ScrollView>
+      ) : null}
+
+      <ScrollView
+        style={styles.bodyScroll}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.bodyScrollContent}
+      >
+        {tab === "focus" ? (
+          <View style={styles.sectionGap}>
+            {/* 今日专注与目标设定大卡 */}
+            <PrismCard radius={AppCorner.listGroup} padding={16}>
+              <View style={styles.goalHeaderRow}>
+                <View style={styles.goalLeftCol}>
+                  <View style={styles.goalLabelRow}>
+                    <Text
+                      style={[
+                        styles.goalTitle,
+                        { color: colorScheme.onSurfaceVariant },
+                      ]}
+                    >
+                      今日专注
+                    </Text>
+                    {goalReached ? (
+                      <View
+                        style={[
+                          styles.goalReachedPill,
+                          { backgroundColor: colorScheme.successContainer },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.goalReachedText,
+                            { color: colorScheme.onSuccessContainer },
+                          ]}
+                        >
+                          已达成目标
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <View style={styles.goalMetricRow}>
+                    <Text
+                      style={[styles.goalBigValue, { color: colorScheme.onSurface }]}
+                    >
+                      {todayFocusMinutes}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.goalUnit,
+                        { color: colorScheme.onSurfaceVariant },
+                      ]}
+                    >
+                      分钟 / 目标 {dailyFocusGoalMinutes} 分钟
+                    </Text>
+                  </View>
                 </View>
-                <Pressable
-                  onPress={onClose}
-                  accessibilityRole="button"
-                  accessibilityLabel="关闭"
-                  className="h-8 w-8 items-center justify-center rounded-full bg-slate-400/15 dark:bg-white/10"
-                >
-                  <Ionicons
-                    name="close"
-                    size={16}
-                    color={isDark ? "#CBD5E1" : "#64748B"}
-                  />
-                </Pressable>
+
+                <PrismButton
+                  label={goalEditorOpen ? "收起" : "设目标"}
+                  icon={goalEditorOpen ? "chevron-up" : "flag-outline"}
+                  variant="tonal"
+                  size="compact"
+                  onPress={() => {
+                    selectHaptic();
+                    setGoalInput(String(dailyFocusGoalMinutes));
+                    setGoalEditorOpen((v) => !v);
+                  }}
+                />
               </View>
 
-              {/* 双 Tab 切换 */}
-              <View className="px-5 pb-2.5">
-                <View className="flex-row rounded-2xl border border-slate-300/35 bg-white/30 p-1 dark:border-white/10 dark:bg-white/[0.05]">
-                  {(
-                    [
-                      ["focus", "学科番茄专注", "timer-outline"],
-                      ["attendance", "考勤与缺勤预警", "shield-checkmark-outline"],
-                    ] as const
-                  ).map(([key, label, icon]) => {
-                    const active = tab === key;
-                    return (
-                      <Pressable
-                        key={key}
+              <View
+                style={[styles.goalTrack, { backgroundColor: insetSurface }]}
+              >
+                <View
+                  style={[
+                    styles.goalFill,
+                    {
+                      width: `${Math.round(goalRatio * 100)}%`,
+                      backgroundColor: goalReached
+                        ? colorScheme.success
+                        : colorScheme.primary,
+                    },
+                  ]}
+                />
+              </View>
+
+              {goalEditorOpen ? (
+                <View style={styles.goalEditorWrap}>
+                  <View style={styles.goalChipsRow}>
+                    {FOCUS_GOAL_PRESETS.map((mins) => (
+                      <PrismChip
+                        key={mins}
+                        label={`${mins} 分钟`}
+                        size="sm"
+                        selected={dailyFocusGoalMinutes === mins}
                         onPress={() => {
                           selectHaptic();
-                          setTab(key);
+                          setDailyFocusGoalMinutes(mins);
+                          setGoalInput(String(mins));
+                          setGoalEditorOpen(false);
                         }}
-                        accessibilityRole="tab"
-                        accessibilityState={{ selected: active }}
-                        className={`flex-1 flex-row items-center justify-center rounded-xl py-2 ${
-                          active
-                            ? "bg-sky-500/90"
-                            : "bg-transparent"
-                        }`}
+                      />
+                    ))}
+                  </View>
+                  <View style={styles.goalCustomRow}>
+                    <PrismTextField
+                      compact
+                      accessibilityLabel="自定义每日专注目标分钟数"
+                      value={goalInput}
+                      onChangeText={setGoalInput}
+                      placeholder="输入目标分钟（10-600）"
+                      keyboardType="number-pad"
+                      maxLength={3}
+                      style={styles.flexOne}
+                    />
+                    <PrismButton
+                      label="保存目标"
+                      size="compact"
+                      onPress={handleSaveCustomGoal}
+                    />
+                  </View>
+                </View>
+              ) : null}
+            </PrismCard>
+
+            <PrismCard radius={AppCorner.listGroup} padding={16}>
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.cardHeaderLeft}>
+                  <View style={styles.courseTitleRow}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.courseTitle, { color: colorScheme.onSurface }]}
+                    >
+                      {focusCourseName}
+                    </Text>
+                    {hasStarted ? (
+                      <View
+                        style={[
+                          styles.statusBadge,
+                          { backgroundColor: statusPillBg },
+                        ]}
                       >
-                        <Ionicons
-                          name={icon}
-                          size={14}
-                          color={
-                            active
-                              ? "#FFFFFF"
-                              : isDark
-                                ? "#94A3B8"
-                                : "#64748B"
-                          }
-                        />
                         <Text
-                          className={`ml-1.5 text-[12px] font-bold ${
-                            active
-                              ? "text-white"
-                              : "text-slate-600 dark:text-slate-300"
-                          }`}
+                          style={[
+                            styles.statusBadgeText,
+                            { color: statusPillText },
+                          ]}
                         >
-                          {label}
+                          {running
+                            ? sessionMode === "break"
+                              ? "短休中"
+                              : "专注中"
+                            : "已暂停"}
                         </Text>
-                      </Pressable>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text
+                    style={[
+                      styles.courseMeta,
+                      { color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    {!activeFocusSession && activeEntry?.course.teacher
+                      ? `${activeEntry.course.teacher} · `
+                      : ""}
+                    本学科累计专注 {courseFocusMinutes} 分钟
+                  </Text>
+                </View>
+
+                {sessionMode === "break" ? (
+                  <View
+                    style={[
+                      styles.rewardPill,
+                      { backgroundColor: colorScheme.successContainer },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.rewardPillText,
+                        { color: colorScheme.onSuccessContainer },
+                      ]}
+                    >
+                      放松充能
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={styles.modeSwitchRow}>
+                <View
+                  style={[styles.flexOne, hasStarted ? styles.dimmed : null]}
+                  pointerEvents={hasStarted ? "none" : "auto"}
+                >
+                  <PrismSegmentedControl
+                    size="sm"
+                    value={sessionMode}
+                    onChange={handleSelectMode}
+                    options={[
+                      {
+                        key: "focus" as FocusSessionMode,
+                        label: "专注番茄",
+                        icon: "flame-outline",
+                      },
+                      {
+                        key: "break" as FocusSessionMode,
+                        label: "5分钟短休",
+                        icon: "cafe-outline",
+                      },
+                    ]}
+                  />
+                </View>
+
+                <PrismChip
+                  label={ambientOn ? "轻音开" : "轻音关"}
+                  icon={ambientOn ? "musical-notes" : "volume-mute-outline"}
+                  size="sm"
+                  selected={ambientOn}
+                  onPress={handleToggleAmbient}
+                />
+              </View>
+
+              <View style={styles.clockBlock}>
+                <Text
+                  style={[styles.clockText, { color: colorScheme.onSurface }]}
+                >
+                  {formatFocusCountdown(remainingSec)}
+                </Text>
+                <Text
+                  style={[
+                    styles.clockHint,
+                    { color: colorScheme.onSurfaceVariant },
+                  ]}
+                >
+                  {sessionMode === "break"
+                    ? running
+                      ? "短休进行中 · 关闭弹窗也会继续计时并在结束时提醒"
+                      : hasStarted
+                        ? "短休已暂停 · 可继续休息或提前结束"
+                        : "5 分钟短休 · 眺望远方、舒展肩颈再投入下一轮"
+                    : running
+                      ? "专注进行中 · 关闭弹窗或切后台仍精准计时"
+                      : hasStarted
+                        ? "已暂停 · 关闭弹窗会保留进度，可继续专注或提前结算"
+                        : `选择番茄时长，专注 ${presetMin} 分钟开启高效学习`}
+                </Text>
+
+                <View
+                  style={[
+                    styles.progressTrack,
+                    { backgroundColor: insetSurface },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.round(progressRatio * 100)}%`,
+                        backgroundColor:
+                          sessionMode === "break"
+                            ? colorScheme.success
+                            : colorScheme.primary,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              {sessionMode === "focus" ? (
+                <View style={styles.presetGrid}>
+                  {FOCUS_PRESET_MINUTES.map((mins) => {
+                    const selected =
+                      (activeFocusSession
+                        ? Math.round(activeFocusSession.totalSec / 60)
+                        : presetMin) === mins;
+                    return (
+                      <PrismCard
+                        key={mins}
+                        radius={AppCorner.md}
+                        padding={10}
+                        isSelected={selected}
+                        fillsSelection
+                        disabled={hasStarted}
+                        haptic
+                        onPress={() => handleSelectPreset(mins)}
+                        style={[
+                          styles.flexOne,
+                          hasStarted && !selected ? styles.dimmed : null,
+                        ]}
+                        contentStyle={styles.presetCardInner}
+                      >
+                        <Text
+                          style={[
+                            styles.presetTitle,
+                            {
+                              color: selected
+                                ? colorScheme.onPrimary
+                                : colorScheme.onSurface,
+                            },
+                          ]}
+                        >
+                          {mins} 分钟
+                        </Text>
+                        <Text
+                          style={[
+                            styles.presetSub,
+                            {
+                              color: selected
+                                ? rgba(colorScheme.onPrimary, 0.86)
+                                : colorScheme.onSurfaceVariant,
+                            },
+                          ]}
+                        >
+                          {FOCUS_DURATION_HINTS[mins] ?? "专注计时"}
+                        </Text>
+                      </PrismCard>
                     );
                   })}
                 </View>
-              </View>
-
-              {/* 学科快捷选择条 */}
-              {distinctCourses.length > 0 ? (
-                <View className="pb-2.5">
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ paddingHorizontal: 20, gap: 6 }}
-                  >
-                    {distinctCourses.map((item) => {
-                      const isSel =
-                        tab === "focus" && activeFocusSession
-                          ? item.courseKey === focusCourseKey
-                          : item.courseKey === activeCourseKey;
-                      const lockedByFocus = tab === "focus" && hasStarted;
-                      const itemSummary = computeAttendanceSummary(
-                        item.slots,
-                        attendanceByCourse[item.courseKey],
-                        customAbsenceLimits[item.courseKey],
-                      );
-                      return (
-                        <Pressable
-                          key={item.courseKey}
-                          disabled={lockedByFocus}
-                          onPress={() => {
-                            selectHaptic();
-                            setManualKey(item.courseKey);
-                            setCelebration(null);
-                          }}
-                          className={`flex-row items-center rounded-full border px-3 py-1.5 ${
-                            isSel
-                              ? "border-sky-400/75 bg-sky-500/20"
-                              : "border-slate-300/35 bg-white/30 dark:border-white/10 dark:bg-white/[0.05]"
-                          } ${lockedByFocus && !isSel ? "opacity-45" : ""}`}
-                        >
-                          <Text
-                            numberOfLines={1}
-                            className={`max-w-[140px] text-[11.5px] font-semibold ${
-                              isSel
-                                ? "text-sky-700 dark:text-sky-300"
-                                : "text-slate-600 dark:text-slate-300"
-                            }`}
-                          >
-                            {item.course.name}
-                          </Text>
-                          {itemSummary.riskLevel !== "safe" ? (
-                            <View
-                              className={`ml-1.5 h-2 w-2 rounded-full ${
-                                itemSummary.riskLevel === "danger"
-                                  ? "bg-rose-500"
-                                  : "bg-amber-400"
-                              }`}
-                            />
-                          ) : null}
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
               ) : null}
 
-              <ScrollView
-                className="flex-1 px-5"
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ paddingBottom: 24 }}
+              <View style={styles.controlActions}>
+                <PrismButton
+                  label={
+                    running
+                      ? "暂停"
+                      : hasStarted
+                        ? sessionMode === "break"
+                          ? "继续短休"
+                          : "继续专注"
+                        : sessionMode === "break"
+                          ? "开始 5 分钟短休"
+                          : "开始专注"
+                  }
+                  icon={running ? "pause" : "play"}
+                  variant="filled"
+                  size="md"
+                  tintColor={runButtonTint}
+                  onPress={handleToggleRun}
+                  style={styles.flexOne}
+                />
+
+                {hasStarted ? (
+                  <>
+                    <PrismButton
+                      label={sessionMode === "break" ? "结束短休" : "提前结算"}
+                      icon="checkmark-done"
+                      variant="tonal"
+                      size="md"
+                      tintColor={colorScheme.success}
+                      onPress={handleFinishEarly}
+                    />
+                    <Pressable
+                      onPress={handleResetTimer}
+                      accessibilityRole="button"
+                      accessibilityLabel="重置计时"
+                      style={[
+                        styles.iconResetBtn,
+                        { backgroundColor: blockSurface },
+                      ]}
+                    >
+                      <Ionicons
+                        name="refresh"
+                        size={17}
+                        color={colorScheme.onSurfaceVariant}
+                      />
+                    </Pressable>
+                  </>
+                ) : null}
+              </View>
+            </PrismCard>
+
+            {celebration ? (
+              <PrismCard
+                radius={AppCorner.listGroup}
+                padding={16}
+                fill={rgba(colorScheme.success, isDark ? 0.16 : 0.1)}
               >
-                {tab === "focus" ? (
-                  <View className="gap-y-3">
-                    {/* 当前学科与累计专注卡片 */}
-                    <View className="rounded-2xl border border-slate-300/35 bg-white/35 p-4 dark:border-white/10 dark:bg-white/[0.06]">
-                      <View className="flex-row items-center justify-between">
-                        <View className="min-w-0 flex-1 pr-2">
-                          <View className="flex-row items-center gap-1.5">
-                            <Text
-                              numberOfLines={1}
-                              className="shrink text-[15px] font-extrabold text-slate-800 dark:text-white"
-                            >
-                              {focusCourseName}
-                            </Text>
-                            {hasStarted ? (
-                              <View
-                                className={`shrink-0 rounded-full px-2 py-0.5 ${
-                                  running
-                                    ? sessionMode === "break"
-                                      ? "bg-emerald-500/20"
-                                      : "bg-sky-500/20"
-                                    : "bg-amber-500/20"
-                                }`}
-                              >
-                                <Text
-                                  className={`text-[9.5px] font-bold ${
-                                    running
-                                      ? sessionMode === "break"
-                                        ? "text-emerald-700 dark:text-emerald-300"
-                                        : "text-sky-700 dark:text-sky-300"
-                                      : "text-amber-700 dark:text-amber-300"
-                                  }`}
-                                >
-                                  {running
-                                    ? sessionMode === "break"
-                                      ? "短休中"
-                                      : "专注中"
-                                    : "已暂停"}
-                                </Text>
-                              </View>
-                            ) : null}
-                          </View>
-                          <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            {!activeFocusSession && activeEntry?.course.teacher
-                              ? `${activeEntry.course.teacher} · `
-                              : ""}
-                            本学科累计专注 {courseFocusMinutes} 分钟
-                          </Text>
-                        </View>
-                        {sessionMode === "focus" ? (
-                          <View className="rounded-full border border-amber-400/40 bg-amber-500/15 px-2.5 py-1">
-                            <Text className="text-[10.5px] font-bold text-amber-700 dark:text-amber-300">
-                              预计 +{previewReward.coins} dark币
-                            </Text>
-                          </View>
-                        ) : (
-                          <View className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1">
-                            <Text className="text-[10.5px] font-bold text-emerald-700 dark:text-emerald-300">
-                              放松充能
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-
-                      {/* 模式切换（专注 / 5分钟短休） + 轻音伴读开关 */}
-                      <View className="mt-3 flex-row items-center justify-between gap-2">
-                        <View className="flex-1 flex-row rounded-xl border border-slate-300/30 bg-white/30 p-0.5 dark:border-white/10 dark:bg-white/[0.04]">
-                          {(
-                            [
-                              ["focus", "专注番茄", "flame-outline"],
-                              ["break", "5分钟短休", "cafe-outline"],
-                            ] as const
-                          ).map(([modeKey, label, icon]) => {
-                            const active = sessionMode === modeKey;
-                            return (
-                              <Pressable
-                                key={modeKey}
-                                disabled={hasStarted}
-                                onPress={() => handleSelectMode(modeKey)}
-                                className={`flex-1 flex-row items-center justify-center rounded-lg py-1.5 ${
-                                  active
-                                    ? modeKey === "break"
-                                      ? "bg-emerald-500/90"
-                                      : "bg-sky-500/90"
-                                    : "bg-transparent"
-                                } ${hasStarted && !active ? "opacity-40" : ""}`}
-                              >
-                                <Ionicons
-                                  name={icon}
-                                  size={12}
-                                  color={
-                                    active
-                                      ? "#FFFFFF"
-                                      : isDark
-                                        ? "#94A3B8"
-                                        : "#64748B"
-                                  }
-                                />
-                                <Text
-                                  className={`ml-1 text-[11px] font-bold ${
-                                    active
-                                      ? "text-white"
-                                      : "text-slate-600 dark:text-slate-300"
-                                  }`}
-                                >
-                                  {label}
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-
-                        <Pressable
-                          onPress={handleToggleAmbient}
-                          accessibilityRole="switch"
-                          accessibilityState={{ checked: ambientOn }}
-                          accessibilityLabel="轻音伴读开关"
-                          className={`flex-row items-center rounded-xl border px-2.5 py-1.5 ${
-                            ambientOn
-                              ? "border-violet-400/60 bg-violet-500/20"
-                              : "border-slate-300/30 bg-white/30 dark:border-white/10 dark:bg-white/[0.04]"
-                          }`}
-                        >
-                          <Ionicons
-                            name={
-                              ambientOn
-                                ? "musical-notes"
-                                : "volume-mute-outline"
-                            }
-                            size={13}
-                            color={
-                              ambientOn
-                                ? isDark
-                                  ? "#C4B5FD"
-                                  : "#7C3AED"
-                                : isDark
-                                  ? "#94A3B8"
-                                  : "#64748B"
-                            }
-                          />
-                          <Text
-                            className={`ml-1 text-[10.5px] font-semibold ${
-                              ambientOn
-                                ? "text-violet-700 dark:text-violet-300"
-                                : "text-slate-500 dark:text-slate-400"
-                            }`}
-                          >
-                            {ambientOn ? "轻音开" : "轻音关"}
-                          </Text>
-                        </Pressable>
-                      </View>
-
-                      {/* 倒计时主盘 */}
-                      <View className="mt-4 items-center py-2">
-                        <Text
-                          className="text-[46px] font-black tracking-widest text-slate-800 dark:text-white"
-                          style={{ fontVariant: ["tabular-nums"] }}
-                        >
-                          {formatFocusCountdown(remainingSec)}
-                        </Text>
-                        <Text className="mt-1 text-center text-[11.5px] font-medium text-slate-500 dark:text-slate-400">
-                          {sessionMode === "break"
-                            ? running
-                              ? "短休进行中 · 关闭弹窗也会继续计时并在结束时提醒"
-                              : hasStarted
-                                ? "短休已暂停 · 可继续休息或提前结束"
-                                : "5 分钟短休 · 眺望远方、舒展肩颈再投入下一轮"
-                            : running
-                              ? "专注进行中 · 关闭弹窗或切后台仍精准计时，完成即得 dark币"
-                              : hasStarted
-                                ? "已暂停 · 关闭弹窗会保留进度，可继续专注或提前结算"
-                                : `选择番茄时长，完成 ${presetMin} 分钟可获 +${previewReward.coins} dark币`}
-                        </Text>
-
-                        {/* 进度条 */}
-                        <View className="mt-3.5 h-2.5 w-full overflow-hidden rounded-full bg-slate-300/40 dark:bg-white/10">
-                          <View
-                            className={`h-full rounded-full ${
-                              sessionMode === "break"
-                                ? "bg-emerald-500"
-                                : "bg-sky-500"
-                            }`}
-                            style={{ width: `${Math.round(progressRatio * 100)}%` }}
-                          />
-                        </View>
-                      </View>
-
-                      {/* 15 / 25 / 45 预设档位（仅专注模式显示） */}
-                      {sessionMode === "focus" ? (
-                        <View className="mt-3 flex-row gap-2">
-                          {FOCUS_PRESET_MINUTES.map((mins) => {
-                            const selected =
-                              (activeFocusSession
-                                ? Math.round(activeFocusSession.totalSec / 60)
-                                : presetMin) === mins;
-                            const est = buildFarmRewardForFocus(
-                              mins,
-                              focusCourseName,
-                            );
-                            return (
-                              <Pressable
-                                key={mins}
-                                disabled={hasStarted}
-                                onPress={() => handleSelectPreset(mins)}
-                                className={`flex-1 items-center rounded-xl border py-2 ${
-                                  selected
-                                    ? "border-sky-400/75 bg-sky-500/20"
-                                    : "border-slate-300/30 bg-white/30 dark:border-white/10 dark:bg-white/[0.04]"
-                                } ${hasStarted && !selected ? "opacity-40" : ""}`}
-                              >
-                                <Text
-                                  className={`text-[13px] font-bold ${
-                                    selected
-                                      ? "text-sky-700 dark:text-sky-300"
-                                      : "text-slate-700 dark:text-slate-200"
-                                  }`}
-                                >
-                                  {mins} 分钟
-                                </Text>
-                                <Text className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                                  +{est.coins} dark币 · +{est.growthBoostMin}m
-                                </Text>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      ) : null}
-
-                      {/* 计时控制按钮 */}
-                      <View className="mt-4 flex-row gap-2">
-                        <Pressable
-                          onPress={handleToggleRun}
-                          accessibilityRole="button"
-                          className={`flex-1 flex-row items-center justify-center rounded-2xl py-3 ${
-                            running
-                              ? "bg-amber-500"
-                              : sessionMode === "break"
-                                ? "bg-emerald-500"
-                                : "bg-sky-500"
-                          }`}
-                        >
-                          <Ionicons
-                            name={running ? "pause" : "play"}
-                            size={16}
-                            color="#FFFFFF"
-                          />
-                          <Text className="ml-1.5 text-[13.5px] font-bold text-white">
-                            {running
-                              ? "暂停"
-                              : hasStarted
-                                ? sessionMode === "break"
-                                  ? "继续短休"
-                                  : "继续专注"
-                                : sessionMode === "break"
-                                  ? "开始 5 分钟短休"
-                                  : "开始专注"}
-                          </Text>
-                        </Pressable>
-
-                        {hasStarted ? (
-                          <>
-                            <Pressable
-                              onPress={handleFinishEarly}
-                              accessibilityRole="button"
-                              className="flex-row items-center justify-center rounded-2xl border border-emerald-400/50 bg-emerald-500/15 px-3.5 py-3"
-                            >
-                              <Ionicons
-                                name="checkmark-done"
-                                size={16}
-                                color="#10B981"
-                              />
-                              <Text className="ml-1 text-[12.5px] font-bold text-emerald-700 dark:text-emerald-300">
-                                {sessionMode === "break" ? "结束短休" : "提前结算"}
-                              </Text>
-                            </Pressable>
-                            <Pressable
-                              onPress={handleResetTimer}
-                              accessibilityRole="button"
-                              accessibilityLabel="重置计时"
-                              className="items-center justify-center rounded-2xl border border-slate-300/35 bg-white/30 px-3.5 py-3 dark:border-white/10 dark:bg-white/[0.06]"
-                            >
-                              <Ionicons
-                                name="refresh"
-                                size={16}
-                                color={isDark ? "#CBD5E1" : "#64748B"}
-                              />
-                            </Pressable>
-                          </>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    {/* 专注 / 短休完成庆祝卡片 */}
-                    {celebration ? (
-                      <View className="rounded-2xl border border-emerald-400/50 bg-emerald-500/15 p-4">
-                        {celebration.mode === "focus" && celebration.reward ? (
-                          <>
-                            <View className="flex-row items-center">
-                              <View className="h-10 w-10 items-center justify-center rounded-2xl bg-emerald-500/20">
-                                <Ionicons
-                                  name="sparkles"
-                                  size={20}
-                                  color="#10B981"
-                                />
-                              </View>
-                              <View className="ml-3 flex-1">
-                                <Text className="text-[14px] font-extrabold text-emerald-800 dark:text-emerald-200">
-                                  +{celebration.reward.coins} dark币 · 已存入农场奖励箱！
-                                </Text>
-                                <Text className="mt-0.5 text-[11px] text-emerald-700/85 dark:text-emerald-300/85">
-                                  {celebration.reward.title} · 作物加速 +
-                                  {celebration.reward.growthBoostMin} 分钟
-                                </Text>
-                              </View>
-                            </View>
-                            <View className="mt-3 flex-row gap-2">
-                              <Pressable
-                                onPress={handleStartShortBreak}
-                                accessibilityRole="button"
-                                className="flex-1 flex-row items-center justify-center rounded-xl bg-teal-600 py-2.5"
-                              >
-                                <Ionicons
-                                  name="cafe-outline"
-                                  size={14}
-                                  color="#FFFFFF"
-                                />
-                                <Text className="ml-1 text-[12px] font-bold text-white">
-                                  5分钟短休
-                                </Text>
-                              </Pressable>
-                              <Pressable
-                                onPress={handleVisitFarm}
-                                accessibilityRole="button"
-                                className="flex-1 items-center justify-center rounded-xl bg-emerald-600 py-2.5"
-                              >
-                                <Text className="text-[12px] font-bold text-white">
-                                  去doordoor农场领奖
-                                </Text>
-                              </Pressable>
-                              <Pressable
-                                onPress={() => {
-                                  selectHaptic();
-                                  setCelebration(null);
-                                }}
-                                accessibilityRole="button"
-                                className="items-center justify-center rounded-xl border border-emerald-500/35 bg-white/40 px-3 py-2.5 dark:bg-white/10"
-                              >
-                                <Text className="text-[12px] font-semibold text-emerald-800 dark:text-emerald-200">
-                                  继续
-                                </Text>
-                              </Pressable>
-                            </View>
-                          </>
-                        ) : (
-                          <>
-                            <View className="flex-row items-center">
-                              <View className="h-10 w-10 items-center justify-center rounded-2xl bg-teal-500/20">
-                                <Ionicons
-                                  name="cafe-outline"
-                                  size={20}
-                                  color="#14B8A6"
-                                />
-                              </View>
-                              <View className="ml-3 flex-1">
-                                <Text className="text-[14px] font-extrabold text-emerald-800 dark:text-emerald-200">
-                                  短休完成 · 精力已充能！
-                                </Text>
-                                <Text className="mt-0.5 text-[11px] text-emerald-700/85 dark:text-emerald-300/85">
-                                  已放松 {celebration.minutes} 分钟，准备开启下一轮「
-                                  {celebration.courseName}」专注吧
-                                </Text>
-                              </View>
-                            </View>
-                            <View className="mt-3 flex-row gap-2">
-                              <Pressable
-                                onPress={() => {
-                                  selectHaptic();
-                                  setDraftMode("focus");
-                                  setCelebration(null);
-                                }}
-                                accessibilityRole="button"
-                                className="flex-1 items-center rounded-xl bg-sky-500 py-2.5"
-                              >
-                                <Text className="text-[12.5px] font-bold text-white">
-                                  回到番茄专注
-                                </Text>
-                              </Pressable>
-                            </View>
-                          </>
-                        )}
-                      </View>
-                    ) : null}
-
-                    {/* 奖励联动说明 */}
-                    <View className="rounded-2xl border border-slate-300/25 bg-white/20 px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
-                      <View className="flex-row items-center justify-between">
-                        <View className="flex-1 pr-3">
-                          <Text className="text-[12px] font-bold text-slate-700 dark:text-slate-200">
-                            学习奖励闭环
-                          </Text>
-                          <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            完成番茄专注、勾掉作业/复习/考试均会自动掉落 dark币，进入doordoor农场时自动结算到账。
-                          </Text>
-                        </View>
-                        {pendingFarmRewards.length > 0 ? (
-                          <Pressable
-                            onPress={handleVisitFarm}
-                            className="shrink-0 rounded-full bg-amber-500/20 px-3 py-1.5"
-                          >
-                            <Text className="text-[11px] font-bold text-amber-700 dark:text-amber-300">
-                              去领取 ({pendingFarmRewards.length})
-                            </Text>
-                          </Pressable>
-                        ) : null}
-                      </View>
-                    </View>
-                  </View>
-                ) : (
-                  /* ---------------- Tab 2: 考勤与缺勤预警 ---------------- */
-                  <View className="gap-y-3">
-                    {/* 高风险大肥鱼警报横幅 */}
-                    {attendanceSummary.riskLevel !== "safe" ? (
+                {celebration.mode === "focus" ? (
+                  <>
+                    <View style={styles.celebrateRow}>
                       <View
-                        className={`flex-row items-center rounded-2xl border p-3.5 ${
-                          attendanceSummary.riskLevel === "danger"
-                            ? "border-rose-500/50 bg-rose-500/15"
-                            : "border-amber-400/50 bg-amber-500/15"
-                        }`}
+                        style={[
+                          styles.celebrateIcon,
+                          { backgroundColor: colorScheme.successContainer },
+                        ]}
                       >
-                        <WhaleAvatar size={38} variant="dock" />
-                        <View className="ml-3 flex-1">
-                          <Text
-                            className={`text-[12.5px] font-extrabold ${
-                              attendanceSummary.riskLevel === "danger"
-                                ? "text-rose-700 dark:text-rose-300"
-                                : "text-amber-800 dark:text-amber-200"
-                            }`}
-                          >
-                            {attendanceSummary.riskLevel === "danger"
-                              ? "大肥鱼紧急警报 · 已触发考勤红线！"
-                              : "大肥鱼考勤提醒 · 即将触及红线"}
-                          </Text>
-                          <Text
-                            className={`mt-0.5 text-[11px] leading-4 ${
-                              attendanceSummary.riskLevel === "danger"
-                                ? "text-rose-700/90 dark:text-rose-200/90"
-                                : "text-amber-800/85 dark:text-amber-200/85"
-                            }`}
-                          >
-                            {attendanceSummary.riskLevel === "danger"
-                              ? `「${activeCourseName}」已缺勤 ${attendanceSummary.absent} 次（红线 ${attendanceSummary.redline} 次），可能影响平时分或考试资格，下次务必到课并及时与老师沟通！`
-                              : `「${activeCourseName}」已缺勤 ${attendanceSummary.absent} 次，距离红线（${attendanceSummary.redline} 次）仅剩 1 次余量，千万别再漏签啦！`}
-                          </Text>
-                        </View>
-                      </View>
-                    ) : null}
-
-                    {/* 红线进度卡片 + 可调步进器 */}
-                    <View className="rounded-2xl border border-slate-300/35 bg-white/35 p-4 dark:border-white/10 dark:bg-white/[0.06]">
-                      <View className="flex-row items-center justify-between">
-                        <View className="min-w-0 flex-1 pr-2">
-                          <Text
-                            numberOfLines={1}
-                            className="text-[15px] font-extrabold text-slate-800 dark:text-white"
-                          >
-                            {activeCourseName}
-                          </Text>
-                          <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            出勤 {attendanceSummary.present} · 请假{" "}
-                            {attendanceSummary.leave} · 预计总课次{" "}
-                            {attendanceSummary.totalExpected}
-                          </Text>
-                        </View>
-                        <View
-                          className={`rounded-full border px-2.5 py-1 ${
-                            attendanceSummary.riskLevel === "danger"
-                              ? "border-rose-500/45 bg-rose-500/18"
-                              : attendanceSummary.riskLevel === "warn"
-                                ? "border-amber-400/45 bg-amber-500/18"
-                                : "border-emerald-400/40 bg-emerald-500/15"
-                          }`}
-                        >
-                          <Text
-                            className={`text-[10.5px] font-bold ${
-                              attendanceSummary.riskLevel === "danger"
-                                ? "text-rose-700 dark:text-rose-300"
-                                : attendanceSummary.riskLevel === "warn"
-                                  ? "text-amber-700 dark:text-amber-300"
-                                  : "text-emerald-700 dark:text-emerald-300"
-                            }`}
-                          >
-                            {attendanceSummary.riskLevel === "danger"
-                              ? "已触红线"
-                              : attendanceSummary.riskLevel === "warn"
-                                ? "剩余 1 次"
-                                : `还可缺 ${attendanceSummary.remainingBeforeRedline} 次`}
-                          </Text>
-                        </View>
-                      </View>
-
-                      <View className="mt-3 flex-row items-baseline justify-between">
-                        <Text className="text-[13px] font-bold text-slate-800 dark:text-slate-100">
-                          已缺勤 {attendanceSummary.absent} / 红线{" "}
-                          {attendanceSummary.redline} 次
-                        </Text>
-                        <Text className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                          默认 1/3 规则：{defaultRedline} 次
-                        </Text>
-                      </View>
-
-                      <View className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-slate-300/40 dark:bg-white/10">
-                        <View
-                          className={`h-full rounded-full ${
-                            attendanceSummary.riskLevel === "danger"
-                              ? "bg-rose-500"
-                              : attendanceSummary.riskLevel === "warn"
-                                ? "bg-amber-400"
-                                : "bg-emerald-500"
-                          }`}
-                          style={{ width: `${Math.round(redlineRatio * 100)}%` }}
+                        <Ionicons
+                          name="sparkles"
+                          size={20}
+                          color={colorScheme.success}
                         />
                       </View>
-
-                      {/* 红线 ±1 步进器 */}
-                      <View className="mt-3.5 flex-row items-center justify-between rounded-xl border border-slate-300/25 bg-white/35 px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.04]">
-                        <View>
-                          <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-                            自定义缺勤红线
-                          </Text>
-                          <Text className="text-[10px] text-slate-500 dark:text-slate-400">
-                            按老师要求手动调整上限
-                          </Text>
-                        </View>
-                        <View className="flex-row items-center gap-2">
-                          {customLimit !== undefined ? (
-                            <Pressable
-                              onPress={() => {
-                                selectHaptic();
-                                setCustomAbsenceLimit(activeCourseKey, null);
-                              }}
-                              className="rounded-lg bg-slate-400/15 px-2 py-1 dark:bg-white/10"
-                            >
-                              <Text className="text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                                恢复默认
-                              </Text>
-                            </Pressable>
-                          ) : null}
-                          <Pressable
-                            onPress={() => handleStepRedline(-1)}
-                            disabled={attendanceSummary.redline <= 1}
-                            accessibilityRole="button"
-                            accessibilityLabel="减少缺勤红线"
-                            className={`h-7 w-7 items-center justify-center rounded-lg bg-slate-400/15 dark:bg-white/10 ${
-                              attendanceSummary.redline <= 1 ? "opacity-35" : ""
-                            }`}
-                          >
-                            <Ionicons
-                              name="remove"
-                              size={15}
-                              color={isDark ? "#E2E8F0" : "#334155"}
-                            />
-                          </Pressable>
-                          <Text className="min-w-[26px] text-center text-[13px] font-bold text-slate-800 dark:text-white">
-                            {attendanceSummary.redline}
-                          </Text>
-                          <Pressable
-                            onPress={() => handleStepRedline(1)}
-                            accessibilityRole="button"
-                            accessibilityLabel="增加缺勤红线"
-                            className="h-7 w-7 items-center justify-center rounded-lg bg-slate-400/15 dark:bg-white/10"
-                          >
-                            <Ionicons
-                              name="add"
-                              size={15}
-                              color={isDark ? "#E2E8F0" : "#334155"}
-                            />
-                          </Pressable>
-                        </View>
+                      <View style={styles.celebrateTextCol}>
+                        <Text
+                          style={[
+                            styles.celebrateTitle,
+                            { color: colorScheme.onSuccessContainer },
+                          ]}
+                        >
+                          已完成 {celebration.minutes} 分钟「{celebration.courseName}」专注！
+                        </Text>
+                        <Text
+                          style={[
+                            styles.celebrateSub,
+                            { color: colorScheme.onSurfaceVariant },
+                          ]}
+                        >
+                          今日累计专注 {todayFocusMinutes} / 目标 {dailyFocusGoalMinutes} 分钟
+                        </Text>
                       </View>
                     </View>
-
-                    {/* 今日一键打卡按钮 */}
-                    <View className="rounded-2xl border border-slate-300/35 bg-white/35 p-3.5 dark:border-white/10 dark:bg-white/[0.06]">
-                      <Text className="mb-2.5 text-[12px] font-bold text-slate-700 dark:text-slate-200">
-                        今日打卡（{todayIso}）
-                      </Text>
-                      <View className="flex-row gap-2">
-                        {(["present", "leave", "absent"] as const).map(
-                          (status) => {
-                            const meta = STATUS_META[status];
-                            return (
-                              <Pressable
-                                key={status}
-                                onPress={() => handleCheckIn(status)}
-                                accessibilityRole="button"
-                                className={`flex-1 flex-row items-center justify-center rounded-xl border py-2.5 ${meta.badgeClass}`}
-                              >
-                                <Ionicons
-                                  name={meta.icon}
-                                  size={15}
-                                  color={meta.color}
-                                />
-                                <Text
-                                  className={`ml-1 text-[12.5px] font-bold ${meta.textClass}`}
-                                >
-                                  {meta.label}
-                                </Text>
-                              </Pressable>
-                            );
-                          },
-                        )}
+                    <View style={styles.celebrateActions}>
+                      <PrismButton
+                        label="5分钟短休"
+                        icon="cafe-outline"
+                        variant="tonal"
+                        size="section"
+                        tintColor={colorScheme.primary}
+                        onPress={handleStartShortBreak}
+                        style={styles.flexOne}
+                      />
+                      <PrismButton
+                        label="继续专注"
+                        variant="filled"
+                        size="section"
+                        onPress={() => {
+                          selectHaptic();
+                          setCelebration(null);
+                        }}
+                        style={styles.flexOne}
+                      />
+                    </View>
+                  </>
+                ) : (
+                  <>
+                    <View style={styles.celebrateRow}>
+                      <View
+                        style={[
+                          styles.celebrateIcon,
+                          { backgroundColor: colorScheme.primaryContainer },
+                        ]}
+                      >
+                        <Ionicons
+                          name="cafe-outline"
+                          size={20}
+                          color={colorScheme.primary}
+                        />
+                      </View>
+                      <View style={styles.celebrateTextCol}>
+                        <Text
+                          style={[
+                            styles.celebrateTitle,
+                            { color: colorScheme.onSurface },
+                          ]}
+                        >
+                          短休完成 · 精力已充能！
+                        </Text>
+                        <Text
+                          style={[
+                            styles.celebrateSub,
+                            { color: colorScheme.onSurfaceVariant },
+                          ]}
+                        >
+                          已放松 {celebration.minutes} 分钟，准备开启下一轮「
+                          {celebration.courseName}」专注吧
+                        </Text>
                       </View>
                     </View>
-
-                    {/* 近期打卡记录 */}
-                    <View className="rounded-2xl border border-slate-300/35 bg-white/30 p-3.5 dark:border-white/10 dark:bg-white/[0.05]">
-                      <Text className="mb-2 text-[12px] font-bold text-slate-700 dark:text-slate-200">
-                        近期打卡记录（{records.length}）
-                      </Text>
-                      {records.length === 0 ? (
-                        <View className="items-center py-5">
-                          <Ionicons
-                            name="calendar-outline"
-                            size={22}
-                            color="#94A3B8"
-                          />
-                          <Text className="mt-1.5 text-[11.5px] text-slate-500 dark:text-slate-400">
-                            还没有这门课的打卡记录，点上方按钮即可一键记录
-                          </Text>
-                        </View>
-                      ) : (
-                        <View className="gap-y-2">
-                          {records.slice(0, 30).map((rec) => {
-                            const meta = STATUS_META[rec.status];
-                            return (
-                              <View
-                                key={rec.id}
-                                className="flex-row items-center justify-between rounded-xl border border-slate-300/25 bg-white/40 px-3 py-2 dark:border-white/[0.08] dark:bg-white/[0.04]"
-                              >
-                                <View className="flex-row items-center">
-                                  <View
-                                    className={`rounded-md border px-2 py-0.5 ${meta.badgeClass}`}
-                                  >
-                                    <Text
-                                      className={`text-[10.5px] font-bold ${meta.textClass}`}
-                                    >
-                                      {meta.shortLabel}
-                                    </Text>
-                                  </View>
-                                  <Text className="ml-2.5 text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-                                    {rec.dateIso}
-                                  </Text>
-                                  {rec.note ? (
-                                    <Text
-                                      numberOfLines={1}
-                                      className="ml-2 max-w-[120px] text-[11px] text-slate-500 dark:text-slate-400"
-                                    >
-                                      {rec.note}
-                                    </Text>
-                                  ) : null}
-                                </View>
-                                <Pressable
-                                  onPress={() => {
-                                    selectHaptic();
-                                    removeAttendanceRecord(
-                                      activeCourseKey,
-                                      rec.id,
-                                    );
-                                  }}
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`删除 ${rec.dateIso} 记录`}
-                                  hitSlop={8}
-                                  className="h-7 w-7 items-center justify-center rounded-full bg-slate-400/10 dark:bg-white/[0.06]"
-                                >
-                                  <Ionicons
-                                    name="trash-outline"
-                                    size={13.5}
-                                    color="#94A3B8"
-                                  />
-                                </Pressable>
-                              </View>
-                            );
-                          })}
-                        </View>
-                      )}
+                    <View style={styles.celebrateActions}>
+                      <PrismButton
+                        label="回到番茄专注"
+                        variant="filled"
+                        size="section"
+                        onPress={() => {
+                          selectHaptic();
+                          setDraftMode("focus");
+                          setCelebration(null);
+                        }}
+                        style={styles.flexOne}
+                      />
                     </View>
-                  </View>
+                  </>
                 )}
-              </ScrollView>
-            </GlassContainer>
-          </Animated.View>
-        </View>
-      </GlassTargetProvider>
-    </Modal>
+              </PrismCard>
+            ) : null}
+          </View>
+        ) : (
+          <View style={styles.sectionGap}>
+            {attendanceSummary.riskLevel !== "safe" ? (
+              <PrismCard
+                radius={AppCorner.listGroup}
+                padding={14}
+                fill={
+                  attendanceSummary.riskLevel === "danger"
+                    ? colorScheme.errorContainer
+                    : colorScheme.warningContainer
+                }
+                contentStyle={styles.riskBannerInner}
+              >
+                <WhaleAvatar size={38} variant="dock" />
+                <View style={styles.riskTextCol}>
+                  <Text
+                    style={[
+                      styles.riskTitle,
+                      {
+                        color:
+                          attendanceSummary.riskLevel === "danger"
+                            ? colorScheme.onErrorContainer
+                            : colorScheme.onWarningContainer,
+                      },
+                    ]}
+                  >
+                    {attendanceSummary.riskLevel === "danger"
+                      ? "大肥鱼紧急警报 · 已触发考勤红线！"
+                      : "大肥鱼考勤提醒 · 即将触及红线"}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.riskBody,
+                      {
+                        color:
+                          attendanceSummary.riskLevel === "danger"
+                            ? colorScheme.onErrorContainer
+                            : colorScheme.onWarningContainer,
+                      },
+                    ]}
+                  >
+                    {attendanceSummary.riskLevel === "danger"
+                      ? `「${activeCourseName}」已缺勤 ${attendanceSummary.absent} 次（红线 ${attendanceSummary.redline} 次），可能影响平时分或考试资格，下次务必到课并及时与老师沟通！`
+                      : `「${activeCourseName}」已缺勤 ${attendanceSummary.absent} 次，距离红线（${attendanceSummary.redline} 次）仅剩 1 次余量，千万别再漏签啦！`}
+                  </Text>
+                </View>
+              </PrismCard>
+            ) : null}
+
+            <PrismCard radius={AppCorner.listGroup} padding={16}>
+              <View style={styles.cardHeaderRow}>
+                <View style={styles.cardHeaderLeft}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.courseTitle, { color: colorScheme.onSurface }]}
+                  >
+                    {activeCourseName}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.courseMeta,
+                      { color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    出勤 {attendanceSummary.present} · 请假{" "}
+                    {attendanceSummary.leave} · 预计总课次{" "}
+                    {attendanceSummary.totalExpected}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.rewardPill,
+                    {
+                      backgroundColor:
+                        attendanceSummary.riskLevel === "danger"
+                          ? colorScheme.errorContainer
+                          : attendanceSummary.riskLevel === "warn"
+                            ? colorScheme.warningContainer
+                            : colorScheme.successContainer,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.rewardPillText,
+                      {
+                        color:
+                          attendanceSummary.riskLevel === "danger"
+                            ? colorScheme.onErrorContainer
+                            : attendanceSummary.riskLevel === "warn"
+                              ? colorScheme.onWarningContainer
+                              : colorScheme.onSuccessContainer,
+                      },
+                    ]}
+                  >
+                    {attendanceSummary.riskLevel === "danger"
+                      ? "已触红线"
+                      : attendanceSummary.riskLevel === "warn"
+                        ? "剩余 1 次"
+                        : `还可缺 ${attendanceSummary.remainingBeforeRedline} 次`}
+                  </Text>
+                </View>
+              </View>
+
+              <View style={styles.redlineMetaRow}>
+                <Text
+                  style={[styles.redlineCount, { color: colorScheme.onSurface }]}
+                >
+                  已缺勤 {attendanceSummary.absent} / 红线{" "}
+                  {attendanceSummary.redline} 次
+                </Text>
+                <Text
+                  style={[
+                    styles.redlineDefault,
+                    { color: colorScheme.onSurfaceVariant },
+                  ]}
+                >
+                  默认 1/3 规则：{defaultRedline} 次
+                </Text>
+              </View>
+
+              <View
+                style={[styles.progressTrack, { backgroundColor: insetSurface }]}
+              >
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.round(redlineRatio * 100)}%`,
+                      backgroundColor:
+                        attendanceSummary.riskLevel === "danger"
+                          ? colorScheme.destructive
+                          : attendanceSummary.riskLevel === "warn"
+                            ? colorScheme.warning
+                            : colorScheme.success,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View
+                style={[styles.stepperBox, { backgroundColor: blockSurface }]}
+              >
+                <View>
+                  <Text
+                    style={[
+                      styles.stepperTitle,
+                      { color: colorScheme.onSurface },
+                    ]}
+                  >
+                    自定义缺勤红线
+                  </Text>
+                  <Text
+                    style={[
+                      styles.stepperSub,
+                      { color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    按老师要求手动调整上限
+                  </Text>
+                </View>
+                <View style={styles.stepperControls}>
+                  {customLimit !== undefined ? (
+                    <PrismChip
+                      label="恢复默认"
+                      size="sm"
+                      onPress={() => {
+                        selectHaptic();
+                        setCustomAbsenceLimit(activeCourseKey, null);
+                      }}
+                    />
+                  ) : null}
+                  <Pressable
+                    onPress={() => handleStepRedline(-1)}
+                    disabled={attendanceSummary.redline <= 1}
+                    accessibilityRole="button"
+                    accessibilityLabel="减少缺勤红线"
+                    style={[
+                      styles.stepBtn,
+                      { backgroundColor: insetSurface },
+                      attendanceSummary.redline <= 1 ? styles.dimmed : null,
+                    ]}
+                  >
+                    <Ionicons
+                      name="remove"
+                      size={15}
+                      color={colorScheme.onSurface}
+                    />
+                  </Pressable>
+                  <Text
+                    style={[
+                      styles.stepperVal,
+                      { color: colorScheme.onSurface },
+                    ]}
+                  >
+                    {attendanceSummary.redline}
+                  </Text>
+                  <Pressable
+                    onPress={() => handleStepRedline(1)}
+                    accessibilityRole="button"
+                    accessibilityLabel="增加缺勤红线"
+                    style={[styles.stepBtn, { backgroundColor: insetSurface }]}
+                  >
+                    <Ionicons
+                      name="add"
+                      size={15}
+                      color={colorScheme.onSurface}
+                    />
+                  </Pressable>
+                </View>
+              </View>
+            </PrismCard>
+
+            <PrismCard radius={AppCorner.listGroup} padding={14}>
+              <Text
+                style={[styles.blockTitle, { color: colorScheme.onSurface }]}
+              >
+                今日打卡（{todayIso}）
+              </Text>
+              <View style={styles.checkInRow}>
+                {(["present", "leave", "absent"] as const).map((status) => {
+                  const meta = statusMeta[status];
+                  return (
+                    <PrismCard
+                      key={status}
+                      radius={AppCorner.md}
+                      padding={10}
+                      haptic
+                      fill={meta.bg}
+                      onPress={() => handleCheckIn(status)}
+                      style={styles.flexOne}
+                      contentStyle={styles.checkInBtnInner}
+                    >
+                      <Ionicons name={meta.icon} size={15} color={meta.tint} />
+                      <Text style={[styles.checkInLabel, { color: meta.tint }]}>
+                        {meta.label}
+                      </Text>
+                    </PrismCard>
+                  );
+                })}
+              </View>
+            </PrismCard>
+
+            <PrismCard radius={AppCorner.listGroup} padding={14}>
+              <Text
+                style={[styles.blockTitle, { color: colorScheme.onSurface }]}
+              >
+                近期打卡记录（{records.length}）
+              </Text>
+              {records.length === 0 ? (
+                <View style={styles.emptyRecords}>
+                  <Ionicons
+                    name="calendar-outline"
+                    size={22}
+                    color={colorScheme.onSurfaceVariant}
+                  />
+                  <Text
+                    style={[
+                      styles.emptyRecordsText,
+                      { color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    还没有这门课的打卡记录，点上方按钮即可一键记录
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.recordsList}>
+                  {records.slice(0, 30).map((rec) => {
+                    const meta = statusMeta[rec.status];
+                    return (
+                      <View
+                        key={rec.id}
+                        style={[
+                          styles.recordRow,
+                          { backgroundColor: blockSurface },
+                        ]}
+                      >
+                        <View style={styles.recordLeft}>
+                          <View
+                            style={[
+                              styles.recordBadge,
+                              { backgroundColor: meta.bg },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.recordBadgeText,
+                                { color: meta.tint },
+                              ]}
+                            >
+                              {meta.shortLabel}
+                            </Text>
+                          </View>
+                          <Text
+                            style={[
+                              styles.recordDate,
+                              { color: colorScheme.onSurface },
+                            ]}
+                          >
+                            {rec.dateIso}
+                          </Text>
+                          {rec.note ? (
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.recordNote,
+                                { color: colorScheme.onSurfaceVariant },
+                              ]}
+                            >
+                              {rec.note}
+                            </Text>
+                          ) : null}
+                        </View>
+                        <Pressable
+                          onPress={() => {
+                            selectHaptic();
+                            removeAttendanceRecord(activeCourseKey, rec.id);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`删除 ${rec.dateIso} 记录`}
+                          hitSlop={8}
+                          style={[
+                            styles.deleteBtn,
+                            { backgroundColor: insetSurface },
+                          ]}
+                        >
+                          <Ionicons
+                            name="trash-outline"
+                            size={13.5}
+                            color={colorScheme.onSurfaceVariant}
+                          />
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </PrismCard>
+          </View>
+        )}
+      </ScrollView>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  goalHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  goalLeftCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  goalLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  goalTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  goalReachedPill: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  goalReachedText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  goalMetricRow: {
+    marginTop: 4,
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 6,
+  },
+  goalBigValue: {
+    fontSize: 30,
+    fontWeight: "900",
+    fontVariant: ["tabular-nums"],
+  },
+  goalUnit: {
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  goalTrack: {
+    marginTop: 12,
+    height: 8,
+    width: "100%",
+    borderRadius: AppCorner.full,
+    overflow: "hidden",
+  },
+  goalFill: {
+    height: "100%",
+    borderRadius: AppCorner.full,
+  },
+  goalEditorWrap: {
+    marginTop: 12,
+    gap: 10,
+  },
+  goalChipsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 6,
+  },
+  goalCustomRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  tabSegment: {
+    marginHorizontal: 20,
+    marginBottom: 10,
+  },
+  courseScroll: {
+    flexGrow: 0,
+    marginBottom: 10,
+  },
+  courseScrollContent: {
+    paddingHorizontal: 20,
+    gap: 6,
+  },
+  riskDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  bodyScroll: {
+    flex: 1,
+    paddingHorizontal: 20,
+  },
+  bodyScrollContent: {
+    paddingBottom: 20,
+  },
+  sectionGap: {
+    gap: 12,
+  },
+  cardHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 8,
+  },
+  cardHeaderLeft: {
+    flex: 1,
+    minWidth: 0,
+  },
+  courseTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  courseTitle: {
+    flexShrink: 1,
+    fontSize: 15,
+    fontWeight: "800",
+  },
+  statusBadge: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  statusBadgeText: {
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  courseMeta: {
+    marginTop: 2,
+    fontSize: 11,
+  },
+  rewardPill: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  rewardPillText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  modeSwitchRow: {
+    marginTop: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  dimmed: {
+    opacity: 0.45,
+  },
+  clockBlock: {
+    marginTop: 14,
+    alignItems: "center",
+    paddingVertical: 6,
+  },
+  clockText: {
+    fontSize: 46,
+    fontWeight: "900",
+    letterSpacing: 3,
+    fontVariant: ["tabular-nums"],
+  },
+  clockHint: {
+    marginTop: 4,
+    textAlign: "center",
+    fontSize: 11.5,
+    fontWeight: "500",
+  },
+  progressTrack: {
+    marginTop: 14,
+    height: 9,
+    width: "100%",
+    overflow: "hidden",
+    borderRadius: AppCorner.full,
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: AppCorner.full,
+  },
+  presetGrid: {
+    marginTop: 12,
+    flexDirection: "row",
+    gap: 8,
+  },
+  presetCardInner: {
+    alignItems: "center",
+  },
+  presetTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  presetSub: {
+    marginTop: 2,
+    fontSize: 10,
+  },
+  controlActions: {
+    marginTop: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  iconResetBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: AppCorner.md,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  celebrateRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  celebrateIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  celebrateTextCol: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  celebrateTitle: {
+    fontSize: 14,
+    fontWeight: "800",
+  },
+  celebrateSub: {
+    marginTop: 2,
+    fontSize: 11,
+  },
+  celebrateActions: {
+    marginTop: 12,
+    flexDirection: "row",
+    gap: 8,
+  },
+  loopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  loopTextCol: {
+    flex: 1,
+  },
+  loopTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  loopSub: {
+    marginTop: 2,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  riskBannerInner: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  riskTextCol: {
+    marginLeft: 12,
+    flex: 1,
+  },
+  riskTitle: {
+    fontSize: 12.5,
+    fontWeight: "800",
+  },
+  riskBody: {
+    marginTop: 2,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  redlineMetaRow: {
+    marginTop: 12,
+    marginBottom: 6,
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+  },
+  redlineCount: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  redlineDefault: {
+    fontSize: 10.5,
+  },
+  stepperBox: {
+    marginTop: 14,
+    borderRadius: AppCorner.md,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  stepperTitle: {
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  stepperSub: {
+    marginTop: 1,
+    fontSize: 10,
+  },
+  stepperControls: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  stepBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  stepperVal: {
+    minWidth: 24,
+    textAlign: "center",
+    fontSize: 13,
+    fontWeight: "700",
+    fontVariant: ["tabular-nums"],
+  },
+  blockTitle: {
+    marginBottom: 10,
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  checkInRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  checkInBtnInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  checkInLabel: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  emptyRecords: {
+    alignItems: "center",
+    paddingVertical: 18,
+  },
+  emptyRecordsText: {
+    marginTop: 6,
+    fontSize: 11.5,
+    textAlign: "center",
+  },
+  recordsList: {
+    gap: 8,
+  },
+  recordRow: {
+    borderRadius: AppCorner.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  recordLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    minWidth: 0,
+  },
+  recordBadge: {
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  recordBadgeText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  recordDate: {
+    marginLeft: 10,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  recordNote: {
+    marginLeft: 8,
+    maxWidth: 120,
+    fontSize: 11,
+  },
+  deleteBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+});

@@ -7,6 +7,8 @@ import { WhaleAvatar } from "./WhaleAvatar";
 import { WHALE_STICKERS } from "@/constants/whaleStickers";
 import type { WhaleStickerId } from "@/constants/whaleStickers";
 import type { ChatMessage, ScheduleAction } from "@/types";
+import { usePrismCardSurface } from "@/components/prism/PrismLiquidGlass";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
 
 export const AssistantMessage = memo(function AssistantMessage({ message: m, whale, selectMode, checked, onSelect, onPreview, onApply }: {
   message: ChatMessage; whale: boolean; selectMode: boolean; checked: boolean;
@@ -14,7 +16,10 @@ export const AssistantMessage = memo(function AssistantMessage({ message: m, wha
   onPreview: (uri: string) => void;
   onApply: (actions: ScheduleAction[]) => void;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const { fallbackStyle } = usePrismCardSurface();
   const isUser = m.role === "user";
+  const secondaryInk = isUser ? colorScheme.onPrimary : colorScheme.onSurfaceVariant;
 
   const rowGesture = {
     delayLongPress: 280,
@@ -28,7 +33,7 @@ export const AssistantMessage = memo(function AssistantMessage({ message: m, wha
           checked ? "checkmark-circle" : "ellipse-outline"
         }
         size={19}
-        color={checked ? "#0EA5E9" : "#94A3B8"}
+        color={checked ? colorScheme.primary : colorScheme.onSurfaceVariant}
       />
     </View>
   ) : null;
@@ -70,12 +75,10 @@ export const AssistantMessage = memo(function AssistantMessage({ message: m, wha
           </View>
         ) : null}
         <View
-          className={`max-w-[78%] overflow-hidden rounded-[22px] px-4 py-3 ${isUser
-            ? "rounded-br-md bg-sky-600/85"
-            : whale
-              ? "rounded-bl-md border border-sky-200/70 bg-white/80 dark:border-sky-300/25 dark:bg-sky-400/15"
-              : "rounded-bl-md border border-white/20 bg-white/35 dark:border-white/10 dark:bg-white/[0.08]"
-            }`}
+          className="max-w-[78%] overflow-hidden rounded-[22px] px-4 py-3"
+          style={isUser
+            ? { backgroundColor: colorScheme.primary, borderBottomRightRadius: 6 }
+            : { ...fallbackStyle, borderBottomLeftRadius: 6 }}
         >
           {whale ? (
             <Image
@@ -93,12 +96,8 @@ export const AssistantMessage = memo(function AssistantMessage({ message: m, wha
             />
           ) : null}
           <Text
-            className={`text-[13px] leading-[21px] ${isUser
-              ? "text-white"
-              : whale
-                ? "text-sky-900 dark:text-sky-100"
-                : "text-slate-700 dark:text-slate-200"
-              }`}
+            className="text-[13px] leading-[21px]"
+            style={{ color: isUser ? colorScheme.onPrimary : colorScheme.onSurface }}
           >
             {m.content}
           </Text>
@@ -117,7 +116,7 @@ export const AssistantMessage = memo(function AssistantMessage({ message: m, wha
 
           {m.sources?.length ? (
             <View className="mt-2">
-              <Text className="text-[9px] font-semibold tracking-wide text-sky-600/80 dark:text-sky-300/80">
+              <Text className="text-[9px] font-semibold tracking-wide" style={{ color: secondaryInk }}>
                 资料来源
               </Text>
               {m.sources.map((s) => (
@@ -129,7 +128,8 @@ export const AssistantMessage = memo(function AssistantMessage({ message: m, wha
                 >
                   <Text
                     numberOfLines={1}
-                    className="mt-0.5 text-[9.5px] text-slate-500 underline dark:text-slate-400"
+                    className="mt-0.5 text-[9.5px] underline"
+                    style={{ color: secondaryInk }}
                   >
                     {s.title}
                   </Text>
@@ -141,14 +141,15 @@ export const AssistantMessage = memo(function AssistantMessage({ message: m, wha
           {m.actions?.length ? (
             <Pressable
               onPress={() => onApply(m.actions!)}
-              className="mt-2.5 flex-row items-center self-start rounded-full bg-emerald-400/85 px-3.5 py-1.5"
+              className="mt-2.5 flex-row items-center self-start rounded-full px-3.5 py-1.5"
+              style={{ backgroundColor: colorScheme.successContainer }}
             >
               <Ionicons
                 name="checkmark-circle"
                 size={13}
-                color="#fff"
+                color={colorScheme.onSuccessContainer}
               />
-              <Text className="ml-1 text-[11px] font-bold text-white">
+              <Text className="ml-1 text-[11px] font-bold" style={{ color: colorScheme.onSuccessContainer }}>
                 {m.actions.length > 1
                   ? `预览 ${m.actions.length} 项操作`
                   : m.actions[0].type === "add"

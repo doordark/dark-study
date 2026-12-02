@@ -291,35 +291,21 @@ assert.ok(
   scheduleEditSheetSrc.includes("<Suspense"),
   "ScheduleEditSheet.tsx must wrap lazy modals in <Suspense>",
 );
-for (const gate of [
-  "editorOpen ?",
-  "taskSheetOpen ?",
-  "studyModalOpen ?",
-  "afterHours ?",
-  "nightOpen ?",
+for (const [file, source, flags] of [
+  ["CourseScheduleScreen.tsx", courseScheduleSrc, ["editorOpen", "taskSheetOpen", "studyModalOpen"]],
+  ["MoreToolsScreen.tsx", moreToolsSrc, ["taskSheetOpen", "studyModalOpen", "peerCompareOpen", "searchStatsOpen", "exportOpen"]],
+  ["ScheduleEditSheet.tsx", scheduleEditSheetSrc, ["editorOpen", "holidayOpen"]],
 ]) {
-  assert.ok(
-    courseScheduleSrc.includes(gate),
-    `CourseScheduleScreen.tsx must conditionally mount lazy modal behind "${gate}"`,
-  );
+  for (const flag of flags) {
+    const presence = flag + "Sheet";
+    assert.ok(source.includes(presence + " = useSheetPresence(" + flag + ")"), file + " must track exit presence");
+    assert.ok(source.includes(presence + ".present ?"), file + " must lazily mount " + flag);
+    assert.ok(source.includes("visible={" + flag + "}"), file + " must keep visibility separate from mounting");
+    assert.ok(source.includes(presence + ".onExited"), file + " must release the modal after exit");
+  }
 }
-for (const gate of [
-  "taskSheetOpen ?",
-  "studyModalOpen ?",
-  "peerCompareOpen ?",
-  "searchStatsOpen ?",
-  "exportOpen ?",
-]) {
-  assert.ok(
-    moreToolsSrc.includes(gate),
-    `MoreToolsScreen.tsx must conditionally mount lazy modal behind "${gate}"`,
-  );
-}
-for (const gate of ["editorOpen ?", "holidayOpen ?"]) {
-  assert.ok(
-    scheduleEditSheetSrc.includes(gate),
-    `ScheduleEditSheet.tsx must conditionally mount lazy modal behind "${gate}"`,
-  );
+for (const gate of ["afterHours ?", "nightOpen ?"]) {
+  assert.ok(courseScheduleSrc.includes(gate), "CourseScheduleScreen.tsx must conditionally mount " + gate);
 }
 
 // 5b. SettingsScreen.tsx
@@ -335,7 +321,6 @@ for (const categoryModule of [
   "AppearanceSettings",
   "AiPetSettings",
   "BackupSyncSettings",
-  "PerformanceDiagSettings",
 ]) {
   assert.ok(
     settingsScreenSrc.includes(`./settings/${categoryModule}`),
@@ -372,12 +357,11 @@ for (const gate of [
   "editorVisible ?",
   "yearVisible ?",
   "ruleVisible ?",
-  "scalePickerOpen ?",
   "importSheet ?",
   "pasteOpen ?",
   "projectionOpen ?",
   "scheduleImportOpen ?",
-  "analyticsOpen ?",
+  'analyticsOpen && yearScope === "all" ?',
   "graduationOpen ?",
 ]) {
   assert.ok(

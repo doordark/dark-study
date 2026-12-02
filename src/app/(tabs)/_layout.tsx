@@ -1,22 +1,20 @@
+import Animated, { cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue } from "react-native-reanimated";
+import { useSettings } from "@/store/useSettings";
 import { TabList, Tabs, TabSlot, TabTrigger, useTabTrigger } from "expo-router/ui";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { Keyboard, Platform, StyleSheet } from "react-native";
-import Animated, {
-  cancelAnimation,
-  Easing,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
+import { Screen } from "react-native-screens";
 
+import { Backdrop } from "@/components/Backdrop";
 import {
   PrismGlassHost,
   PrismNavigationDock,
   type PrismDockDestination,
 } from "@/components/prism";
+import { AssistantFloatingOrb } from "@/components/assistant/AssistantFloatingOrb";
 import { ScheduleEditSheet } from "@/components/schedule/ScheduleEditSheet";
-import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { useMainTabChromeVisible } from "@/hooks/useMainTabChrome";
+import { getTabEnterStyle, tabEnterTiming } from "@/hooks/useTabEnterMotion";
 
 type RealTabName = "index" | "grades" | "more" | "settings";
 
@@ -81,13 +79,30 @@ const DOCK_ITEMS: readonly DockSlotMeta[] = [
   },
 ] as const;
 
+const renderTab: NonNullable<ComponentProps<typeof TabSlot>["renderFn"]> = (
+  descriptor, { isFocused, loaded, detachInactiveScreens },
+) => {
+  const { lazy = true, unmountOnBlur } = descriptor.options;
+  if (!isFocused && (unmountOnBlur || (lazy && !loaded))) return null;
+  return (
+    <Screen
+      enabled={detachInactiveScreens}
+      activityState={isFocused ? 2 : 0}
+      freezeOnBlur={detachInactiveScreens}
+      style={[styles.tabScreen, isFocused ? styles.focusedTab : styles.inactiveTab]}
+    >
+      {descriptor.render()}
+    </Screen>
+  );
+};
+
 function TabsGlassChrome() {
   const { switchTab, getTrigger } = useTabTrigger({ name: "index" });
-  const { tabAnimation } = usePrismTheme();
-  const reducedMotion = useReducedMotion();
+  const showChrome = useMainTabChromeVisible();
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [editSheetOpen, setEditSheetOpen] = useState(false);
+  const closeEditSheet = useCallback(() => setEditSheetOpen(false), []);
 
   useEffect(() => {
     const showEvent =
@@ -127,6 +142,35 @@ function TabsGlassChrome() {
     [],
   );
 
+  const tabAnimation = useSettings((s) => s.tabAnimation);
+  const reducedMotion = useReducedMotion();
+  const progress = useSharedValue(1);
+  const direction = useSharedValue(1);
+  const previousIndex = useRef(selectedIndex);
+  const prepared = useRef<number | null>(null);
+  const slotMotion = useAnimatedStyle(() =>
+    getTabEnterStyle(progress.get(), tabAnimation, direction.get()),
+  );
+
+  useLayoutEffect(() => {
+    const previous = previousIndex.current;
+    previousIndex.current = selectedIndex;
+    if (reducedMotion) {
+      prepared.current = null;
+      progress.set(1);
+      return;
+    }
+    if (previous === selectedIndex) return;
+    if (prepared.current !== selectedIndex) {
+      direction.set(selectedIndex > previous ? 1 : -1);
+      progress.set(0);
+    }
+    prepared.current = null;
+    progress.set(tabEnterTiming(tabAnimation));
+  }, [direction, progress, reducedMotion, selectedIndex, tabAnimation]);
+
+  useEffect(() => () => cancelAnimation(progress), [progress]);
+
   const handleSelect = useCallback(
     (index: number) => {
       const target = DOCK_ITEMS[index];
@@ -135,94 +179,45 @@ function TabsGlassChrome() {
         setEditSheetOpen(true);
         return;
       }
-      if (target.tabName) {
+      if (target.tabName && index !== selectedIndex) {
+        if (!reducedMotion) {
+          prepared.current = index;
+          direction.set(index > selectedIndex ? 1 : -1);
+          progress.set(0);
+        }
         switchTab(target.tabName, {});
       }
     },
-    [switchTab],
+    [direction, progress, reducedMotion, selectedIndex, switchTab],
   );
-
-  // 根据 `tabAnimation`（slide / fade / none）驱动 Tab 内容区轻量过渡
-  const slotOpacity = useSharedValue(1);
-  const slotTranslateX = useSharedValue(0);
-  const prevIndexRef = useRef(selectedIndex);
-
-  useEffect(() => {
-    const prev = prevIndexRef.current;
-    prevIndexRef.current = selectedIndex;
-    if (prev === selectedIndex) return;
-
-    if (reducedMotion || tabAnimation === "none") {
-      slotOpacity.set(1);
-      slotTranslateX.set(0);
-      return;
-    }
-
-    if (tabAnimation === "fade") {
-      slotTranslateX.set(0);
-      slotOpacity.set(0.62);
-      slotOpacity.set(
-        withTiming(1, {
-          duration: 180,
-          easing: Easing.out(Easing.cubic),
-        }),
-      );
-      return;
-    }
-
-    const direction = selectedIndex > prev ? 1 : -1;
-    slotTranslateX.set(direction * 20);
-    slotOpacity.set(0.86);
-    slotTranslateX.set(
-      withTiming(0, {
-        duration: 210,
-        easing: Easing.out(Easing.cubic),
-      }),
-    );
-    slotOpacity.set(
-      withTiming(1, {
-        duration: 210,
-        easing: Easing.out(Easing.cubic),
-      }),
-    );
-  }, [selectedIndex, tabAnimation, reducedMotion, slotOpacity, slotTranslateX]);
-
-  useEffect(
-    () => () => {
-      cancelAnimation(slotOpacity);
-      cancelAnimation(slotTranslateX);
-    },
-    [slotOpacity, slotTranslateX],
-  );
-
-  const slotAnimStyle = useAnimatedStyle(() => ({
-    opacity: slotOpacity.get(),
-    transform: [{ translateX: slotTranslateX.get() }],
-  }));
 
   return (
-    <>
-      <PrismGlassHost
-        transparentBackground
-        overlay={
-          <PrismNavigationDock
-            destinations={destinations}
-            selectedIndex={selectedIndex}
-            onSelect={handleSelect}
-            hidden={keyboardVisible}
-          />
-        }
-      >
-        <Animated.View style={[styles.slotWrap, slotAnimStyle]}>
-          <TabSlot />
+    <PrismGlassHost
+      transparentBackground
+      overlay={
+        <>
+          {showChrome && !editSheetOpen ? (
+            <PrismNavigationDock
+              destinations={destinations}
+              selectedIndex={selectedIndex}
+              onSelect={handleSelect}
+              hidden={keyboardVisible}
+            />
+          ) : null}
+          {!editSheetOpen ? <AssistantFloatingOrb /> : null}
+          <ScheduleEditSheet visible={editSheetOpen} onClose={closeEditSheet} />
+        </>
+      }
+    >
+      <Backdrop>
+        <Animated.View
+          importantForAccessibility={editSheetOpen ? "no-hide-descendants" : "auto"}
+          style={[styles.slotWrap, slotMotion]}
+        >
+          <TabSlot detachInactiveScreens={Platform.OS !== "web"} renderFn={renderTab} />
         </Animated.View>
-      </PrismGlassHost>
-
-      <ScheduleEditSheet
-        visible={editSheetOpen}
-        onClose={() => setEditSheetOpen(false)}
-      />
-    </>
+      </Backdrop>
+    </PrismGlassHost>
   );
 }
 
@@ -247,6 +242,9 @@ const styles = StyleSheet.create({
   slotWrap: {
     flex: 1,
   },
+  tabScreen: { flex: 1, position: "relative", height: "100%" },
+  focusedTab: { zIndex: 1, display: "flex", flexShrink: 0, flexGrow: 1 },
+  inactiveTab: { zIndex: -1, display: "none", flexShrink: 1, flexGrow: 0 },
   hiddenTabList: {
     display: "none",
   },

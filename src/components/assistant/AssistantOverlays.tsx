@@ -202,7 +202,7 @@ export interface AssistantCompanionPopoverProps {
 /**
  * 右上角大肥鱼灵动玻璃态互动浮层与召唤桌宠卡片：
  * 位于 `<Backdrop>` 内以享原生液态玻璃折射，仅在展开期间挂载。
- * 内部包裹 `ElevatedSurfaceTheme` 确保深色/纯黑模式下明度阶梯清晰。
+ * 内部包裹 `ElevatedSurfaceTheme` 确保深色模式下明度阶梯清晰。
  */
 export function AssistantCompanionPopover(props: AssistantCompanionPopoverProps) {
   return (

@@ -72,6 +72,56 @@ function buildPresetParams(
 ): RawPresetParams {
   const dark = colorScheme.brightness === "dark";
   switch (preset) {
+    case "card":
+      return {
+        tintHex: dark ? colorScheme.darkGlassTint : colorScheme.surfaceBright,
+        tintAlpha: dark ? 0.52 : 0.50,
+        contrast: dark ? -0.22 : 0.16,
+        blur: dark ? 6 : 4.5,
+        haze: 0,
+        hazeBlur: 0,
+        refractionDepth: 42,
+        bevel: 18,
+        saturation: dark ? 1.48 : 1.38,
+        brightness: dark ? 1.05 : 1.03,
+        rimStrength: 0.28,
+        rimWidth: 1.2,
+        rimTail: 0.16,
+        rimFocus: 0.9,
+        rimAdded: 0.34,
+        endShade: 0,
+        dispersion: 0,
+        rimBlur: 0,
+        hairline: dark ? 0.06 : 0.12,
+        hairlineSide: dark ? 0.12 : 0.16,
+        alertShine: 0,
+      };
+
+    case "sheet":
+      return {
+        tintHex: dark ? colorScheme.darkGlassTint : colorScheme.surfaceBright,
+        tintAlpha: dark ? 0.76 : 0.68,
+        contrast: 0,
+        blur: 16,
+        haze: 0,
+        hazeBlur: 0,
+        refractionDepth: 0,
+        bevel: 12,
+        saturation: dark ? 1.28 : 1.24,
+        brightness: 1,
+        rimStrength: 0.22,
+        rimWidth: 1,
+        rimTail: 0,
+        rimFocus: 0,
+        rimAdded: 0,
+        endShade: 0,
+        dispersion: 0,
+        rimBlur: 0,
+        hairline: dark ? 0.06 : 0.09,
+        hairlineSide: 0.1,
+        alertShine: 0,
+      };
+
     case "regular":
       return dark
         ? {
@@ -94,7 +144,7 @@ function buildPresetParams(
             dispersion: 0,
             rimBlur: 0,
             hairline: 0,
-            hairlineSide: 0.75,
+            hairlineSide: 0.08,
             alertShine: 0,
           }
         : {
@@ -116,8 +166,8 @@ function buildPresetParams(
             endShade: 0,
             dispersion: 0,
             rimBlur: 0,
-            hairline: 0.25,
-            hairlineSide: 0.75,
+            hairline: 0.12,
+            hairlineSide: 0.16,
             alertShine: 0,
           };
 
@@ -165,21 +215,21 @@ function buildPresetParams(
             endShade: 0,
             dispersion: 0,
             rimBlur: 0,
-            hairline: 0.35,
-            hairlineSide: 0.35,
+            hairline: 0.08,
+            hairlineSide: 0.08,
             alertShine: 0,
           };
 
     case "lens":
       return {
-        tintHex: "#000000",
+        tintHex: dark ? colorScheme.darkGlassTint : colorScheme.surfaceBright,
         tintAlpha: 0,
         contrast: 0,
         blur: 0,
         haze: 0,
         hazeBlur: 0,
         refractionDepth: -4.3,
-        bevel: 11,
+        bevel: 5.5,
         saturation: 1,
         brightness: dark ? 1.33 : 1,
         rimStrength: dark ? 0.3 : 0.6,
@@ -193,7 +243,7 @@ function buildPresetParams(
         hairline: 0.42,
         hairlineSide: 0.42,
         alertShine: 0,
-        lensZoom: 1.15,
+        lensZoom: 1.0,
       };
 
     case "alert":
@@ -330,8 +380,10 @@ export function resolvePrismGlassStyle(
   colorScheme: PrismColorScheme,
   mode: LiquidGlassMode,
   customTintHex?: string,
+  clearLens = false,
 ): ResolvedPrismGlassStyle {
   const raw = buildPresetParams(preset, colorScheme, customTintHex);
+  const tintAlpha = clearLens && preset === "lens" ? 0 : raw.tintAlpha;
   const isStandard = mode === "standard";
   const blur = isStandard && raw.haze > 0 ? raw.hazeBlur : raw.blur;
   const haze = isStandard ? 0 : raw.haze;
@@ -343,10 +395,10 @@ export function resolvePrismGlassStyle(
     qualityTier: mode,
     enabled: mode !== "none",
     tintColor:
-      raw.tintAlpha <= 0
+      tintAlpha <= 0
         ? "transparent"
-        : rgba(raw.tintHex, raw.tintAlpha),
-    tintRgba: toNormalizedRgba(raw.tintHex, raw.tintAlpha),
+        : rgba(raw.tintHex, tintAlpha),
+    tintRgba: toNormalizedRgba(raw.tintHex, tintAlpha),
     contrast: raw.contrast,
     blur,
     haze,

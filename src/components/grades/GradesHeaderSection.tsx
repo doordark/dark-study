@@ -9,21 +9,23 @@ import {
   TextInput,
   View,
 } from "react-native";
-import Animated, { FadeInDown } from "react-native-reanimated";
+import { TabEnterSection } from "@/components/prism/TabEnterSection";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { GlassContainer } from "@/components/GlassContainer";
 import {
   PrismButton,
   PrismCard,
+  PrismChip,
   PrismListGroup,
   PrismRow,
+  PrismSegmentedControl,
   getDockBottomClearance,
+  usePrismNestedFill,
 } from "@/components/prism";
+import { resolvePrismCardFallbackStyle } from "@/components/prism/PrismLiquidGlass";
 import { rgba } from "@/theme/hct";
 import {
   ElevatedSurfaceTheme,
-  SurfaceScope,
   usePrismTheme,
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
@@ -62,11 +64,9 @@ export interface GradeOverviewRow {
 }
 
 export interface GradesHeaderSectionProps {
-  scaleShortLabel: string;
   scaleMaxGpa: number;
   canGoBack?: boolean;
   onBack: () => void;
-  onOpenScalePicker: () => void;
   gradeYears: GradeYear[];
   yearScope: string;
   currentYear?: GradeYear;
@@ -79,15 +79,16 @@ export interface GradesHeaderSectionProps {
   stats: ReturnType<typeof calcGradeStats>;
   gradeRules: GradeRule[];
   activeRule?: GradeRule;
-  ruleName: string;
-  ruleHint: string;
+  ruleDeleteMode: boolean;
   analyticsOpen: boolean;
   onSelectRule: (id: string) => void;
   onEditRule: (rule?: GradeRule) => void;
+  onEnterRuleDeleteMode: () => void;
+  onExitRuleDeleteMode: () => void;
+  onDeleteRule: (rule: GradeRule) => void;
   onOpenProjection: () => void;
   onOpenImportSheet: () => void;
   onToggleAnalytics: () => void;
-  onOpenScheduleImport: () => void;
   analyticsSlot: ReactNode;
   graduationSlot: ReactNode;
   overviewTitle: string;
@@ -108,11 +109,9 @@ export interface GradesHeaderSectionProps {
 }
 
 export function GradesHeaderSection({
-  scaleShortLabel,
   scaleMaxGpa,
   canGoBack,
   onBack,
-  onOpenScalePicker,
   gradeYears,
   yearScope,
   currentYear,
@@ -125,15 +124,16 @@ export function GradesHeaderSection({
   stats,
   gradeRules,
   activeRule,
-  ruleName,
-  ruleHint,
+  ruleDeleteMode,
   analyticsOpen,
   onSelectRule,
   onEditRule,
+  onEnterRuleDeleteMode,
+  onExitRuleDeleteMode,
+  onDeleteRule,
   onOpenProjection,
   onOpenImportSheet,
   onToggleAnalytics,
-  onOpenScheduleImport,
   analyticsSlot,
   graduationSlot,
   overviewTitle,
@@ -153,13 +153,15 @@ export function GradesHeaderSection({
   onChangeFilterKey,
 }: GradesHeaderSectionProps) {
   const { isDark, colorScheme, liquidGlassMode } = usePrismTheme();
-  const useGlassSurface = liquidGlassMode !== "none";
   const showBack = canGoBack ?? router.canGoBack();
 
   const titleSize = useScaledFont(showBack ? 26 : 30);
-  const subSize = useScaledFont(12.5);
-  const cardSurface = resolveSurfaceColor(colorScheme, "card");
-  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const blockSurface = usePrismNestedFill("block");
+  const insetSurface = usePrismNestedFill("inset");
+  const backButtonStyle = resolvePrismCardFallbackStyle(
+    colorScheme,
+    liquidGlassMode,
+  );
 
   const summaryInner = (
     <View style={styles.summaryInner}>
@@ -186,25 +188,6 @@ export function GradesHeaderSection({
           >
             <Text style={[styles.miniPillText, { color: colorScheme.primary }]}>
               绩点试算
-            </Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => onEditRule(activeRule)}
-            style={[styles.miniPillRow, { backgroundColor: blockSurface }]}
-          >
-            <Ionicons
-              name="options-outline"
-              size={12}
-              color={colorScheme.primary}
-            />
-            <Text
-              style={[
-                styles.miniPillText,
-                { marginLeft: 4, color: colorScheme.primary },
-              ]}
-            >
-              编辑规则
             </Text>
           </Pressable>
         </View>
@@ -336,7 +319,7 @@ export function GradesHeaderSection({
         </Pressable>
       ) : null}
 
-      {/* 计算规则切换 */}
+      {/* 计算规则切换：单击选中，再次单击已选规则打开编辑，长按弹出右上角删除角标 */}
       <View style={styles.ruleRow}>
         <Text
           style={[styles.ruleLabel, { color: colorScheme.onSurfaceVariant }]}
@@ -350,71 +333,75 @@ export function GradesHeaderSection({
           style={styles.flexOne}
         >
           {gradeRules.map((r) => {
-            const on = r.id === activeRule?.id;
+            const isSelected = r.id === activeRule?.id;
+            const showDeleteBadge = ruleDeleteMode && gradeRules.length > 1;
             return (
-              <Pressable
-                key={r.id}
-                onPress={() => onSelectRule(r.id)}
-                style={[
-                  styles.ruleChip,
-                  {
-                    backgroundColor: on ? colorScheme.tertiary : blockSurface,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.ruleChipText,
-                    {
-                      color: on
-                        ? colorScheme.onTertiary
-                        : colorScheme.onSurfaceVariant,
-                    },
-                  ]}
-                >
-                  {r.name}
-                </Text>
-              </Pressable>
+              <View key={r.id} style={styles.ruleChipWrap}>
+                <PrismChip
+                  label={r.name}
+                  size="sm"
+                  selected={isSelected}
+                  onPress={() => {
+                    if (ruleDeleteMode) {
+                      onExitRuleDeleteMode();
+                      return;
+                    }
+                    if (isSelected) {
+                      onEditRule(r);
+                    } else {
+                      onSelectRule(r.id);
+                    }
+                  }}
+                  onLongPress={() => {
+                    if (gradeRules.length > 1) {
+                      onEnterRuleDeleteMode();
+                    }
+                  }}
+                  delayLongPress={320}
+                />
+                {showDeleteBadge ? (
+                  <Pressable
+                    onPress={() => onDeleteRule(r)}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel={`删除规则 ${r.name}`}
+                    style={[
+                      styles.ruleDeleteBadge,
+                      { backgroundColor: colorScheme.destructive },
+                    ]}
+                  >
+                    <Ionicons name="close" size={10} color="#FFFFFF" />
+                  </Pressable>
+                ) : null}
+              </View>
             );
           })}
-          <Pressable
-            onPress={() => onEditRule(undefined)}
-            style={[
-              styles.addRuleChip,
-              { borderColor: rgba(colorScheme.primary, 0.55) },
-            ]}
-          >
-            <Text style={[styles.ruleChipText, { color: colorScheme.primary }]}>
-              + 新建
-            </Text>
-          </Pressable>
+          {ruleDeleteMode ? (
+            <Pressable
+              onPress={onExitRuleDeleteMode}
+              style={[
+                styles.addRuleChip,
+                { borderColor: rgba(colorScheme.primary, 0.55) },
+              ]}
+            >
+              <Text style={[styles.ruleChipText, { color: colorScheme.primary }]}>
+                完成
+              </Text>
+            </Pressable>
+          ) : (
+            <Pressable
+              onPress={() => onEditRule(undefined)}
+              style={[
+                styles.addRuleChip,
+                { borderColor: rgba(colorScheme.primary, 0.55) },
+              ]}
+            >
+              <Text style={[styles.ruleChipText, { color: colorScheme.primary }]}>
+                + 新建
+              </Text>
+            </Pressable>
+          )}
         </ScrollView>
-      </View>
-      <Text
-        style={[styles.ruleHintText, { color: colorScheme.onSurfaceVariant }]}
-      >
-        当前：{ruleName} · {ruleHint}
-      </Text>
-
-      {/* 快捷分析与课表结课导入入口 */}
-      <View style={styles.summaryBottomActions}>
-        <PrismButton
-          label="趋势与学分统计"
-          icon="stats-chart-outline"
-          variant={analyticsOpen ? "filled" : "tonal"}
-          size="section"
-          onPress={onToggleAnalytics}
-          style={styles.flexOne}
-        />
-        <PrismButton
-          label="从课表结课导入"
-          icon="calendar-outline"
-          variant="tonal"
-          size="section"
-          tintColor={colorScheme.primary}
-          onPress={onOpenScheduleImport}
-          style={styles.flexOne}
-        />
       </View>
     </View>
   );
@@ -429,43 +416,18 @@ export function GradesHeaderSection({
           {scopeLabel}
         </Text>
         <View style={styles.filterHeaderBtns}>
-          <Pressable
+          <PrismChip
+            label={SORT_LABELS[sortBy]}
+            size="sm"
+            selected={sortBy !== "default"}
             onPress={onCycleSort}
-            style={[styles.toolChip, { backgroundColor: blockSurface }]}
-          >
-            <Text
-              style={[
-                styles.toolChipText,
-                { color: colorScheme.onSurfaceVariant },
-              ]}
-            >
-              {SORT_LABELS[sortBy]}
-            </Text>
-          </Pressable>
-          <Pressable
+          />
+          <PrismChip
+            label={selectMode ? "完成" : "勾选"}
+            size="sm"
+            selected={selectMode}
             onPress={onToggleSelectMode}
-            style={[
-              styles.toolChip,
-              {
-                backgroundColor: selectMode
-                  ? colorScheme.primary
-                  : blockSurface,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.toolChipText,
-                {
-                  color: selectMode
-                    ? colorScheme.onPrimary
-                    : colorScheme.primary,
-                },
-              ]}
-            >
-              {selectMode ? "完成" : "勾选"}
-            </Text>
-          </Pressable>
+          />
         </View>
       </View>
 
@@ -473,7 +435,7 @@ export function GradesHeaderSection({
       {scopedCount > 0 ? (
         <View style={styles.searchSection}>
           <View
-            style={[styles.searchBox, { backgroundColor: blockSurface }]}
+            style={[styles.searchBox, { backgroundColor: insetSurface }]}
           >
             <Ionicons
               name="search"
@@ -526,34 +488,15 @@ export function GradesHeaderSection({
                 key: t.id,
                 label: t.name,
               })),
-            ].map((chip) => {
-              const on = filterKey === chip.key;
-              return (
-                <Pressable
-                  key={chip.key}
-                  onPress={() => onChangeFilterKey(chip.key)}
-                  style={[
-                    styles.filterChip,
-                    {
-                      backgroundColor: on ? colorScheme.primary : blockSurface,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipText,
-                      {
-                        color: on
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurfaceVariant,
-                      },
-                    ]}
-                  >
-                    {chip.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+            ].map((chip) => (
+              <PrismChip
+                key={chip.key}
+                label={chip.label}
+                size="sm"
+                selected={filterKey === chip.key}
+                onPress={() => onChangeFilterKey(chip.key)}
+              />
+            ))}
           </ScrollView>
         </View>
       ) : null}
@@ -582,283 +525,212 @@ export function GradesHeaderSection({
 
   return (
     <View>
-      {/* 头部：Tab 根页自动省去返回占位，直接呈现大标题 + 绩点制式胶囊 */}
-      <Animated.View
-        entering={FadeInDown.springify()}
-        style={showBack ? styles.headerSubpage : styles.headerTabRoot}
-      >
-        {showBack ? (
-          <Pressable
-            onPress={onBack}
-            accessibilityRole="button"
-            accessibilityLabel="返回"
-            style={[styles.backBtn, { backgroundColor: cardSurface }]}
-          >
-            <Ionicons
-              name="chevron-back"
-              size={18}
-              color={colorScheme.onSurfaceVariant}
-            />
-          </Pressable>
-        ) : null}
-
-        <View style={styles.titleRow}>
-          <Text
-            style={[
-              styles.pageTitle,
-              { fontSize: titleSize, color: colorScheme.onSurface },
-            ]}
-          >
-            成绩
-          </Text>
-          <Pressable
-            onPress={onOpenScalePicker}
-            accessibilityRole="button"
-            accessibilityLabel="切换绩点制式"
-            style={[
-              styles.scalePill,
-              {
-                backgroundColor: rgba(
-                  colorScheme.primary,
-                  isDark ? 0.18 : 0.12,
-                ),
-              },
-            ]}
-          >
-            <Ionicons
-              name="swap-horizontal-outline"
-              size={13}
-              color={colorScheme.primary}
-            />
-            <Text
-              style={[styles.scalePillText, { color: colorScheme.primary }]}
+      <TabEnterSection index={0}>
+        {/* 头部：Tab 根页自动省去返回占位，直接呈现大标题 + 绩点制式胶囊 */}
+        <View style={showBack ? styles.headerSubpage : styles.headerTabRoot}>
+          {showBack ? (
+            <Pressable
+              onPress={onBack}
+              accessibilityRole="button"
+              accessibilityLabel="返回"
+              style={[styles.backBtn, backButtonStyle]}
             >
-              {scaleShortLabel}
-            </Text>
-          </Pressable>
-        </View>
-        <Text
-          style={[
-            styles.pageSubtitle,
-            { fontSize: subSize, color: colorScheme.onSurfaceVariant },
-          ]}
-        >
-          学年分组 · 上 / 下 / 短学期 · 学分加权绩点与均分统计
-        </Text>
-      </Animated.View>
+              <Ionicons
+                name="chevron-back"
+                size={18}
+                color={colorScheme.onSurfaceVariant}
+              />
+            </Pressable>
+          ) : null}
 
-      {/* 学年切换 */}
-      <Animated.View entering={FadeInDown.delay(50).springify()}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.yearScroll}
-          contentContainerStyle={styles.yearScrollContent}
-        >
-          <Pressable
-            onPress={() => onSwitchYear("all")}
-            style={[
-              styles.yearPill,
-              {
-                backgroundColor:
-                  yearScope === "all" ? colorScheme.primary : cardSurface,
-              },
-            ]}
-          >
+          <View style={styles.titleRow}>
             <Text
               style={[
-                styles.yearPillText,
-                {
-                  color:
-                    yearScope === "all"
-                      ? colorScheme.onPrimary
-                      : colorScheme.onSurfaceVariant,
-                },
+                styles.pageTitle,
+                { fontSize: titleSize, color: colorScheme.onSurface },
               ]}
             >
-              全部学年
+              成绩
             </Text>
-          </Pressable>
+          </View>
+        </View>
 
-          {gradeYears.map((y) => {
-            const on = yearScope === y.id;
-            return (
-              <Pressable
+        {/* 学年切换 */}
+        <View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.yearScroll}
+            contentContainerStyle={styles.yearScrollContent}
+          >
+            <PrismChip
+              label="全部学年"
+              size="md"
+              selected={yearScope === "all"}
+              onPress={() => onSwitchYear("all")}
+            />
+
+            {gradeYears.map((y) => (
+              <PrismChip
                 key={y.id}
+                label={y.name}
+                size="md"
+                selected={yearScope === y.id}
                 onPress={() => onSwitchYear(y.id)}
                 onLongPress={() => onOpenYear(y)}
                 delayLongPress={320}
-                style={[
-                  styles.yearPill,
-                  {
-                    backgroundColor: on ? colorScheme.primary : cardSurface,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.yearPillText,
-                    {
-                      color: on
-                        ? colorScheme.onPrimary
-                        : colorScheme.onSurfaceVariant,
-                    },
-                  ]}
-                >
-                  {y.name}
-                </Text>
-              </Pressable>
-            );
-          })}
+              />
+            ))}
 
-          <Pressable
-            onPress={() => onOpenYear(undefined)}
-            style={[
-              styles.addYearPill,
-              { borderColor: rgba(colorScheme.primary, 0.55) },
-            ]}
-          >
-            <Ionicons name="add" size={14} color={colorScheme.primary} />
-            <Text
-              style={[styles.addYearText, { color: colorScheme.primary }]}
+            <Pressable
+              onPress={() => onOpenYear(undefined)}
+              style={[
+                styles.addYearPill,
+                { borderColor: rgba(colorScheme.primary, 0.55) },
+              ]}
             >
-              学年
-            </Text>
-          </Pressable>
-        </ScrollView>
-        <Text
-          style={[styles.yearHint, { color: colorScheme.onSurfaceVariant }]}
-        >
-          长按学年可重命名或删除（删除会一并移除该学年的成绩）
-        </Text>
-      </Animated.View>
+              <Ionicons name="add" size={14} color={colorScheme.primary} />
+              <Text
+                style={[styles.addYearText, { color: colorScheme.primary }]}
+              >
+                学年
+              </Text>
+            </Pressable>
+          </ScrollView>
+          <Text
+            style={[styles.yearHint, { color: colorScheme.onSurfaceVariant }]}
+          >
+            长按学年可重命名或删除（删除会一并移除该学年的成绩）
+          </Text>
+        </View>
 
-      {/* 学期切换 */}
-      {currentYear ? (
-        <Animated.View
-          entering={FadeInDown.delay(70).springify()}
-          style={styles.semOuter}
-        >
-          <PrismCard radius={AppCorner.md} padding={4}>
-            <View style={styles.semRow}>
-              {[
+        {/* 学期切换 */}
+        {currentYear ? (
+          <View style={styles.semOuter}>
+            <PrismSegmentedControl
+              size="sm"
+              value={semTab}
+              onChange={onSwitchSem}
+              options={[
                 { key: "all" as SemTab, label: "学年总成绩" },
                 ...GRADE_SEMESTERS.map((s) => ({
                   key: s.kind as SemTab,
                   label: s.label,
                 })),
-              ].map((item) => {
-                const on = semTab === item.key;
-                return (
-                  <Pressable
-                    key={item.key}
-                    onPress={() => onSwitchSem(item.key)}
+              ]}
+            />
+          </View>
+        ) : null}
+
+        {/* 统计卡 */}
+        <View style={styles.summaryOuter}>
+          <PrismCard radius={AppCorner.listGroup}>{summaryInner}</PrismCard>
+        </View>
+      </TabEnterSection>
+      <TabEnterSection index={1}>
+        {yearScope === "all" ? (
+          analyticsOpen ? (
+            analyticsSlot
+          ) : (
+            <View style={styles.chartCollapsedWrap}>
+              <PrismCard radius={AppCorner.listGroup}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: false }}
+                  onPress={onToggleAnalytics}
+                  style={styles.chartCollapsedRow}
+                >
+                  <View
                     style={[
-                      styles.semItem,
-                      on ? { backgroundColor: colorScheme.primary } : null,
+                      styles.gradIconBox,
+                      {
+                        backgroundColor: rgba(
+                          colorScheme.primary,
+                          isDark ? 0.2 : 0.14,
+                        ),
+                      },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.semItemText,
-                        {
-                          color: on
-                            ? colorScheme.onPrimary
-                            : colorScheme.onSurfaceVariant,
-                        },
-                      ]}
-                    >
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+                    <Ionicons
+                      name="stats-chart-outline"
+                      size={17}
+                      color={colorScheme.primary}
+                    />
+                  </View>
+                  <Text
+                    style={[
+                      styles.gradTitle,
+                      styles.flexOne,
+                      { color: colorScheme.onSurface },
+                    ]}
+                  >
+                    成绩图表
+                  </Text>
+                  <View
+                    style={[
+                      styles.gradChevronBtn,
+                      { backgroundColor: blockSurface },
+                    ]}
+                  >
+                    <Ionicons
+                      name="chevron-down"
+                      size={14}
+                      color={colorScheme.onSurfaceVariant}
+                    />
+                  </View>
+                </Pressable>
+              </PrismCard>
             </View>
-          </PrismCard>
-        </Animated.View>
-      ) : null}
-
-      {/* 统计卡 */}
-      <Animated.View
-        entering={FadeInDown.delay(90).springify()}
-        style={styles.summaryOuter}
-      >
-        {useGlassSurface ? (
-          <GlassContainer
-            radius={AppCorner.listGroup}
-            intensity={48}
-            borderOpacity={0.24}
-          >
-            <SurfaceScope level="card">{summaryInner}</SurfaceScope>
-          </GlassContainer>
-        ) : (
-          <PrismCard radius={AppCorner.listGroup}>{summaryInner}</PrismCard>
-        )}
-      </Animated.View>
-
-      {analyticsSlot}
-      {graduationSlot}
-
-      {/* 总览（PrismListGroup + PrismRow 分组列表） */}
-      {semScope === "all" ? (
-        <Animated.View
-          entering={FadeInDown.delay(120).springify()}
-          style={styles.overviewOuter}
-        >
-          <PrismListGroup header={overviewTitle} atTop>
-            {overviewRows.length === 0 ? (
-              <PrismRow
-                title="还没有学年"
-                subtitle="点上方「+ 学年」新建一个"
-              />
-            ) : (
-              overviewRows.map((row) => (
+          )
+        ) : null}
+        {graduationSlot}
+      </TabEnterSection>
+      <TabEnterSection index={2}>
+        {/* 总览（PrismListGroup + PrismRow 分组列表） */}
+        {semScope === "all" ? (
+          <View style={styles.overviewOuter}>
+            <PrismListGroup header={overviewTitle} atTop>
+              {overviewRows.length === 0 ? (
                 <PrismRow
-                  key={row.key}
-                  title={row.label}
-                  subtitle={
-                    row.stats.total === 0
-                      ? "暂无成绩"
-                      : row.stats.credits > 0
-                        ? `${row.stats.count} 门 · ${row.stats.credits} 学分`
-                        : `${row.stats.total} 门 · 学分待补`
-                  }
-                  trailing={
-                    <Text
-                      style={[
-                        styles.overviewGpa,
-                        { color: colorScheme.primary },
-                      ]}
-                    >
-                      {formatGpa(row.stats.value)}
-                    </Text>
-                  }
-                  chevron
-                  onPress={row.onPress}
+                  title="还没有学年"
+                  subtitle="点上方「+ 学年」新建一个"
                 />
-              ))
-            )}
-          </PrismListGroup>
-        </Animated.View>
-      ) : null}
+              ) : (
+                overviewRows.map((row) => (
+                  <PrismRow
+                    key={row.key}
+                    title={row.label}
+                    subtitle={
+                      row.stats.total === 0
+                        ? "暂无成绩"
+                        : row.stats.credits > 0
+                          ? `${row.stats.count} 门 · ${row.stats.credits} 学分`
+                          : `${row.stats.total} 门 · 学分待补`
+                    }
+                    trailing={
+                      <Text
+                        style={[
+                          styles.overviewGpa,
+                          { color: colorScheme.primary },
+                        ]}
+                      >
+                        {formatGpa(row.stats.value)}
+                      </Text>
+                    }
+                    chevron
+                    onPress={row.onPress}
+                  />
+                ))
+              )}
+            </PrismListGroup>
+          </View>
+        ) : null}
 
-      {/* 成绩列表头与搜索筛选工具栏 */}
-      <Animated.View
-        entering={FadeInDown.delay(190).springify()}
-        style={styles.filterOuter}
-      >
-        {useGlassSurface ? (
-          <GlassContainer
-            radius={AppCorner.listGroup}
-            intensity={42}
-            borderOpacity={0.22}
-          >
-            <SurfaceScope level="card">{filterCardInner}</SurfaceScope>
-          </GlassContainer>
-        ) : (
+        {/* 成绩列表头与搜索筛选工具栏 */}
+        <View style={styles.filterOuter}>
           <PrismCard radius={AppCorner.listGroup}>{filterCardInner}</PrismCard>
-        )}
-      </Animated.View>
+        </View>
+      </TabEnterSection>
     </View>
   );
 }
@@ -870,9 +742,8 @@ export function GraduationCollapsedCard({
   summary: ReturnType<typeof computeGraduationProgress> | null;
   onExpand: () => void;
 }) {
-  const { isDark, colorScheme, liquidGlassMode } = usePrismTheme();
-  const useGlassSurface = liquidGlassMode !== "none";
-  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const { isDark, colorScheme } = usePrismTheme();
+  const blockSurface = usePrismNestedFill("block");
 
   const pct =
     summary && summary.totalTargetCredits > 0
@@ -1014,18 +885,6 @@ export function GraduationCollapsedCard({
       ) : null}
     </View>
   );
-
-  if (useGlassSurface) {
-    return (
-      <GlassContainer
-        radius={AppCorner.listGroup}
-        intensity={42}
-        borderOpacity={0.22}
-      >
-        <SurfaceScope level="card">{content}</SurfaceScope>
-      </GlassContainer>
-    );
-  }
 
   return <PrismCard radius={AppCorner.listGroup}>{content}</PrismCard>;
 }
@@ -1193,9 +1052,6 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: "600",
   },
-  pageSubtitle: {
-    marginTop: 4,
-  },
   yearScroll: {
     marginTop: 14,
   },
@@ -1343,7 +1199,7 @@ const styles = StyleSheet.create({
     fontWeight: "600",
   },
   ruleRow: {
-    marginTop: 14,
+    marginTop: 12,
     flexDirection: "row",
     alignItems: "center",
   },
@@ -1354,12 +1210,21 @@ const styles = StyleSheet.create({
   },
   ruleChipsScroll: {
     gap: 6,
-    paddingRight: 4,
+    paddingTop: 6,
+    paddingRight: 8,
   },
-  ruleChip: {
-    borderRadius: AppCorner.full,
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+  ruleChipWrap: {
+    position: "relative",
+  },
+  ruleDeleteBadge: {
+    position: "absolute",
+    top: -4,
+    right: -4,
+    width: 15,
+    height: 15,
+    borderRadius: 8,
+    alignItems: "center",
+    justifyContent: "center",
   },
   addRuleChip: {
     borderRadius: AppCorner.full,
@@ -1372,14 +1237,14 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
   },
-  ruleHintText: {
-    marginTop: 8,
-    fontSize: 10,
-  },
-  summaryBottomActions: {
+  chartCollapsedWrap: {
     marginTop: 12,
+  },
+  chartCollapsedRow: {
     flexDirection: "row",
-    gap: 8,
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 13,
   },
   overviewOuter: {
     marginTop: 14,

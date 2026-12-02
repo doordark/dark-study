@@ -4,16 +4,10 @@ import {
   ActivityIndicator,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
-import Animated, {
-  Easing,
-  FadeInDown,
-  useReducedMotion,
-} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Backdrop } from "@/components/Backdrop";
@@ -23,6 +17,7 @@ import {
   PrismCard,
   PrismListGroup,
   PrismRow,
+  PrismSwitch,
 } from "@/components/prism";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
 import {
@@ -35,11 +30,11 @@ import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { useUpdateTask } from "@/store/useUpdateTask";
 import { rgba } from "@/theme/hct";
+import { usePrismGlassMode, usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import {
   AppCorner,
   getListInsets,
-  resolveSurfaceColor,
 } from "@/theme/prismTokens";
 import {
   countDistinctCourses,
@@ -47,12 +42,14 @@ import {
   formatDateLabel,
   getDateInfo,
   getSemesterStatus,
+  semesterEndForWeeks,
 } from "@/utils/time";
 
-export function useCardEnter(delayMs = 0) {
-  const reduced = useReducedMotion();
-  if (reduced) return undefined;
-  return FadeInDown.delay(delayMs).duration(220).easing(Easing.out(Easing.cubic));
+const WEEKDAY_CHARS = ["", "一", "二", "三", "四", "五", "六", "日"];
+const formatDotDate = (iso: string) => iso.replace(/-/g, ".");
+
+export function useCardEnter(_delayMs = 0) {
+  return undefined;
 }
 
 export function DateRow({
@@ -88,22 +85,15 @@ export function ToggleRow({
   value: boolean;
   onValueChange: (v: boolean) => void;
 }) {
-  const { colorScheme, isDark } = usePrismTheme();
-
   return (
     <PrismRow
       title={label}
       subtitle={hint}
       trailing={
-        <Switch
+        <PrismSwitch
           accessibilityLabel={label}
           value={value}
           onValueChange={onValueChange}
-          trackColor={{
-            true: colorScheme.primary,
-            false: rgba(colorScheme.onSurface, isDark ? 0.24 : 0.18),
-          }}
-          thumbColor="#FFFFFF"
         />
       }
     />
@@ -161,7 +151,6 @@ export function SettingsCategoryFallback({
 
 /** 「检查更新」卡片：GitHub Releases 发现新版本 → 下载 APK → 调起安装器覆盖安装 */
 export function UpdateCard() {
-  const enter = useCardEnter(100);
   const { colorScheme } = usePrismTheme();
   const phase = useUpdateTask((s) => s.phase);
   const info = useUpdateTask((s) => s.info);
@@ -176,11 +165,12 @@ export function UpdateCard() {
   const bodySize = useScaledFont(13);
   const hintSize = useScaledFont(12);
   const titleSize = useScaledFont(16);
-  const blockBg = resolveSurfaceColor(colorScheme, "block");
+  const blockBg = usePrismNestedFill("block");
+  const insetBg = usePrismNestedFill("inset");
 
   if (!isAndroid()) {
     return (
-      <Animated.View entering={enter} style={styles.sectionGap}>
+      <View style={styles.sectionGap}>
         <PrismListGroup header="应用更新">
           <PrismRow
             leading={
@@ -201,12 +191,12 @@ export function UpdateCard() {
             subtitle={`当前版本 v${version} · 应用内更新仅支持 Android`}
           />
         </PrismListGroup>
-      </Animated.View>
+      </View>
     );
   }
 
   return (
-    <Animated.View entering={enter} style={styles.sectionGap}>
+    <View style={styles.sectionGap}>
       <PrismListGroup header="应用更新">
         <View style={styles.updateCardInner}>
           <View style={styles.updateHeader}>
@@ -346,10 +336,7 @@ export function UpdateCard() {
                     style={[
                       styles.notesBox,
                       {
-                        backgroundColor: resolveSurfaceColor(
-                          colorScheme,
-                          "inset",
-                        ),
+                        backgroundColor: insetBg,
                       },
                     ]}
                   >
@@ -417,6 +404,21 @@ export function UpdateCard() {
                   onPress={cancelDownload}
                 />
               </View>
+            </View>
+          ) : null}
+
+          {phase === "verifying" || phase === "installing" ? (
+            <View style={[styles.statusBanner, { backgroundColor: blockBg }]}>
+              <ActivityIndicator size="small" color={colorScheme.primary} />
+              <Text
+                accessibilityLiveRegion="polite"
+                style={{ marginLeft: 10, flex: 1, fontSize: bodySize, color: colorScheme.onSurface }}
+              >
+                {phase === "verifying" ? "正在校验安装包…" : "正在准备安装…"}
+              </Text>
+              {phase === "verifying" ? (
+                <PrismButton label="取消" variant="destructive" size="compact" onPress={cancelDownload} />
+              ) : null}
             </View>
           ) : null}
 
@@ -489,7 +491,7 @@ export function UpdateCard() {
           ) : null}
         </View>
       </PrismListGroup>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -542,8 +544,9 @@ function OverviewStat({
 
 /** 顶部概览：统一使用 getSemesterStatus 与去重门数/真实节数 */
 export function SettingsOverview() {
-  const enter = useCardEnter(0);
   const { colorScheme } = usePrismTheme();
+  const blockBg = usePrismNestedFill("block");
+  const useGlass = usePrismGlassMode() !== "none";
   const schedule = useActiveSchedule();
   const grades = useStore((s) => s.grades);
   const now = useForegroundClock();
@@ -566,37 +569,30 @@ export function SettingsOverview() {
         ? 1
         : Math.min(1, status.clampedWeek / status.totalWeeks);
 
+  const endDateIso =
+    schedule.endDate || semesterEndForWeeks(schedule.startDate, status.totalWeeks);
+  const dateRangeLabel = `${formatDotDate(schedule.startDate)} – ${formatDotDate(endDateIso)}`;
+  const todayWithWeekday = `${info.dateLabel} 周${WEEKDAY_CHARS[info.weekday] ?? ""}`;
+
   const rightTitle =
     status.phase === "before"
-      ? "未开学"
+      ? `未开学 · 共 ${status.totalWeeks} 周`
       : status.phase === "after"
-        ? "已放假"
-        : `第 ${status.clampedWeek} 周`;
+        ? `已放假 · 共 ${status.totalWeeks} 周`
+        : `第 ${status.clampedWeek} / ${status.totalWeeks} 周`;
 
-  const eyebrowSize = useScaledFont(10.5);
   const nameSize = useScaledFont(22);
   const subSize = useScaledFont(12);
   const weekSize = useScaledFont(17);
 
   return (
-    <Animated.View entering={enter}>
+    <View>
       <PrismCard radius={AppCorner.listGroup} padding={18}>
         <View style={styles.overviewTopRow}>
           <View style={styles.overviewLeft}>
             <Text
-              style={{
-                fontSize: eyebrowSize,
-                fontWeight: "700",
-                letterSpacing: 1.2,
-                color: colorScheme.primary,
-              }}
-            >
-              CURRENT SEMESTER
-            </Text>
-            <Text
               numberOfLines={2}
               style={{
-                marginTop: 6,
                 fontSize: nameSize,
                 fontWeight: "800",
                 color: colorScheme.onSurface,
@@ -606,15 +602,25 @@ export function SettingsOverview() {
             </Text>
             <Text
               style={{
-                marginTop: 4,
+                marginTop: 5,
                 fontSize: subSize,
                 color: colorScheme.onSurfaceVariant,
               }}
             >
-              {status.phase === "before"
-                ? `距开学还有 ${status.daysUntilStart} 天（${formatDateLabel(schedule.startDate)}）`
-                : `开学于 ${formatDateLabel(schedule.startDate)}`}
+              {dateRangeLabel}
             </Text>
+            {status.phase === "before" ? (
+              <Text
+                style={{
+                  marginTop: 2,
+                  fontSize: subSize,
+                  color: colorScheme.primary,
+                  fontWeight: "600",
+                }}
+              >
+                距开学还有 {status.daysUntilStart} 天
+              </Text>
+            ) : null}
           </View>
           <View style={styles.overviewRight}>
             <Text
@@ -628,12 +634,12 @@ export function SettingsOverview() {
             </Text>
             <Text
               style={{
-                marginTop: 4,
+                marginTop: 5,
                 fontSize: subSize,
                 color: colorScheme.onSurfaceVariant,
               }}
             >
-              {info.dateLabel} · 共 {status.totalWeeks} 周
+              {todayWithWeekday}
             </Text>
           </View>
         </View>
@@ -672,7 +678,9 @@ export function SettingsOverview() {
           style={[
             styles.statsStrip,
             {
-              backgroundColor: resolveSurfaceColor(colorScheme, "block"),
+              backgroundColor: useGlass
+                ? rgba(colorScheme.primary, 0.08)
+                : blockBg,
               borderRadius: AppCorner.md,
             },
           ]}
@@ -700,7 +708,7 @@ export function SettingsOverview() {
           />
         </View>
       </PrismCard>
-    </Animated.View>
+    </View>
   );
 }
 
@@ -710,12 +718,14 @@ export function SettingsPage({
   onBack,
   showBack,
   bottomClearance,
+  omitBackdrop = false,
 }: {
   title: string;
   children: ReactNode;
   onBack?: () => void;
   showBack?: boolean;
   bottomClearance?: number;
+  omitBackdrop?: boolean;
 }) {
   const { colorScheme } = usePrismTheme();
   const { width } = useWindowDimensions();
@@ -728,8 +738,10 @@ export function SettingsPage({
   const largeTitleSize = useScaledFont(30);
   const subTitleSize = useScaledFont(22);
 
+  const ScreenBackground = omitBackdrop ? View : Backdrop;
+
   return (
-    <Backdrop>
+    <ScreenBackground style={{ flex: 1 }}>
       {hasBack && onBack ? (
         <View
           style={[
@@ -791,7 +803,7 @@ export function SettingsPage({
       >
         {children}
       </ScrollView>
-    </Backdrop>
+    </ScreenBackground>
   );
 }
 

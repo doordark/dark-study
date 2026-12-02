@@ -17,12 +17,14 @@ export type UpdatePhase =
   | "upToDate"
   | "available"
   | "downloading"
+  | "verifying"
   | "downloaded"
+  | "installing"
   | "error";
 
 interface UpdateState {
   phase: UpdatePhase;
-  /** 最新版本信息（upToDate / available / downloading / downloaded 阶段有效） */
+  /** 最近一次成功检查得到的版本信息 */
   info: ReleaseInfo | null;
   /** 下载进度 0..1 */
   progress: number;
@@ -64,7 +66,7 @@ export const useUpdateTask = create<UpdateState>()((set, get) => ({
 
   check: async () => {
     const { phase, mirrorPrefix } = get();
-    if (phase === "checking" || phase === "downloading") return;
+    if (phase === "checking" || phase === "downloading" || phase === "verifying" || phase === "installing") return;
     set({ phase: "checking", message: "" });
     try {
       const defaultFallbacks = (Array.isArray(UPDATE_MIRRORS) ? UPDATE_MIRRORS : [])
@@ -130,16 +132,19 @@ export const useUpdateTask = create<UpdateState>()((set, get) => ({
     const { promise, cancel } = createApkDownload(
       info.apkUrl,
       (p) => {
-        const percent = Math.floor(p * 100);
-        if (current() && percent !== lastPercent) {
+        const percent = Math.min(99, Math.floor(p * 100));
+        if (current() && (percent !== lastPercent || (percent === 0 && get().phase === "verifying"))) {
           lastPercent = percent;
-          set({ progress: p });
+          set({ phase: "downloading", progress: percent / 100 });
         }
       },
       {
         expectedSha256: info.sha256,
         mirrorPrefix: primaryMirror,
         fallbackMirrors,
+        onVerifying: () => {
+          if (current()) set({ phase: "verifying" });
+        },
       },
     );
     activeCancel = cancel;
@@ -147,30 +152,27 @@ export const useUpdateTask = create<UpdateState>()((set, get) => ({
       const uri = await promise;
       if (!current()) return;
       activeCancel = null;
-      if (get().phase === "downloading") {
-        set({ phase: "downloaded", fileUri: uri, progress: 1 });
-      }
+      set({ phase: "downloaded", fileUri: uri, progress: 1 });
     } catch (e) {
       if (!current()) return;
       activeCancel = null;
-      if (get().phase === "downloading") {
-        set({ phase: "error", message: `下载失败：${errMsg(e)}` });
-      }
+      set({ phase: "error", message: `下载失败：${errMsg(e)}` });
     }
   },
 
   cancelDownload: () => {
+    const { phase } = get();
+    if (phase !== "downloading" && phase !== "verifying") return;
     downloadGeneration += 1;
     activeCancel?.();
     activeCancel = null;
-    if (get().phase === "downloading") {
-      set({ phase: "available", progress: 0 });
-    }
+    set({ phase: "available", progress: 0 });
   },
 
   install: async () => {
     const { phase, fileUri, info } = get();
     if (phase !== "downloaded" || !fileUri) return;
+    set({ phase: "installing" });
     try {
       // 缓存可能被系统清理或文件被篡改：先确认安装包有效
       if (!(await verifyApk(fileUri, info?.sha256))) {
@@ -182,6 +184,7 @@ export const useUpdateTask = create<UpdateState>()((set, get) => ({
         return;
       }
       await installApk(fileUri);
+      set({ phase: "downloaded" });
     } catch (e) {
       set({ phase: "error", message: `无法启动安装：${errMsg(e)}` });
     }

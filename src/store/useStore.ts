@@ -17,6 +17,7 @@ import type {
   GradeYear,
   MergeReport,
   Period,
+  PeriodPreset,
   Schedule,
   SemesterKind,
 } from "@/types";
@@ -139,6 +140,112 @@ function periodsMatch(a: Period[], b: Period[]): boolean {
   return true;
 }
 
+const DEFAULT_PERIOD_PRESET_ID = "default-periods";
+
+function clonePeriods(periods: readonly Period[]): Period[] {
+  return periods.map((p, idx) => ({
+    index: idx + 1,
+    label: p.label?.trim() || `第${idx + 1}节`,
+    startTime: p.startTime,
+    endTime: p.endTime,
+  }));
+}
+
+function buildDefaultPeriodPresets(
+  schedules: readonly Schedule[],
+  existingPresets?: readonly PeriodPreset[],
+  existingDefaultId?: string,
+): {
+  periodPresets: PeriodPreset[];
+  defaultPeriodPresetId: string;
+  schedules: Schedule[];
+} {
+  const presets: PeriodPreset[] = Array.isArray(existingPresets)
+    ? existingPresets
+        .filter(
+          (p) =>
+            p &&
+            typeof p.id === "string" &&
+            p.id.trim() &&
+            typeof p.name === "string" &&
+            Array.isArray(p.periods) &&
+            p.periods.length > 0,
+        )
+        .map((p) => ({
+          id: p.id,
+          name: p.name.trim() || "未命名作息",
+          periods: clonePeriods(p.periods),
+        }))
+    : [];
+
+  if (!presets.length) {
+    const first = schedules[0]?.periods ?? SAMPLE_SCHEDULE.periods;
+    presets.push({
+      id: DEFAULT_PERIOD_PRESET_ID,
+      name: "默认作息",
+      periods: clonePeriods(first),
+    });
+  }
+
+  const nextSchedules = schedules.map((sched) => {
+    const matched =
+      (sched.periodPresetId &&
+        presets.find((p) => p.id === sched.periodPresetId)) ||
+      presets.find((p) => periodsMatch(p.periods, sched.periods));
+    if (matched) {
+      return sched.periodPresetId === matched.id
+        ? sched
+        : { ...sched, periodPresetId: matched.id };
+    }
+    const presetId = `pp-${sched.id}`;
+    presets.push({
+      id: presetId,
+      name: `${sched.name || "课表"}作息`,
+      periods: clonePeriods(
+        sched.periods.length ? sched.periods : presets[0].periods,
+      ),
+    });
+    return { ...sched, periodPresetId: presetId };
+  });
+
+  const defaultId =
+    existingDefaultId && presets.some((p) => p.id === existingDefaultId)
+      ? existingDefaultId
+      : presets[0].id;
+
+  return {
+    periodPresets: presets,
+    defaultPeriodPresetId: defaultId,
+    schedules: nextSchedules,
+  };
+}
+
+function applyPeriodsToSchedule(
+  sched: Schedule,
+  periods: Period[],
+  presetId?: string,
+): { next?: Schedule; error?: string } {
+  const err = validatePeriods(periods, sched.courses);
+  if (err) return { error: `${sched.name}（${err}）` };
+  try {
+    const candidate: Schedule = {
+      ...sched,
+      periods: clonePeriods(periods),
+      ...(presetId ? { periodPresetId: presetId } : {}),
+    };
+    const remapped = sched.courses.map((c) =>
+      c.startTime || c.endTime
+        ? { ...c, ...normalizeCoursePatch(c, {}, candidate) }
+        : c,
+    );
+    return { next: { ...candidate, courses: remapped } };
+  } catch (cause) {
+    return {
+      error: `${sched.name}（${cause instanceof Error ? cause.message : "时间范围不兼容"}）`,
+    };
+  }
+}
+
 /**
  * 融合计划（纯计算）：把 src 的课程换算进 dst 的作息节次与周数，
  * 同作息直接保节次避免时刻换算错位；异作息按真实时刻映射、周数按真实日期对齐，合并后全量冲突检测。
@@ -229,6 +336,10 @@ interface AppState {
   courseTasks: CourseTask[];
   /** 当前选中的课表 id */
   activeScheduleId: string;
+  /** 多套命名作息时间表方案 */
+  periodPresets: PeriodPreset[];
+  /** 所有学期默认作息方案 id */
+  defaultPeriodPresetId: string;
   grades: GradeRecord[];
   /** 学年分组（如「大一」「大二」），可自由命名、删除，内部再分上 / 下 / 短 */
   gradeYears: GradeYear[];
@@ -254,6 +365,7 @@ interface AppState {
   /** 整表替换当前课表的课程列表（用于节假日调休与一键撤销） */
   replaceActiveCourses: (courses: Course[]) => void;
   removeSchedule: (id: string) => void;
+  moveSchedule: (id: string, targetId: string) => void;
   /** 更新课表信息（命名 / 开学、放假日期），日期变更后自动重算总周数 */
   updateScheduleMeta: (id: string, patch: ScheduleMetaPatch) => void;
   /** 将当前课表的作息时间同步到所有课表（校验无法兼容的课表将被跳过并返回结果） */
@@ -283,6 +395,23 @@ interface AppState {
   /** 删除当前记录的指定周次，省略周次时删除整条记录；保留同课程其他时段 */
   removeCourseOnce: (id: string, targetWeeks?: number[]) => void;
   setPeriods: (periods: Schedule["periods"]) => void;
+  /** 新建命名作息时间表方案，返回方案 id */
+  addPeriodPreset: (name: string, periods?: Period[]) => string;
+  /** 重命名作息时间表方案 */
+  renamePeriodPreset: (id: string, name: string) => void;
+  /** 删除作息时间表方案（至少保留 1 套） */
+  removePeriodPreset: (id: string) => void;
+  /** 更新指定作息方案的节次，并立即同步到「所有学期」或指定课表 */
+  updatePeriodPreset: (
+    id: string,
+    periods: Period[],
+    scope?: "all" | string,
+  ) => { updated: number; skipped: string[] };
+  /** 将指定作息方案应用到「所有学期」（同步为默认并应用全部兼容课表）或指定课表 */
+  applyPeriodPreset: (
+    presetId: string,
+    scope: "all" | string,
+  ) => { updated: number; skipped: string[] };
 
   /* ---------------- 课程作业与考试待办 ---------------- */
   addCourseTask: (draft: CourseTaskDraft) => string;
@@ -325,9 +454,17 @@ interface AppState {
 }
 
 export const createAppState: StateCreator<AppState> = (set, get) => ({
-      schedules: [SAMPLE_SCHEDULE],
+      schedules: [{ ...SAMPLE_SCHEDULE, periodPresetId: DEFAULT_PERIOD_PRESET_ID }],
       courseTasks: [],
       activeScheduleId: SAMPLE_SCHEDULE.id,
+      periodPresets: [
+        {
+          id: DEFAULT_PERIOD_PRESET_ID,
+          name: "默认作息",
+          periods: clonePeriods(SAMPLE_SCHEDULE.periods),
+        },
+      ],
+      defaultPeriodPresetId: DEFAULT_PERIOD_PRESET_ID,
       grades: [],
       gradeYears: DEFAULT_GRADE_YEARS.map((y) => ({ ...y })),
       activeGradeYearId: DEFAULT_GRADE_YEARS[0].id,
@@ -338,11 +475,26 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
 
       setActiveSchedule: (id) => set({ activeScheduleId: id }),
 
+      moveSchedule: (id, targetId) => {
+        const { schedules } = get();
+        const from = schedules.findIndex((schedule) => schedule.id === id);
+        const to = schedules.findIndex((schedule) => schedule.id === targetId);
+        if (from < 0 || to < 0 || from === to) return;
+
+        const ordered = schedules.slice();
+        const [schedule] = ordered.splice(from, 1);
+        ordered.splice(to, 0, schedule);
+        set({ schedules: ordered });
+      },
+
       addSchedule: (name) =>
         set((s) => {
           const cur =
             s.schedules.find((x) => x.id === s.activeScheduleId) ??
             s.schedules[0];
+          const defaultPreset =
+            s.periodPresets.find((p) => p.id === s.defaultPeriodPresetId) ??
+            s.periodPresets[0];
           const sem = resolveSemester();
           const id = uid();
           return {
@@ -355,7 +507,8 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
                 startDate: sem.startDate,
                 endDate: sem.endDate,
                 totalWeeks: sem.totalWeeks,
-                periods: cur.periods,
+                periodPresetId: defaultPreset?.id ?? cur.periodPresetId,
+                periods: clonePeriods(defaultPreset?.periods ?? cur.periods),
                 courses: [],
               },
             ],
@@ -647,6 +800,127 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
           return { ...next, courses: cur.courses.map(c => (c.startTime || c.endTime) ? { ...c, ...normalizeCoursePatch(c, {}, next) } : c) };
         })),
 
+      addPeriodPreset: (name, periods) => {
+        const state = get();
+        const fallback =
+          state.periodPresets.find((p) => p.id === state.defaultPeriodPresetId)
+            ?.periods ??
+          state.schedules[0]?.periods ??
+          SAMPLE_SCHEDULE.periods;
+        const cleanPeriods = clonePeriods(
+          periods?.length ? periods : fallback,
+        );
+        const err = validatePeriods(cleanPeriods, []);
+        if (err) throw new Error(err);
+        const id = `pp-${uid()}`;
+        const cleanName =
+          name.trim().slice(0, 32) || `作息方案 ${state.periodPresets.length + 1}`;
+        set((s) => ({
+          periodPresets: [
+            ...s.periodPresets,
+            { id, name: cleanName, periods: cleanPeriods },
+          ],
+        }));
+        return id;
+      },
+
+      renamePeriodPreset: (id, name) => {
+        const cleanName = name.trim().slice(0, 32);
+        if (!cleanName) return;
+        set((s) => ({
+          periodPresets: s.periodPresets.map((p) =>
+            p.id === id ? { ...p, name: cleanName } : p,
+          ),
+        }));
+      },
+
+      removePeriodPreset: (id) => {
+        set((s) => {
+          if (s.periodPresets.length <= 1) return {};
+          const nextPresets = s.periodPresets.filter((p) => p.id !== id);
+          if (nextPresets.length === s.periodPresets.length) return {};
+          const nextDefault =
+            s.defaultPeriodPresetId === id
+              ? nextPresets[0].id
+              : s.defaultPeriodPresetId;
+          return {
+            periodPresets: nextPresets,
+            defaultPeriodPresetId: nextDefault,
+            schedules: s.schedules.map((sched) =>
+              sched.periodPresetId === id
+                ? { ...sched, periodPresetId: undefined }
+                : sched,
+            ),
+          };
+        });
+      },
+
+      updatePeriodPreset: (id, periods, scope) => {
+        const cleanPeriods = clonePeriods(periods);
+        const baseErr = validatePeriods(cleanPeriods, []);
+        if (baseErr) throw new Error(baseErr);
+
+        const state = get();
+        if (!state.periodPresets.some((p) => p.id === id)) {
+          throw new Error("作息方案不存在");
+        }
+
+        let updated = 0;
+        const skipped: string[] = [];
+        const nextPresets = state.periodPresets.map((p) =>
+          p.id === id ? { ...p, periods: cleanPeriods } : p,
+        );
+
+        const nextSchedules = state.schedules.map((sched) => {
+          const shouldApply =
+            scope === "all"
+              ? true
+              : scope
+                ? sched.id === scope
+                : sched.periodPresetId === id;
+          if (!shouldApply) return sched;
+          const res = applyPeriodsToSchedule(sched, cleanPeriods, id);
+          if (res.next) {
+            updated++;
+            return res.next;
+          }
+          if (res.error) skipped.push(res.error);
+          return sched;
+        });
+
+        set({
+          periodPresets: nextPresets,
+          ...(scope === "all" ? { defaultPeriodPresetId: id } : {}),
+          schedules: nextSchedules,
+        });
+        return { updated, skipped };
+      },
+
+      applyPeriodPreset: (presetId, scope) => {
+        const state = get();
+        const preset = state.periodPresets.find((p) => p.id === presetId);
+        if (!preset) return { updated: 0, skipped: [] };
+
+        let updated = 0;
+        const skipped: string[] = [];
+        const nextSchedules = state.schedules.map((sched) => {
+          if (scope !== "all" && sched.id !== scope) return sched;
+          const res = applyPeriodsToSchedule(sched, preset.periods, preset.id);
+          if (res.next) {
+            updated++;
+            return res.next;
+          }
+          if (res.error) skipped.push(res.error);
+          return sched;
+        });
+
+        set({
+          ...(scope === "all" ? { defaultPeriodPresetId: preset.id } : {}),
+          schedules: nextSchedules,
+        });
+        return { updated, skipped };
+      },
+
       addCourseTask: (draft) => {
         const normalized = normalizeTaskDraft(draft);
         if (!normalized) throw new Error("任务标题、截止时间或考试信息无效");
@@ -910,9 +1184,19 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
 
       resetToSample: () =>
         set({
-          schedules: [SAMPLE_SCHEDULE],
+          schedules: [
+            { ...SAMPLE_SCHEDULE, periodPresetId: DEFAULT_PERIOD_PRESET_ID },
+          ],
           courseTasks: [],
           activeScheduleId: SAMPLE_SCHEDULE.id,
+          periodPresets: [
+            {
+              id: DEFAULT_PERIOD_PRESET_ID,
+              name: "默认作息",
+              periods: clonePeriods(SAMPLE_SCHEDULE.periods),
+            },
+          ],
+          defaultPeriodPresetId: DEFAULT_PERIOD_PRESET_ID,
           grades: [],
           gradeYears: DEFAULT_GRADE_YEARS.map((y) => ({ ...y })),
           activeGradeYearId: DEFAULT_GRADE_YEARS[0].id,
@@ -928,11 +1212,26 @@ export const useStore = create<AppState>()(
     createAppState,
     {
       name: "dark-study-storage",
-      version: 6,
+      version: 7,
       storage: coordinatedJSONStorage("courseflow-storage"),
       merge: (persisted, current) => {
         const saved = persisted as Partial<AppState> | undefined;
-        return { ...current, ...saved, courseTasks: normalizeCourseTasks(saved?.courseTasks) };
+        const baseSchedules = Array.isArray(saved?.schedules) && saved.schedules.length
+          ? saved.schedules
+          : current.schedules;
+        const normalizedPeriods = buildDefaultPeriodPresets(
+          baseSchedules,
+          saved?.periodPresets,
+          saved?.defaultPeriodPresetId,
+        );
+        return {
+          ...current,
+          ...saved,
+          schedules: normalizedPeriods.schedules,
+          periodPresets: normalizedPeriods.periodPresets,
+          defaultPeriodPresetId: normalizedPeriods.defaultPeriodPresetId,
+          courseTasks: normalizeCourseTasks(saved?.courseTasks),
+        };
       },
       migrate: (persisted, version) => {
         const s = (persisted ?? {}) as Record<string, any>;
@@ -1024,6 +1323,20 @@ export const useStore = create<AppState>()(
           s.grades = (Array.isArray(s.grades) ? s.grades : []).map(
             (g: GradeRecord) => ({ ...g, yearId: g.yearId || fallbackYearId }),
           );
+        }
+
+        // v<7：补齐多作息方案库 periodPresets 与 defaultPeriodPresetId
+        if (version < 7 && Array.isArray(s.schedules)) {
+          const normalized = buildDefaultPeriodPresets(
+            s.schedules as Schedule[],
+            s.periodPresets as PeriodPreset[] | undefined,
+            typeof s.defaultPeriodPresetId === "string"
+              ? s.defaultPeriodPresetId
+              : undefined,
+          );
+          s.schedules = normalized.schedules;
+          s.periodPresets = normalized.periodPresets;
+          s.defaultPeriodPresetId = normalized.defaultPeriodPresetId;
         }
 
         return s as unknown as AppState;

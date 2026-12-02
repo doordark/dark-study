@@ -2,9 +2,13 @@ import React, { useRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { SelectionBadge } from "@/components/prism";
+import {
+  resolvePrismCardFallbackStyle,
+  usePrismGlassMode,
+} from "@/components/prism/PrismLiquidGlass";
 import { rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
 import type { GradeRecord, GradeScoreType } from "@/types";
 import { formatCourseGpa } from "@/utils/grades";
 
@@ -16,6 +20,8 @@ const SCORE_TYPE_HINT: Record<GradeScoreType, string> = {
 
 export interface GradeRowCardProps {
   grade: GradeRecord;
+  /** 按当前规则绑定制式实时计算出的绩点（未传则回退 grade.gpa） */
+  displayGpa?: number | null;
   typeLabel: string;
   termLabel: string | null;
   included: boolean;
@@ -31,6 +37,7 @@ export interface GradeRowCardProps {
 
 export const GradeRowCard = React.memo(function GradeRowCard({
   grade,
+  displayGpa,
   typeLabel,
   termLabel,
   included,
@@ -44,6 +51,7 @@ export const GradeRowCard = React.memo(function GradeRowCard({
   onLongPressSelect,
 }: GradeRowCardProps) {
   const { isDark, colorScheme } = usePrismTheme();
+  const glassMode = usePrismGlassMode();
   const nameSize = useScaledFont(14.5);
   const metaSize = useScaledFont(11.5);
   const scoreSize = useScaledFont(16);
@@ -60,7 +68,11 @@ export const GradeRowCard = React.memo(function GradeRowCard({
     .filter(Boolean)
     .join(" · ");
 
-  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const cardSurfaceStyle = resolvePrismCardFallbackStyle(
+    colorScheme,
+    glassMode,
+  );
+  const edgeBorderWidth = cardSurfaceStyle.borderWidth ?? 0;
   const selectedWash = rgba(colorScheme.primary, isDark ? 0.14 : 0.08);
   const pressInk = rgba(colorScheme.onSurface, 0.08);
   const topRadius = isFirst ? AppCorner.listGroup : 0;
@@ -71,7 +83,12 @@ export const GradeRowCard = React.memo(function GradeRowCard({
       style={[
         styles.shell,
         {
-          backgroundColor: cardSurface,
+          backgroundColor: cardSurfaceStyle.backgroundColor,
+          borderColor: cardSurfaceStyle.borderColor,
+          borderLeftWidth: edgeBorderWidth,
+          borderRightWidth: edgeBorderWidth,
+          borderTopWidth: isFirst ? edgeBorderWidth : 0,
+          borderBottomWidth: isLast ? edgeBorderWidth : 0,
           borderTopLeftRadius: topRadius,
           borderTopRightRadius: topRadius,
           borderBottomLeftRadius: bottomRadius,
@@ -216,7 +233,7 @@ export const GradeRowCard = React.memo(function GradeRowCard({
                     { fontSize: gpaSize, color: colorScheme.primary },
                   ]}
                 >
-                  {formatCourseGpa(grade.gpa)} 绩点
+                  {formatCourseGpa(displayGpa !== undefined ? displayGpa : grade.gpa)} 绩点
                 </Text>
               </View>
             </View>

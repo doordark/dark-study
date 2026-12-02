@@ -231,7 +231,16 @@ async function run() {
   };
   mocks["@/services/whaleReflection"] = { maybeScheduleWhaleReflection: () => {} };
   mocks["@/utils/whaleMemory"] = { recentWhaleHistory: history => history };
-  mocks["@/utils/whalePersona"] = { buildWhalePersonaPrompt:()=>"测试角色", renderPersonaText:v=>v };
+  const defaultSkills = { schedule: true, grades: true, tasks: true, focus: true, theme: false };
+  mocks["@/utils/whalePersona"] = {
+    buildWhalePersonaPrompt:()=>"测试角色",
+    renderPersonaText:v=>v,
+    DEFAULT_WHALE_AGENT_CONFIG: { skills: defaultSkills },
+    getWhaleAgentConfig: () => ({ skills: defaultSkills }),
+    normalizeWhalePersona: p => p,
+  };
+  mocks["@/services/whaleAgent"] = { runWhaleAgent: async () => null };
+  mocks["@/utils/whaleThemeControl"] = { describeCurrentAppearanceSettings: () => "", sanitizeWhaleThemePatch: p => p };
   mocks["@/store/useWhalePersona"] = { useWhalePersona:{ getState:()=>({ persona:{} }) } };
   const ai = load("src/services/ai.ts");
   const ctx = { schedule, schedules:[schedule], weekIndex:8 };

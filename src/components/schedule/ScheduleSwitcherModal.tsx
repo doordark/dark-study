@@ -56,7 +56,7 @@ export function ScheduleSwitcherModal({
 
         <View style={styles.footer}>
           <PrismButton
-            label="管理课程表（新建 / 复制 / 重命名 / 删除）"
+            label="管理课程表"
             variant="tonal"
             size="md"
             fullWidth

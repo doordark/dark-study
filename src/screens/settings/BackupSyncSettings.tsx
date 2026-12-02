@@ -1,14 +1,16 @@
+import { BackupRestoreOptions } from "@/components/BackupRestoreOptions";
+import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import React, { Suspense, useState } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 import {
+  prismAlert,
   PrismButton,
   PrismListGroup,
-  PrismRow,
 } from "@/components/prism";
-import { useStore } from "@/store/useStore";
+import { useActiveSchedule, useStore } from "@/store/useStore";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
 import { backupSummary, type Backup } from "@/utils/backup";
 import { countDistinctCourses } from "@/utils/time";
 
@@ -26,13 +28,15 @@ export function BackupSyncSettings() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const schedules = useStore((s) => s.schedules);
+  const activeSchedule = useActiveSchedule();
+  const clearActiveCourses = useStore((s) => s.clearActiveCourses);
   const grades = useStore((s) => s.grades);
   const resetToSample = useStore((s) => s.resetToSample);
 
   const { colorScheme } = usePrismTheme();
   const bodySize = useScaledFont(13.5);
   const hintSize = useScaledFont(12);
-  const blockBg = resolveSurfaceColor(colorScheme, "block");
+  const blockBg = usePrismNestedFill("block");
 
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
@@ -53,9 +57,32 @@ export function BackupSyncSettings() {
     (sum, s) => sum + countDistinctCourses(s.courses),
     0,
   );
+  const activeCourseCount = countDistinctCourses(activeSchedule.courses);
+
+  const confirmClearCurrentCourses = () => {
+    if (!activeSchedule.courses.length) {
+      prismAlert("当前课表已为空");
+      return;
+    }
+    prismAlert(
+      "清空当前课表课程？",
+      `将清空「${activeSchedule.name}」中的 ${activeCourseCount} 门课程（共 ${activeSchedule.courses.length} 条记录），保留作息时间、学期日期以及其他课表和成绩。此操作不可撤销。`,
+      [
+        { text: "取消", style: "cancel" },
+        {
+          text: "确认清空",
+          style: "destructive",
+          onPress: () => {
+            clearActiveCourses();
+            setMessage(`已清空「${activeSchedule.name}」的课程。`);
+          },
+        },
+      ],
+    );
+  };
 
   const confirmResetAll = () => {
-    Alert.alert(
+    prismAlert(
       "重置全部课表与成绩？",
       `此操作将清空当前全部 ${schedules.length} 份课表（共 ${totalCourses} 门课）以及 ${grades.length} 条成绩和绩点规则，并恢复为默认示例数据。操作不可撤销，建议先导出备份。`,
       [
@@ -161,30 +188,7 @@ export function BackupSyncSettings() {
                 </Text>
               </View>
 
-              <View
-                style={[styles.modeGroup, { backgroundColor: blockBg }]}
-              >
-                <PrismRow
-                  title="合并导入"
-                  subtitle="追加不同 ID 的课表、成绩和记忆，同 ID 保留当前内容。已有农场进度与偏好继续使用当前数据。"
-                  selected={mode === "merge"}
-                  disabled={busy}
-                  onPress={() => setMode("merge")}
-                />
-                <View
-                  style={[
-                    styles.modeDivider,
-                    { backgroundColor: colorScheme.divider },
-                  ]}
-                />
-                <PrismRow
-                  title="覆盖恢复"
-                  subtitle="覆盖备份中包含的数据。当前 API 密钥、自定义背景与联网用量保持不变。"
-                  selected={mode === "replace"}
-                  disabled={busy}
-                  onPress={() => setMode("replace")}
-                />
-              </View>
+              <BackupRestoreOptions mode={mode} onChange={setMode} disabled={busy} />
 
               <PrismButton
                 label={
@@ -237,7 +241,7 @@ export function BackupSyncSettings() {
         <LazyWebdavSyncCard />
       </Suspense>
 
-      <PrismListGroup header="危险操作">
+      <PrismListGroup header="重置课表">
         <View style={styles.groupBlock}>
           <Text
             style={{
@@ -246,9 +250,17 @@ export function BackupSyncSettings() {
               color: colorScheme.onSurfaceVariant,
             }}
           >
-            当前共有 {schedules.length} 份课表（{totalCourses} 门课）和{" "}
-            {grades.length} 条成绩记录。重置将一并清空全部课表、成绩与绩点规则，建议先导出备份。
+            当前课表「{activeSchedule.name}」共有 {activeCourseCount} 门课；全库共有{" "}
+            {schedules.length} 份课表（{totalCourses} 门课）和 {grades.length}{" "}
+            条成绩记录。建议操作前先导出备份。
           </Text>
+          <PrismButton
+            label="清空当前课表课程"
+            variant="destructive"
+            disabled={busy}
+            fullWidth
+            onPress={confirmClearCurrentCourses}
+          />
           <PrismButton
             label="重置全部课表与成绩为示例数据"
             variant="destructive"
@@ -280,14 +292,5 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: AppCorner.md,
     borderCurve: "continuous",
-  },
-  modeGroup: {
-    borderRadius: AppCorner.md,
-    borderCurve: "continuous",
-    overflow: "hidden",
-  },
-  modeDivider: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: 16,
   },
 });

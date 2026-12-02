@@ -120,9 +120,9 @@ assert(ktSource.includes('removeOnLayoutChangeListener'), 'LiquidGlassModule mus
 assert(ktSource.includes('candidate.rootView === this.rootView'), 'LiquidGlassModule must isolate BlurTarget lookup to the same Android window');
 assert(!fs.existsSync(path.join(root, 'modules', 'glass-refraction')), 'obsolete glass-refraction directory must be removed');
 
-// Verify all 4 card materials ("flat", "glass", "frosted", "clear") across settings, backup, backdrop, container, preview, and UI
+// Verify all 4 card materials ("prism", "glass", "frosted", "flat") across settings, backup, backdrop, container, preview, and UI
 const settingsSource = fs.readFileSync(path.join(root, 'src', 'store', 'useSettings.ts'), 'utf8');
-assert(settingsSource.includes('"clear"') && settingsSource.includes('"frosted"'), 'useSettings.ts must include clear & frosted card materials');
+assert(settingsSource.includes('"prism" | "glass" | "frosted" | "flat"'), 'useSettings.ts must expose all four course materials');
 const memStorage = {
   getItem: async () => null,
   setItem: async () => {},
@@ -136,32 +136,57 @@ const settingsLoad = require('./load-project-ts.cjs')({
   'react-native': { Platform: { OS: 'android' } },
 });
 const { resolveMaterial } = settingsLoad('src/store/useSettings.ts');
-assert.equal(resolveMaterial('clear'), 'clear');
+assert.equal(resolveMaterial('prism'), 'prism');
+assert.equal(resolveMaterial('clear'), 'prism');
 assert.equal(resolveMaterial('frosted'), 'frosted');
 assert.equal(resolveMaterial('glass'), 'glass');
 assert.equal(resolveMaterial('flat'), 'flat');
 assert.equal(resolveMaterial('invalid'), 'flat');
 
 const backupSource = fs.readFileSync(path.join(root, 'src', 'utils', 'backup.ts'), 'utf8');
-assert(backupSource.includes("'clear'") && backupSource.includes("'frosted'"), 'backup.ts must validate clear & frosted materials');
+assert(backupSource.includes("['prism', 'flat', 'glass', 'frosted', 'clear']"), 'backup.ts must accept all course materials and the legacy clear value');
 
 const settingsScreenSource = fs.readFileSync(path.join(root, 'src', 'screens', 'settings', 'AppearanceSettings.tsx'), 'utf8');
-assert(settingsScreenSource.includes('key: "clear"') && settingsScreenSource.includes('label: "清透"'), 'AppearanceSettings must offer the 清透 (clear) material option');
-assert(settingsScreenSource.includes('key: "frosted"') && settingsScreenSource.includes('label: "柔雾玻璃"'), 'AppearanceSettings must offer the 柔雾玻璃 (frosted) material option');
+for (const [id, label] of [['prism', '玻璃'], ['glass', '气泡'], ['frosted', '柔雾'], ['flat', '扁平']]) {
+  assert(settingsScreenSource.includes('key: "' + id + '", label: "' + label + '"'), 'AppearanceSettings is missing the ' + label + ' material');
+}
 assert(settingsScreenSource.includes('flex-wrap') && settingsScreenSource.includes('48%'), 'AppearanceSettings must arrange 4 materials in a 2x2 grid');
 
 const backdropSource = fs.readFileSync(path.join(root, 'src', 'components', 'Backdrop.tsx'), 'utf8');
 assert(
   backdropSource.includes('liquidGlassMode !== "none"') &&
-    backdropSource.includes('BACKGROUND_PRESETS') &&
+    backdropSource.includes('resolveBackgroundLayers') &&
     backdropSource.includes('GlassTargetProvider'),
-  'Backdrop must unify gradient/aurora/wallpaper pipeline on liquidGlassMode and expose GlassTargetProvider',
+  'Backdrop must use the shared gradient/aurora/wallpaper pipeline on liquidGlassMode and expose GlassTargetProvider',
 );
+
+const capturePreDraw = ktSource.slice(
+  ktSource.indexOf('private val capturePreDraw'),
+  ktSource.indexOf('private fun observeCaptureGeometry'),
+);
+assert.match(capturePreDraw, /blurView\.visibility == View\.VISIBLE && isShown/);
+assert.match(capturePreDraw, /blurView\.invalidate\(\)/);
+assert.doesNotMatch(capturePreDraw, /target\.invalidate\(|postBindRefreshRunnable/);
+const visibilityRefresh = ktSource.slice(
+  ktSource.indexOf('override fun onVisibilityAggregated'),
+  ktSource.indexOf('override fun onSizeChanged', ktSource.indexOf('override fun onVisibilityAggregated')),
+);
+assert.match(visibilityRefresh, /super\.onVisibilityAggregated\(isVisible\)/);
+assert.match(visibilityRefresh, /if \(!isVisible\)[\s\S]+?sharpBlurView\.setBlurEnabled\(false\)[\s\S]+?blurView\.setBlurEnabled\(false\)/);
+assert.match(visibilityRefresh, /configuredTarget != null \|\| configuredSharpTarget != null/);
+assert.match(visibilityRefresh, /sharpBlurView\.invalidate\(\)/);
+assert.match(visibilityRefresh, /blurView\.invalidate\(\)/);
+assert.match(visibilityRefresh, /resolveAndConfigure/);
+assert.doesNotMatch(visibilityRefresh, /target\.invalidate/);
 
 const courseCardSource = fs.readFileSync(path.join(root, 'src', 'components', 'CourseCard.tsx'), 'utf8');
 assert(
-  courseCardSource.includes('material={material}') && courseCardSource.includes('material !== "flat"'),
-  'CourseCard must pass explicit 4-style material to GlassContainer independently of liquidGlassMode',
+  courseCardSource.includes('material={material}') &&
+    courseCardSource.includes('material === "glass" || material === "frosted"') &&
+    courseCardSource.includes('material === "prism"') &&
+    courseCardSource.includes('preset="card" mode="ultra"') &&
+    courseCardSource.includes('resolvePrismCardFallbackStyle(colorScheme, "standard"'),
+  'CourseCard must keep bubble and frosted legacy optics and resolve the Prism course surface independently',
 );
 
 const glassContainerSource = fs.readFileSync(path.join(root, 'src', 'components', 'GlassContainer.tsx'), 'utf8');
@@ -171,7 +196,9 @@ assert(glassContainerSource.includes('effectiveMaterial === "clear"'), 'GlassCon
 assert(glassContainerSource.includes('effectiveMaterial === "frosted"') && glassContainerSource.includes('resolveFrostedOpticalProfile'), 'GlassContainer must handle frosted material with soft blur and creamy sheen');
 
 const previewSource = fs.readFileSync(path.join(root, 'src', 'components', 'GlassMaterialPreview.tsx'), 'utf8');
-assert(previewSource.includes('material === "frosted"'), 'GlassMaterialPreview must differentiate frosted preview');
+for (const material of ['prism', 'glass', 'frosted', 'flat']) {
+  assert(previewSource.includes('material === "' + material + '"'), 'GlassMaterialPreview must render ' + material);
+}
 
 // Verify Phase 2 FlClash prism_ui AGSL extensions, dual-layer frosting & primitives
 for (const symbol of [
@@ -190,7 +217,48 @@ for (const symbol of [
   assert(ktSource.includes(symbol), `LiquidGlassModule.kt missing Phase 2 Prism symbol: ${symbol}`);
 }
 
+const settingsModules = [
+  'components/BackupRestoreOptions.tsx',
+  'components/WebdavSyncCard.tsx',
+  'components/DesktopPetSettings.tsx',
+  'components/WhaleVoiceSettings.tsx',
+  'components/PeriodSettings.tsx',
+  'components/CourseReminderSettings.tsx',
+  'components/SystemCourseReminders.tsx',
+  'components/CourseWidgetSettings.tsx',
+  'components/schedule/ScheduleEditSheet.tsx',
+  'screens/SettingsScreen.tsx',
+  'screens/WhaleSettingsScreen.tsx',
+  ...['SettingsShared', 'AppearanceSettings', 'ScheduleSemesterSettings', 'ReminderWidgetSettings',
+    'AiPetSettings', 'BackupSyncSettings'].map((name) => 'screens/settings/' + name + '.tsx'),
+];
+for (const file of settingsModules) {
+  const source = fs.readFileSync(path.join(root, 'src', file), 'utf8');
+  assert.doesNotMatch(source, /<GlassContainer\b|FadeInDown|#(?:38BDF8|0EA5E9|94A3B8)\b|(?:bg|border|text)-(?:sky|slate)-|bg-white\//i,
+    file + ' must use the Prism settings surfaces and semantic colors');
+  assert.doesNotMatch(source, /<(?:TextInput|Switch)\b/, file + ' must use shared Prism controls');
+}
+
 const prismDir = path.join(root, 'src', 'components', 'prism');
+const prismExports = fs.readFileSync(path.join(prismDir, 'index.ts'), 'utf8');
+for (const symbol of ['PrismSwitch', 'PrismTextField', 'PrismChip', 'SheetScope',
+  'useIsInSheet', 'resolvePrismNestedFill', 'usePrismNestedFill', 'resolvePrismCardFallbackStyle']) {
+  assert.match(prismExports, new RegExp('\\b' + symbol + '\\b'));
+}
+for (const symbol of ['refreshToken', 'setFrameClearDrawable', 'stabilizeCoverage', 'removeOnPreDrawListener']) {
+  assert(ktSource.includes(symbol), 'Android capture is missing ' + symbol);
+}
+const sharedPrismGlass = fs.readFileSync(path.join(prismDir, 'PrismLiquidGlass.tsx'), 'utf8');
+assert.match(sharedPrismGlass, /!inSheet && mode === "ultra"/, 'Standard and sheet cards must skip native capture');
+const prismSheet = fs.readFileSync(path.join(prismDir, 'PrismSheet.tsx'), 'utf8');
+assert.doesNotMatch(prismSheet, /settleReady/);
+assert.match(prismSheet, /preset="sheet"/);
+assert.match(ktSource, /PixelCopy\.request/);
+assert.match(ktSource, /AsyncFunction\("revealThemeCrossFade"\)/);
+assert.match(ktSource, /createBitmap\(\(width \/ 2\)/);
+assert.match(ktSource, /activeBitmap\?\.recycle\(\)/);
+assert.match(ktSource, /onVisibilityAggregated[\s\S]+?if \(!isVisible\)[\s\S]+?setBlurAutoUpdate\(false\)/);
+
 for (const file of [
   'GlassTargetContext.tsx',
   'prismGlassStyles.ts',
@@ -198,6 +266,9 @@ for (const file of [
   'PrismLiquidGlass.tsx',
   'SelectionMark.tsx',
   'PrismCard.tsx',
+  'PrismChip.tsx',
+  'PrismSwitch.tsx',
+  'PrismTextField.tsx',
   'PrismListGroup.tsx',
   'PrismRow.tsx',
   'PrismButton.tsx',
@@ -215,16 +286,24 @@ for (const token of [
   'preset="pill"',
   'preset="lens"',
   'shadow="dock"',
-  'jellyStretch: 0.2',
-  'jellySquash: 0.15',
+  'prismJellyStretch',
   'reportWhaleDockOrigin',
   'triggerWhaleWave',
   'floatingNavBar',
-  'localTargetRef',
-  'GlassTargetProvider',
 ]) {
   assert(dockSrc.includes(token), `PrismNavigationDock.tsx missing Phase 3 token: ${token}`);
 }
+const dockTrack = dockSrc.slice(dockSrc.indexOf('const trackContent ='));
+const dockContentLayer = dockTrack.indexOf('<AnimatedDockContentLens');
+assert(dockContentLayer > dockTrack.indexOf('preset="lens"'), 'The artwork lens must composite above the background lens');
+assert(dockTrack.includes('animatedProps={contentLensProps}'), 'The artwork lens must follow the animated capsule frame');
+assert(!dockSrc.includes('LocalTargetContainer'), 'Dock glass must keep tab artwork out of the page blur target');
+const { PRISM_JELLY_METRICS, prismJellyStretch } = load('src/components/prism/prismJelly.ts');
+assert.equal(PRISM_JELLY_METRICS.jellyStretch, 0.2);
+assert.equal(PRISM_JELLY_METRICS.jellySquash, 0.15);
+assert.equal(prismJellyStretch(0, 0, 0.016), 0);
+assert(prismJellyStretch(3, 2, 0.016) > 0, 'The lens should stretch as it accelerates');
+assert(prismJellyStretch(0, 3, 0.016) < 0, 'The lens should squash on braking');
 
 const tabsDir = path.join(root, 'src', 'app', '(tabs)');
 for (const file of ['_layout.tsx', 'index.tsx', 'grades.tsx', 'more.tsx', 'settings.tsx']) {
@@ -239,17 +318,19 @@ const tabsLayoutSrc = fs.readFileSync(path.join(tabsDir, '_layout.tsx'), 'utf8')
 assert(
   tabsLayoutSrc.includes('PrismGlassHost') &&
     tabsLayoutSrc.includes('PrismNavigationDock') &&
-    tabsLayoutSrc.includes('tabAnimation') &&
+    tabsLayoutSrc.includes('<AssistantFloatingOrb') &&
+    tabsLayoutSrc.includes('slotMotion') &&
     tabsLayoutSrc.includes('ScheduleEditSheet') &&
     tabsLayoutSrc.includes('isAction: true'),
-  'src/app/(tabs)/_layout.tsx must integrate 5-item PrismNavigationDock with ScheduleEditSheet action interception',
+  'The tabs glass host must contain the dock, assistant orb, and edit sheet overlay',
 );
+const tabEnterSource = fs.readFileSync(path.join(root, 'src', 'hooks', 'useTabEnterMotion.ts'), 'utf8');
+assert.doesNotMatch(tabEnterSource, /withSpring|translateY/,  'Shared Tab motion must use horizontal timing');
 const rootLayoutSrc = fs.readFileSync(path.join(root, 'src', 'app', '_layout.tsx'), 'utf8');
 assert(
   rootLayoutSrc.includes('name="(tabs)"') &&
-    rootLayoutSrc.includes('name="assistant"') &&
-    rootLayoutSrc.includes('AssistantFloatingOrb'),
-  'src/app/_layout.tsx must mount (tabs), standalone assistant route, and AssistantFloatingOrb',
+    rootLayoutSrc.includes('name="assistant"'),
+  'src/app/_layout.tsx must mount (tabs) and the standalone assistant route',
 );
 
 const scheduleHeaderSrc = fs.readFileSync(path.join(root, 'src', 'components', 'schedule', 'ScheduleHeader.tsx'), 'utf8');
@@ -264,14 +345,40 @@ assert(
 );
 const moreToolsSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'MoreToolsScreen.tsx'), 'utf8');
 assert(
-  moreToolsSrc.includes('PrismLiquidGlass') && moreToolsSrc.includes('PrismCard') && moreToolsSrc.includes('getDockBottomClearance'),
-  'MoreToolsScreen.tsx must render adaptive PrismLiquidGlass/PrismCard tiles with dock clearance',
+  moreToolsSrc.includes('PrismCard') && moreToolsSrc.includes('getDockBottomClearance'),
+  'MoreToolsScreen.tsx must render adaptive PrismCard tiles with dock clearance',
 );
 
 const { generatePrismColorScheme } = load('src/theme/hct.ts');
+// FlClash CAM16 HCT verification: white onPrimary across light-mode presets & distinct reds
+for (const style of ['vivid', 'tinted', 'soft']) {
+  for (const hex of ['#3B82F6', '#9D4EDD', '#FF2D55', '#FF383C', '#FF8D28', '#FFCC00', '#34C759']) {
+    const scheme = generatePrismColorScheme({
+      seedColor: hex,
+      brightness: 'light',
+      style,
+    });
+    assert.equal(scheme.onPrimary, '#FFFFFF', `${hex} (${style}) light onPrimary must be #FFFFFF`);
+  }
+  const roseScheme = generatePrismColorScheme({
+    seedColor: '#FF2D55',
+    brightness: 'light',
+    style,
+  });
+  const crimsonScheme = generatePrismColorScheme({
+    seedColor: '#FF383C',
+    brightness: 'light',
+    style,
+  });
+  assert.notEqual(
+    roseScheme.primary,
+    crimsonScheme.primary,
+    `#FF2D55 and #FF383C must stay distinct in ${style} mode`,
+  );
+}
 const { resolvePrismGlassStyle, glassFillOf } = load('src/components/prism/prismGlassStyles.ts');
-const lightScheme = generatePrismColorScheme({ seedColor: '#007AFF', brightness: 'light', style: 'vivid', pureBlack: false });
-const darkScheme = generatePrismColorScheme({ seedColor: '#007AFF', brightness: 'dark', style: 'vivid', pureBlack: false });
+const lightScheme = generatePrismColorScheme({ seedColor: '#007AFF', brightness: 'light', style: 'vivid' });
+const darkScheme = generatePrismColorScheme({ seedColor: '#007AFF', brightness: 'dark', style: 'vivid' });
 
 const pillUltraLight = resolvePrismGlassStyle('pill', lightScheme, 'ultra');
 assert.equal(pillUltraLight.enabled, true);
@@ -285,13 +392,44 @@ assert.equal(pillStandardDark.haze, 0);
 assert.equal(pillStandardDark.blur, 15.6);
 
 const lensUltraDark = resolvePrismGlassStyle('lens', darkScheme, 'ultra');
+assert.equal(lensUltraDark.tintColor, 'transparent');
+assert.equal(lensUltraDark.blur, 0);
 assert.equal(lensUltraDark.refractionDepth, -4.3);
+assert.equal(lensUltraDark.bevel, 5.5);
+assert.equal(lensUltraDark.endShade, 0.045);
 assert.equal(lensUltraDark.dispersion, 6.5);
+assert.equal(lensUltraDark.rimBlur, 1.5);
+assert.equal(lensUltraDark.hairline, 0.42);
+assert.equal(lensUltraDark.hairlineSide, 0.42);
+assert.equal(lensUltraDark.lensZoom, 1);
 assert.equal(lensUltraDark.brightness, 1.33);
 
 const lensStandardDark = resolvePrismGlassStyle('lens', darkScheme, 'standard');
 assert.equal(lensStandardDark.dispersion, 0);
 assert.equal(lensStandardDark.rimBlur, 0);
+for (const [scheme, cardAlpha, cardBlur, cardSaturation, sheetAlpha] of [
+  [lightScheme, 0.5, 4.5, 1.38, 0.68], [darkScheme, 0.52, 6, 1.48, 0.76],
+]) {
+  const card = resolvePrismGlassStyle('card', scheme, 'ultra');
+  assert.equal(card.tintRgba[3], cardAlpha);
+  assert.equal(card.blur, cardBlur);
+  assert.equal(card.saturation, cardSaturation);
+  assert.equal(card.dispersion, 0);
+  for (const tier of ['ultra', 'standard']) {
+    const sheet = resolvePrismGlassStyle('sheet', scheme, tier);
+    assert.equal(sheet.tintRgba[3], sheetAlpha);
+    assert.equal(sheet.qualityTier, tier);
+    assert.equal(sheet.blur, 16);
+    assert.equal(sheet.saturation, scheme.brightness === "dark" ? 1.28 : 1.24);
+    assert.equal(sheet.refractionDepth, 0);
+    assert.equal(sheet.haze, 0);
+  }
+}
+const clearLens = resolvePrismGlassStyle('lens', darkScheme, 'ultra', undefined, true);
+assert.equal(clearLens.tintColor, 'transparent');
+assert.equal(clearLens.tintRgba[3], 0);
+assert.equal(clearLens.refractionDepth, lensUltraDark.refractionDepth);
+assert.equal(clearLens.lensZoom, lensUltraDark.lensZoom);
 
 const regularNone = resolvePrismGlassStyle('regular', lightScheme, 'none');
 assert.equal(regularNone.enabled, false);
@@ -329,7 +467,6 @@ for (const token of [
   '"tinted"',
   '"soft"',
   '"monochrome"',
-  'pureBlack',
   'floatingNavBar',
   '悬浮胶囊',
   '贴底栏',
@@ -338,6 +475,7 @@ for (const token of [
   'textScale',
   'MIN_TEXT_SCALE',
   'MAX_TEXT_SCALE',
+  'header="背景风格"',
   '课程卡片样式',
   '极致',
   '标准',
@@ -351,11 +489,18 @@ for (const catFile of [
   'ReminderWidgetSettings.tsx',
   'AiPetSettings.tsx',
   'BackupSyncSettings.tsx',
-  'PerformanceDiagSettings.tsx',
 ]) {
   const catSrc = fs.readFileSync(path.join(root, 'src', 'screens', 'settings', catFile), 'utf8');
   assert(
-    catSrc.includes('PrismListGroup') && (catSrc.includes('PrismRow') || catSrc.includes('ToggleRow')),
+    (catSrc.includes('PrismListGroup') && (
+      catSrc.includes('PrismRow') || catSrc.includes('ToggleRow') ||
+      (catFile === 'BackupSyncSettings.tsx' &&
+        catSrc.includes('<BackupRestoreOptions') &&
+        fs.readFileSync(path.join(root, 'src', 'components', 'BackupRestoreOptions.tsx'), 'utf8').includes('<PrismRow'))
+    )) ||
+      (catFile === 'ReminderWidgetSettings.tsx' &&
+        catSrc.includes('<CourseReminderSettings') &&
+        fs.readFileSync(path.join(root, 'src', 'components', 'CourseReminderSettings.tsx'), 'utf8').includes('PrismListGroup')),
     `${catFile} must integrate PrismListGroup / PrismRow`,
   );
 }
@@ -428,7 +573,6 @@ function walkSrc(dir, out = []) {
   return out;
 }
 for (const file of walkSrc(path.join(root, 'src'))) {
-  if (file.endsWith(path.join('components', 'ActionBar.tsx'))) continue;
   const content = fs.readFileSync(file, 'utf8');
   assert(!actionBarUsagePattern.test(content), `Legacy ActionBar must not be imported/mounted in ${path.relative(root, file)}`);
 }
@@ -445,4 +589,22 @@ assert(
   'PrismGlassHost.tsx must gate native BlurTarget capture on Boolean(overlay) to avoid nested captures',
 );
 
-console.log('PASS: liquid glass & frosted optical profiles, 4-material pipeline, FlClash prism_ui AGSL presets, Phase 4-5 Prism upgrades, and Android native contract verified');
+for (const modalFile of [
+  'CourseStudyModal.tsx',
+  'CourseTaskSheet.tsx',
+  'PeerCompareModal.tsx',
+  'CourseSearchStatsModal.tsx',
+  'ScheduleExportModal.tsx',
+  'CourseEditorPanel.tsx',
+  'CourseExceptionForm.tsx',
+  'HolidayShiftModal.tsx',
+]) {
+  const modalSrc = fs.readFileSync(path.join(root, 'src', 'components', modalFile), 'utf8');
+  assert.doesNotMatch(
+    modalSrc,
+    /<GlassContainer\b|#(?:38BDF8|0EA5E9)\b|(?:bg|border|text)-(?:sky|slate)-/i,
+    `${modalFile} must use Prism surfaces & semantic colorScheme tokens`,
+  );
+}
+
+console.log('PASS: liquid glass & frosted optical profiles, 4-material pipeline, FlClash prism_ui AGSL & CAM16 HCT presets, Prism UI upgrades, and Android native contract verified');

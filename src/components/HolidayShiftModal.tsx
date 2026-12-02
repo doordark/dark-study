@@ -1,14 +1,27 @@
+import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo, useState } from "react";
 import {
-  Modal,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   View,
 } from "react-native";
 
+import {
+  PrismButton,
+  PrismCard,
+  PrismChip,
+  PrismSegmentedControl,
+  PrismSheet,
+  PrismSwitch,
+  usePrismNestedFill,
+} from "@/components/prism";
 import { coursePalette, WEEKDAY_LABELS } from "@/constants/palette";
+import { rgba } from "@/theme/hct";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
 import type { Course, Schedule } from "@/types";
 import { selectHaptic, successHaptic, tapHaptic, warnHaptic } from "@/utils/haptics";
 import {
@@ -29,6 +42,7 @@ import {
 
 export interface HolidayShiftModalProps {
   visible: boolean;
+  onExited?: () => void;
   onClose: () => void;
   schedule: Schedule;
   onApplyCourses: (nextCourses: Course[], summary: string) => void;
@@ -41,10 +55,25 @@ interface DaySlot {
   weekday: number;
 }
 
-const MODE_OPTIONS: { key: ShiftMode; title: string; subtitle: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+const MODE_OPTIONS: {
+  key: ShiftMode;
+  title: string;
+  subtitle: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
   { key: "cancel", title: "整日放假", subtitle: "停课一天", icon: "sunny-outline" },
-  { key: "move", title: "调休补课", subtitle: "A日移到B日", icon: "arrow-forward-outline" },
-  { key: "swap", title: "两日互换", subtitle: "A/B互换", icon: "swap-horizontal-outline" },
+  {
+    key: "move",
+    title: "调休补课",
+    subtitle: "A日移到B日",
+    icon: "arrow-forward-outline",
+  },
+  {
+    key: "swap",
+    title: "两日互换",
+    subtitle: "A/B互换",
+    icon: "swap-horizontal-outline",
+  },
 ];
 
 function shortMonthDay(iso: string): string {
@@ -70,6 +99,10 @@ function DayPickerCard({
   onChange: (next: DaySlot) => void;
   courseCount: number;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const blockSurface = usePrismNestedFill("block");
+  const insetSurface = usePrismNestedFill("inset");
+
   const iso = useMemo(
     () => weekAndWeekdayToDate(schedule, slot.week, slot.weekday),
     [schedule, slot.week, slot.weekday],
@@ -95,42 +128,54 @@ function DayPickerCard({
   };
 
   return (
-    <View className="rounded-2xl border border-slate-200/80 bg-slate-50/90 p-3.5 dark:border-white/10 dark:bg-slate-800/70">
-      <View className="flex-row items-center justify-between">
-        <View className="flex-row items-center gap-2">
-          <View
-            className="h-2.5 w-2.5 rounded-full"
-            style={{ backgroundColor: accent }}
-          />
-          <Text className="text-[13px] font-bold text-slate-800 dark:text-slate-100">
+    <PrismCard radius={AppCorner.listGroup} padding={14}>
+      <View style={styles.dayHeaderRow}>
+        <View style={styles.inlineRowGap8}>
+          <View style={[styles.dot8, { backgroundColor: accent }]} />
+          <Text style={[styles.dayCardTitle, { color: colorScheme.onSurface }]}>
             {label}
           </Text>
         </View>
-        <View className="rounded-full bg-slate-200/80 px-2.5 py-0.5 dark:bg-white/10">
-          <Text className="text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
+        <View style={[styles.countBadge, { backgroundColor: insetSurface }]}>
+          <Text
+            style={[
+              styles.countBadgeText,
+              { color: colorScheme.onSurfaceVariant },
+            ]}
+          >
             {courseCount > 0 ? `当天 ${courseCount} 门课` : "当天无课"}
           </Text>
         </View>
       </View>
 
-      {/* 周次步进 */}
-      <View className="mt-2.5 flex-row items-center justify-between rounded-xl bg-white/90 px-2.5 py-1.5 dark:bg-slate-900/75">
+      <View style={[styles.weekStepBar, { backgroundColor: insetSurface }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="上一周"
           disabled={slot.week <= 1}
           onPress={() => stepWeek(-1)}
-          className={`h-7 w-7 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 ${
-            slot.week <= 1 ? "opacity-35" : ""
-          }`}
+          style={[
+            styles.stepIconBtn,
+            { backgroundColor: blockSurface },
+            slot.week <= 1 ? styles.dimmed : null,
+          ]}
         >
-          <Ionicons name="chevron-back" size={15} color="#64748B" />
+          <Ionicons
+            name="chevron-back"
+            size={15}
+            color={colorScheme.onSurfaceVariant}
+          />
         </Pressable>
-        <View className="items-center">
-          <Text className="text-[12.5px] font-bold text-slate-800 dark:text-white">
+        <View style={styles.weekTextCol}>
+          <Text style={[styles.weekLabelText, { color: colorScheme.onSurface }]}>
             第 {slot.week} 周 · {WEEKDAY_LABELS[slot.weekday - 1]}
           </Text>
-          <Text className="text-[10.5px] text-slate-500 dark:text-slate-400">
+          <Text
+            style={[
+              styles.weekDateSub,
+              { color: colorScheme.onSurfaceVariant },
+            ]}
+          >
             {formatDateLabel(iso)}（{iso}）
           </Text>
         </View>
@@ -139,16 +184,21 @@ function DayPickerCard({
           accessibilityLabel="下一周"
           disabled={slot.week >= totalWeeks}
           onPress={() => stepWeek(1)}
-          className={`h-7 w-7 items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 ${
-            slot.week >= totalWeeks ? "opacity-35" : ""
-          }`}
+          style={[
+            styles.stepIconBtn,
+            { backgroundColor: blockSurface },
+            slot.week >= totalWeeks ? styles.dimmed : null,
+          ]}
         >
-          <Ionicons name="chevron-forward" size={15} color="#64748B" />
+          <Ionicons
+            name="chevron-forward"
+            size={15}
+            color={colorScheme.onSurfaceVariant}
+          />
         </Pressable>
       </View>
 
-      {/* 星期快捷选择 */}
-      <View className="mt-2 flex-row gap-1">
+      <View style={styles.weekdayGrid}>
         {WEEKDAY_LABELS.map((dayLabel, idx) => {
           const day = idx + 1;
           const active = slot.weekday === day;
@@ -162,23 +212,35 @@ function DayPickerCard({
                 selectHaptic();
                 onChange({ ...slot, weekday: day });
               }}
-              className={`flex-1 items-center rounded-xl py-1.5 ${
-                active
-                  ? "bg-sky-600"
-                  : "bg-white/80 dark:bg-slate-900/60"
-              } ${!inRange ? "opacity-30" : ""}`}
+              style={[
+                styles.weekdayBtn,
+                {
+                  backgroundColor: active ? colorScheme.primary : insetSurface,
+                },
+                !inRange ? styles.dimmed : null,
+              ]}
             >
               <Text
-                className={`text-[10.5px] font-bold ${
-                  active ? "text-white" : "text-slate-700 dark:text-slate-200"
-                }`}
+                style={[
+                  styles.weekdayBtnLabel,
+                  {
+                    color: active
+                      ? colorScheme.onPrimary
+                      : colorScheme.onSurface,
+                  },
+                ]}
               >
                 {dayLabel.replace("周", "")}
               </Text>
               <Text
-                className={`mt-0.5 text-[8.5px] ${
-                  active ? "text-sky-100" : "text-slate-400 dark:text-slate-500"
-                }`}
+                style={[
+                  styles.weekdayBtnDate,
+                  {
+                    color: active
+                      ? rgba(colorScheme.onPrimary, 0.85)
+                      : colorScheme.onSurfaceVariant,
+                  },
+                ]}
               >
                 {shortMonthDay(dayIso)}
               </Text>
@@ -188,11 +250,13 @@ function DayPickerCard({
       </View>
 
       {!validPos ? (
-        <Text className="mt-2 text-[11px] font-medium text-rose-500">
+        <Text
+          style={[styles.rangeWarnText, { color: colorScheme.destructive }]}
+        >
           该日期超出本学期范围（{schedule.startDate} ~ {schedule.endDate}）
         </Text>
       ) : null}
-    </View>
+    </PrismCard>
   );
 }
 
@@ -207,6 +271,8 @@ function PreviewCourseRow({
   tag: string;
   tagTone?: "sky" | "rose" | "amber" | "emerald";
 }) {
+  const { colorScheme } = usePrismTheme();
+  const insetSurface = usePrismNestedFill("inset");
   const palette = coursePalette[course.color] ?? coursePalette.sky;
   const time = getCourseTime(
     schedule.periods,
@@ -214,31 +280,39 @@ function PreviewCourseRow({
     course.endPeriod,
     course,
   );
-  const tagClass =
+  const tagBg =
     tagTone === "rose"
-      ? "bg-rose-500/15 text-rose-600 dark:text-rose-300"
+      ? colorScheme.errorContainer
       : tagTone === "amber"
-        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+        ? colorScheme.warningContainer
         : tagTone === "emerald"
-          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-          : "bg-sky-500/15 text-sky-700 dark:text-sky-300";
+          ? colorScheme.successContainer
+          : colorScheme.primaryContainer;
+  const tagFg =
+    tagTone === "rose"
+      ? colorScheme.onErrorContainer
+      : tagTone === "amber"
+        ? colorScheme.onWarningContainer
+        : tagTone === "emerald"
+          ? colorScheme.onSuccessContainer
+          : colorScheme.onPrimaryContainer;
 
   return (
-    <View className="flex-row items-center rounded-xl bg-white/90 px-3 py-2 dark:bg-slate-900/75">
-      <View
-        className="mr-2.5 h-7 w-1 rounded-full"
-        style={{ backgroundColor: palette.solid }}
-      />
-      <View className="flex-1">
+    <View style={[styles.previewCourseRow, { backgroundColor: insetSurface }]}>
+      <View style={[styles.courseStripe, { backgroundColor: palette.solid }]} />
+      <View style={styles.flexOne}>
         <Text
           numberOfLines={1}
-          className="text-[12.5px] font-semibold text-slate-800 dark:text-slate-100"
+          style={[styles.previewCourseName, { color: colorScheme.onSurface }]}
         >
           {course.name}
         </Text>
         <Text
           numberOfLines={1}
-          className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400"
+          style={[
+            styles.previewCourseMeta,
+            { color: colorScheme.onSurfaceVariant },
+          ]}
         >
           {time.startTime}–{time.endTime} · 第{course.startPeriod}
           {course.endPeriod !== course.startPeriod
@@ -247,21 +321,34 @@ function PreviewCourseRow({
           节{course.classroom ? ` · ${course.classroom}` : ""}
         </Text>
       </View>
-      <View className={`ml-2 rounded-lg px-2 py-0.5 ${tagClass.split(" ")[0]}`}>
-        <Text className={`text-[10px] font-semibold ${tagClass.split(" ").slice(1).join(" ")}`}>
-          {tag}
-        </Text>
+      <View style={[styles.previewTag, { backgroundColor: tagBg }]}>
+        <Text style={[styles.previewTagText, { color: tagFg }]}>{tag}</Text>
       </View>
     </View>
   );
 }
 
-export function HolidayShiftModal({
-  visible,
+export function HolidayShiftModal(props: HolidayShiftModalProps) {
+  return (
+    <PrismSheet
+      fillHeight
+      visible={props.visible}
+      onExited={props.onExited}
+      onClose={props.onClose}
+      title="法定节假日调休 / 停课"
+      maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
+    >
+      <HolidayShiftSheetBody {...props} />
+    </PrismSheet>
+  );
+}
+
+function HolidayShiftSheetBody({
   onClose,
   schedule,
   onApplyCourses,
 }: HolidayShiftModalProps) {
+  const { colorScheme } = usePrismTheme();
   const totalWeeks = Math.max(1, schedule.totalWeeks || 18);
   const defaultSlot = useMemo<DaySlot>(() => {
     const status = getSemesterStatus(schedule);
@@ -332,7 +419,15 @@ export function HolidayShiftModal({
       return coursesA.length > 0 || (replaceTargetDay && coursesB.length > 0);
     }
     return coursesA.length > 0 || coursesB.length > 0;
-  }, [validA, validB, sameDay, mode, coursesA.length, coursesB.length, replaceTargetDay]);
+  }, [
+    validA,
+    validB,
+    sameDay,
+    mode,
+    coursesA.length,
+    coursesB.length,
+    replaceTargetDay,
+  ]);
 
   const handleApply = () => {
     setErrorMsg("");
@@ -359,334 +454,521 @@ export function HolidayShiftModal({
       onClose();
     } catch (error) {
       warnHaptic();
-      setErrorMsg(error instanceof Error ? error.message : "调休执行失败，请重试");
+      setErrorMsg(
+        error instanceof Error ? error.message : "调休执行失败，请重试",
+      );
     }
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <View className="flex-1 justify-end bg-black/55 sm:justify-center sm:px-5">
-        <View className="max-h-[90%] rounded-t-3xl border border-slate-200/80 bg-white pb-5 pt-4 dark:border-white/10 dark:bg-slate-900 sm:rounded-3xl">
-          {/* 顶栏 */}
-          <View className="flex-row items-center justify-between px-5 pb-3">
-            <View className="flex-1 pr-3">
-              <Text className="text-[17px] font-bold text-slate-900 dark:text-white">
-                法定节假日调休 / 停课
-              </Text>
-              <Text className="mt-0.5 text-[11.5px] text-slate-500 dark:text-slate-400">
-                仅调整所选日期单次课程，其余周次完全不受影响
-              </Text>
+    <View style={styles.root}>
+      <Text
+        style={[styles.topSubtitle, { color: colorScheme.onSurfaceVariant }]}
+      >
+        仅调整所选日期单次课程，其余周次完全不受影响
+      </Text>
+
+      <PrismSegmentedControl
+        size="md"
+        value={mode}
+        onChange={(next) => {
+          tapHaptic();
+          setErrorMsg("");
+          setMode(next);
+        }}
+        style={styles.modeSeg}
+        options={MODE_OPTIONS.map((item) => ({
+          key: item.key,
+          label: item.title,
+          subtitle: item.subtitle,
+          icon: item.icon,
+        }))}
+      />
+
+      <ScrollView
+        style={styles.bodyScroll}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.bodyScrollContent}
+      >
+        <DayPickerCard
+          label={
+            mode === "cancel"
+              ? "选择放假停课日期"
+              : mode === "move"
+                ? "原上课日期（A日 · 移出课程）"
+                : "日期 A"
+          }
+          accent={
+            mode === "cancel" ? colorScheme.destructive : colorScheme.primary
+          }
+          schedule={schedule}
+          totalWeeks={totalWeeks}
+          slot={clampedSlotA}
+          onChange={(next) => {
+            setErrorMsg("");
+            setSlotA(next);
+          }}
+          courseCount={coursesA.length}
+        />
+
+        {mode !== "cancel" ? (
+          <>
+            <View style={styles.swapDividerRow}>
+              <View
+                style={[styles.hairline, { backgroundColor: colorScheme.divider }]}
+              />
+              <PrismChip
+                label={mode === "move" ? "对调 A / B" : "互换 A / B"}
+                icon={mode === "move" ? "arrow-down" : "swap-vertical"}
+                size="sm"
+                selected={false}
+                onPress={() => {
+                  tapHaptic();
+                  setSlotA(clampedSlotB);
+                  setSlotB(clampedSlotA);
+                }}
+              />
+              <View
+                style={[styles.hairline, { backgroundColor: colorScheme.divider }]}
+              />
             </View>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="关闭"
-              onPress={onClose}
-              className="h-8 w-8 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800"
-            >
-              <Ionicons name="close" size={17} color="#94A3B8" />
-            </Pressable>
-          </View>
 
-          {/* 模式切换 */}
-          <View className="mx-5 mb-3 flex-row gap-2">
-            {MODE_OPTIONS.map((item) => {
-              const active = mode === item.key;
-              return (
-                <Pressable
-                  key={item.key}
-                  onPress={() => {
-                    tapHaptic();
-                    setErrorMsg("");
-                    setMode(item.key);
-                  }}
-                  className={`flex-1 items-center rounded-2xl border px-2 py-2.5 ${
-                    active
-                      ? "border-sky-500/70 bg-sky-500/15"
-                      : "border-slate-200/80 bg-slate-50 dark:border-white/10 dark:bg-slate-800/60"
-                  }`}
-                >
-                  <Ionicons
-                    name={item.icon}
-                    size={16}
-                    color={active ? "#0284C7" : "#94A3B8"}
-                  />
-                  <Text
-                    className={`mt-1 text-[12px] font-bold ${
-                      active
-                        ? "text-sky-700 dark:text-sky-300"
-                        : "text-slate-700 dark:text-slate-200"
-                    }`}
-                  >
-                    {item.title}
-                  </Text>
-                  <Text className="mt-0.5 text-[9.5px] text-slate-400 dark:text-slate-500">
-                    {item.subtitle}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <ScrollView
-            className="px-5"
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ gap: 12, paddingBottom: 8 }}
-          >
-            {/* 日期 A */}
             <DayPickerCard
               label={
-                mode === "cancel"
-                  ? "选择放假停课日期"
-                  : mode === "move"
-                    ? "原上课日期（A日 · 移出课程）"
-                    : "日期 A"
+                mode === "move"
+                  ? "目标补课日期（B日 · 移入课程）"
+                  : "日期 B"
               }
-              accent={mode === "cancel" ? "#FB7185" : "#38BDF8"}
+              accent={colorScheme.tertiary}
               schedule={schedule}
               totalWeeks={totalWeeks}
-              slot={clampedSlotA}
+              slot={clampedSlotB}
               onChange={(next) => {
                 setErrorMsg("");
-                setSlotA(next);
+                setSlotB(next);
               }}
-              courseCount={coursesA.length}
+              courseCount={coursesB.length}
             />
+          </>
+        ) : null}
 
-            {/* 方向切换条 + 日期 B */}
-            {mode !== "cancel" ? (
-              <>
-                <View className="flex-row items-center justify-center gap-3">
-                  <View className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => {
-                      tapHaptic();
-                      setSlotA(clampedSlotB);
-                      setSlotB(clampedSlotA);
-                    }}
-                    className="flex-row items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 dark:border-white/10 dark:bg-slate-800"
-                  >
-                    <Ionicons
-                      name={mode === "move" ? "arrow-down" : "swap-vertical"}
-                      size={13}
-                      color="#38BDF8"
-                    />
-                    <Text className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                      {mode === "move" ? "对调 A / B" : "互换 A / B"}
-                    </Text>
-                  </Pressable>
-                  <View className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
-                </View>
-
-                <DayPickerCard
-                  label={
-                    mode === "move"
-                      ? "目标补课日期（B日 · 移入课程）"
-                      : "日期 B"
-                  }
-                  accent="#A78BFA"
-                  schedule={schedule}
-                  totalWeeks={totalWeeks}
-                  slot={clampedSlotB}
-                  onChange={(next) => {
-                    setErrorMsg("");
-                    setSlotB(next);
-                  }}
-                  courseCount={coursesB.length}
-                />
-              </>
-            ) : null}
-
-            {/* 移动模式：是否覆盖目标日 */}
-            {mode === "move" ? (
-              <Pressable
-                accessibilityRole="switch"
-                accessibilityState={{ checked: replaceTargetDay }}
-                onPress={() => {
-                  selectHaptic();
-                  setReplaceTargetDay((v) => !v);
-                }}
-                className="flex-row items-center justify-between rounded-2xl border border-slate-200/80 bg-slate-50/90 px-3.5 py-3 dark:border-white/10 dark:bg-slate-800/70"
+        {mode === "move" ? (
+          <PrismCard
+            radius={AppCorner.listGroup}
+            padding={14}
+            onPress={() => {
+              selectHaptic();
+              setReplaceTargetDay((v) => !v);
+            }}
+            contentStyle={styles.switchCardInner}
+          >
+            <View style={styles.switchTextCol}>
+              <Text
+                style={[styles.switchTitle, { color: colorScheme.onSurface }]}
               >
-                <View className="flex-1 pr-3">
-                  <Text className="text-[12.5px] font-semibold text-slate-800 dark:text-slate-100">
-                    覆盖目标日原有课程
-                  </Text>
-                  <Text className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
-                    {replaceTargetDay
-                      ? "开启：将清空目标补课日原有课程，仅保留调入的课程"
-                      : "关闭：保留目标日原有课程，调入的课程与之并存"}
-                  </Text>
-                </View>
-                <View
-                  className={`h-6 w-11 justify-center rounded-full px-0.5 ${
-                    replaceTargetDay
-                      ? "items-end bg-sky-600"
-                      : "items-start bg-slate-300 dark:bg-slate-600"
-                  }`}
-                >
-                  <View className="h-5 w-5 rounded-full bg-white" />
-                </View>
-              </Pressable>
-            ) : null}
-
-            {/* 实时预览区 */}
-            <View className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3.5 dark:border-white/10 dark:bg-slate-800/50">
-              <Text className="text-[12.5px] font-bold text-slate-800 dark:text-slate-100">
-                变更预览
+                覆盖目标日原有课程
               </Text>
+              <Text
+                style={[
+                  styles.switchSub,
+                  { color: colorScheme.onSurfaceVariant },
+                ]}
+              >
+                {replaceTargetDay
+                  ? "开启：将清空目标补课日原有课程，仅保留调入的课程"
+                  : "关闭：保留目标日原有课程，调入的课程与之并存"}
+              </Text>
+            </View>
+            <PrismSwitch
+              value={replaceTargetDay}
+              onValueChange={setReplaceTargetDay}
+            />
+          </PrismCard>
+        ) : null}
 
-              {mode !== "cancel" && sameDay ? (
-                <Text className="mt-2 text-[11.5px] text-amber-600 dark:text-amber-300">
-                  日期 A 与日期 B 相同，请选择两个不同的日期。
+        <PrismCard radius={AppCorner.listGroup} padding={14}>
+          <Text style={[styles.previewTitle, { color: colorScheme.onSurface }]}>
+            变更预览
+          </Text>
+
+          {mode !== "cancel" && sameDay ? (
+            <Text style={[styles.warnNotice, { color: colorScheme.warning }]}>
+              日期 A 与日期 B 相同，请选择两个不同的日期。
+            </Text>
+          ) : mode === "cancel" ? (
+            coursesA.length === 0 ? (
+              <Text
+                style={[
+                  styles.emptyNotice,
+                  { color: colorScheme.onSurfaceVariant },
+                ]}
+              >
+                {formatDateLabel(dateAIso)} 当天没有排课，无需停课操作。
+              </Text>
+            ) : (
+              <View style={styles.previewList}>
+                <Text
+                  style={[
+                    styles.previewHint,
+                    { color: colorScheme.onSurfaceVariant },
+                  ]}
+                >
+                  将取消以下 {coursesA.length} 门课在{" "}
+                  {formatDateLabel(dateAIso)} 的上课安排：
                 </Text>
-              ) : mode === "cancel" ? (
-                coursesA.length === 0 ? (
-                  <Text className="mt-2 text-[11.5px] text-slate-500 dark:text-slate-400">
-                    {formatDateLabel(dateAIso)} 当天没有排课，无需停课操作。
-                  </Text>
-                ) : (
-                  <View className="mt-2 gap-2">
-                    <Text className="text-[11px] text-slate-500 dark:text-slate-400">
-                      将取消以下 {coursesA.length} 门课在 {formatDateLabel(dateAIso)} 的上课安排：
-                    </Text>
-                    {coursesA.map((c) => (
-                      <PreviewCourseRow
-                        key={c.id}
-                        course={c}
-                        schedule={schedule}
-                        tag={c.weeks.length > 1 ? `保留其余 ${c.weeks.length - 1} 周` : "仅此一周将移除"}
-                        tagTone="rose"
-                      />
-                    ))}
-                  </View>
-                )
-              ) : mode === "move" ? (
-                <View className="mt-2 gap-2">
-                  {coursesA.length === 0 ? (
-                    <Text className="text-[11.5px] text-slate-500 dark:text-slate-400">
-                      原上课日（{formatDateLabel(dateAIso)}）当天无课。
-                    </Text>
-                  ) : (
-                    <>
-                      <Text className="text-[11px] text-slate-500 dark:text-slate-400">
-                        将以下 {coursesA.length} 门课从 {formatDateLabel(dateAIso)} 移至{" "}
-                        {formatDateLabel(dateBIso)}：
-                      </Text>
-                      {coursesA.map((c) => (
-                        <PreviewCourseRow
-                          key={c.id}
-                          course={c}
-                          schedule={schedule}
-                          tag={`移至第${clampedSlotB.week}周${WEEKDAY_LABELS[clampedSlotB.weekday - 1]}`}
-                          tagTone="sky"
-                        />
-                      ))}
-                    </>
-                  )}
-                  {coursesB.length > 0 ? (
-                    <View className="mt-1 gap-1.5">
-                      <Text
-                        className={`text-[11px] font-medium ${
-                          replaceTargetDay
-                            ? "text-rose-600 dark:text-rose-300"
-                            : "text-amber-600 dark:text-amber-300"
-                        }`}
-                      >
-                        {replaceTargetDay
-                          ? `目标日原有 ${coursesB.length} 门课将被清空：`
-                          : `目标日原有 ${coursesB.length} 门课将保留并存：`}
-                      </Text>
-                      {coursesB.map((c) => (
-                        <PreviewCourseRow
-                          key={`b-${c.id}`}
-                          course={c}
-                          schedule={schedule}
-                          tag={replaceTargetDay ? "当日清空" : "保留并存"}
-                          tagTone={replaceTargetDay ? "rose" : "amber"}
-                        />
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
+                {coursesA.map((c) => (
+                  <PreviewCourseRow
+                    key={c.id}
+                    course={c}
+                    schedule={schedule}
+                    tag={
+                      c.weeks.length > 1
+                        ? `保留其余 ${c.weeks.length - 1} 周`
+                        : "仅此一周将移除"
+                    }
+                    tagTone="rose"
+                  />
+                ))}
+              </View>
+            )
+          ) : mode === "move" ? (
+            <View style={styles.previewList}>
+              {coursesA.length === 0 ? (
+                <Text
+                  style={[
+                    styles.emptyNotice,
+                    { color: colorScheme.onSurfaceVariant },
+                  ]}
+                >
+                  原上课日（{formatDateLabel(dateAIso)}）当天无课。
+                </Text>
               ) : (
-                <View className="mt-2 gap-2">
-                  {coursesA.length === 0 && coursesB.length === 0 ? (
-                    <Text className="text-[11.5px] text-slate-500 dark:text-slate-400">
-                      这两天均无课程安排。
-                    </Text>
-                  ) : (
-                    <>
-                      <Text className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {formatDateLabel(dateAIso)}（{coursesA.length} 门） ⇄{" "}
-                        {formatDateLabel(dateBIso)}（{coursesB.length} 门）
-                      </Text>
-                      {coursesA.map((c) => (
-                        <PreviewCourseRow
-                          key={`sa-${c.id}`}
-                          course={c}
-                          schedule={schedule}
-                          tag={`→ 第${clampedSlotB.week}周${WEEKDAY_LABELS[clampedSlotB.weekday - 1]}`}
-                          tagTone="sky"
-                        />
-                      ))}
-                      {coursesB.map((c) => (
-                        <PreviewCourseRow
-                          key={`sb-${c.id}`}
-                          course={c}
-                          schedule={schedule}
-                          tag={`→ 第${clampedSlotA.week}周${WEEKDAY_LABELS[clampedSlotA.weekday - 1]}`}
-                          tagTone="emerald"
-                        />
-                      ))}
-                    </>
-                  )}
+                <>
+                  <Text
+                    style={[
+                      styles.previewHint,
+                      { color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    将以下 {coursesA.length} 门课从{" "}
+                    {formatDateLabel(dateAIso)} 移至{" "}
+                    {formatDateLabel(dateBIso)}：
+                  </Text>
+                  {coursesA.map((c) => (
+                    <PreviewCourseRow
+                      key={c.id}
+                      course={c}
+                      schedule={schedule}
+                      tag={`移至第${clampedSlotB.week}周${WEEKDAY_LABELS[clampedSlotB.weekday - 1]}`}
+                      tagTone="sky"
+                    />
+                  ))}
+                </>
+              )}
+              {coursesB.length > 0 ? (
+                <View style={styles.previewSubList}>
+                  <Text
+                    style={[
+                      styles.targetRuleHint,
+                      {
+                        color: replaceTargetDay
+                          ? colorScheme.destructive
+                          : colorScheme.warning,
+                      },
+                    ]}
+                  >
+                    {replaceTargetDay
+                      ? `目标日原有 ${coursesB.length} 门课将被清空：`
+                      : `目标日原有 ${coursesB.length} 门课将保留并存：`}
+                  </Text>
+                  {coursesB.map((c) => (
+                    <PreviewCourseRow
+                      key={`b-${c.id}`}
+                      course={c}
+                      schedule={schedule}
+                      tag={replaceTargetDay ? "当日清空" : "保留并存"}
+                      tagTone={replaceTargetDay ? "rose" : "amber"}
+                    />
+                  ))}
                 </View>
+              ) : null}
+            </View>
+          ) : (
+            <View style={styles.previewList}>
+              {coursesA.length === 0 && coursesB.length === 0 ? (
+                <Text
+                  style={[
+                    styles.emptyNotice,
+                    { color: colorScheme.onSurfaceVariant },
+                  ]}
+                >
+                  这两天均无课程安排。
+                </Text>
+              ) : (
+                <>
+                  <Text
+                    style={[
+                      styles.previewHint,
+                      { color: colorScheme.onSurfaceVariant },
+                    ]}
+                  >
+                    {formatDateLabel(dateAIso)}（{coursesA.length} 门） ⇄{" "}
+                    {formatDateLabel(dateBIso)}（{coursesB.length} 门）
+                  </Text>
+                  {coursesA.map((c) => (
+                    <PreviewCourseRow
+                      key={`sa-${c.id}`}
+                      course={c}
+                      schedule={schedule}
+                      tag={`→ 第${clampedSlotB.week}周${WEEKDAY_LABELS[clampedSlotB.weekday - 1]}`}
+                      tagTone="sky"
+                    />
+                  ))}
+                  {coursesB.map((c) => (
+                    <PreviewCourseRow
+                      key={`sb-${c.id}`}
+                      course={c}
+                      schedule={schedule}
+                      tag={`→ 第${clampedSlotA.week}周${WEEKDAY_LABELS[clampedSlotA.weekday - 1]}`}
+                      tagTone="emerald"
+                    />
+                  ))}
+                </>
               )}
             </View>
+          )}
+        </PrismCard>
 
-            {errorMsg ? (
-              <Text className="text-[12px] font-medium text-rose-500">
-                {errorMsg}
-              </Text>
-            ) : null}
-          </ScrollView>
+        {errorMsg ? (
+          <Text style={[styles.errorText, { color: colorScheme.destructive }]}>
+            {errorMsg}
+          </Text>
+        ) : null}
+      </ScrollView>
 
-          {/* 底部按钮 */}
-          <View className="mt-3 flex-row items-center justify-end gap-2.5 px-5 pt-2">
-            <Pressable
-              accessibilityRole="button"
-              onPress={onClose}
-              className="rounded-xl bg-slate-100 px-4 py-2.5 dark:bg-slate-800"
-            >
-              <Text className="text-[13px] font-semibold text-slate-600 dark:text-slate-300">
-                取消
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={!canApply}
-              onPress={handleApply}
-              className={`rounded-xl px-5 py-2.5 ${
-                mode === "cancel" ? "bg-rose-600" : "bg-sky-600"
-              } ${!canApply ? "opacity-40" : ""}`}
-            >
-              <Text className="text-[13px] font-bold text-white">
-                {mode === "cancel"
-                  ? "确认整日停课"
-                  : mode === "move"
-                    ? "确认调休补课"
-                    : "确认互换课表"}
-              </Text>
-            </Pressable>
-          </View>
-        </View>
+      <View style={styles.footerRow}>
+        <PrismButton label="取消" variant="tonal" size="md" onPress={onClose} />
+        <PrismButton
+          label={
+            mode === "cancel"
+              ? "确认整日停课"
+              : mode === "move"
+                ? "确认调休补课"
+                : "确认互换课表"
+          }
+          variant="filled"
+          size="md"
+          disabled={!canApply}
+          tintColor={
+            mode === "cancel" ? colorScheme.destructive : colorScheme.primary
+          }
+          onPress={handleApply}
+          style={styles.flexOne}
+        />
       </View>
-    </Modal>
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  dimmed: {
+    opacity: 0.3,
+  },
+  topSubtitle: {
+    paddingHorizontal: 20,
+    fontSize: 11.5,
+    marginBottom: 10,
+  },
+  modeSeg: {
+    marginHorizontal: 20,
+    marginBottom: 12,
+  },
+  bodyScroll: {
+    flex: 1,
+    paddingHorizontal: 20,
+  },
+  bodyScrollContent: {
+    gap: 12,
+    paddingBottom: 12,
+  },
+  dayHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  inlineRowGap8: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  dot8: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+  },
+  dayCardTitle: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  countBadge: {
+    borderRadius: AppCorner.full,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  countBadgeText: {
+    fontSize: 10.5,
+    fontWeight: "600",
+  },
+  weekStepBar: {
+    marginTop: 10,
+    borderRadius: AppCorner.md,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  stepIconBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  weekTextCol: {
+    alignItems: "center",
+  },
+  weekLabelText: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  weekDateSub: {
+    fontSize: 10.5,
+  },
+  weekdayGrid: {
+    marginTop: 8,
+    flexDirection: "row",
+    gap: 4,
+  },
+  weekdayBtn: {
+    flex: 1,
+    alignItems: "center",
+    borderRadius: AppCorner.sm,
+    paddingVertical: 6,
+  },
+  weekdayBtnLabel: {
+    fontSize: 10.5,
+    fontWeight: "700",
+  },
+  weekdayBtnDate: {
+    marginTop: 2,
+    fontSize: 8.5,
+  },
+  rangeWarnText: {
+    marginTop: 8,
+    fontSize: 11,
+    fontWeight: "500",
+  },
+  swapDividerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  hairline: {
+    height: StyleSheet.hairlineWidth,
+    flex: 1,
+  },
+  switchCardInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  switchTextCol: {
+    flex: 1,
+  },
+  switchTitle: {
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  switchSub: {
+    marginTop: 2,
+    fontSize: 10.5,
+  },
+  previewTitle: {
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  warnNotice: {
+    marginTop: 8,
+    fontSize: 11.5,
+  },
+  emptyNotice: {
+    marginTop: 8,
+    fontSize: 11.5,
+  },
+  previewList: {
+    marginTop: 8,
+    gap: 8,
+  },
+  previewSubList: {
+    marginTop: 4,
+    gap: 6,
+  },
+  previewHint: {
+    fontSize: 11,
+  },
+  targetRuleHint: {
+    fontSize: 11,
+    fontWeight: "600",
+  },
+  previewCourseRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: AppCorner.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  courseStripe: {
+    marginRight: 10,
+    width: 4,
+    height: 28,
+    borderRadius: 2,
+  },
+  previewCourseName: {
+    fontSize: 12.5,
+    fontWeight: "600",
+  },
+  previewCourseMeta: {
+    marginTop: 2,
+    fontSize: 10.5,
+  },
+  previewTag: {
+    marginLeft: 8,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  previewTagText: {
+    fontSize: 10,
+    fontWeight: "600",
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: "500",
+  },
+  footerRow: {
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 6,
+    flexDirection: "row",
+    gap: 10,
+  },
+});

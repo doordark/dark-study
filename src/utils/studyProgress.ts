@@ -72,8 +72,10 @@ export interface StudyProgressSnapshot {
   focusLogs: CourseFocusLog[];
   pendingFarmRewards: PendingFarmReward[];
   activeFocusSession?: ActiveFocusSession | null;
+  dailyFocusGoalMinutes?: number;
 }
 
+export const DEFAULT_DAILY_FOCUS_GOAL_MINUTES = 60;
 export const FOCUS_PRESET_MINUTES = [15, 25, 45] as const;
 export const SHORT_BREAK_MINUTES = 5;
 
@@ -280,21 +282,38 @@ export function buildFarmRewardForTask(
   };
 }
 
+/** 汇总今日累计专注分钟数、对应农场 dark币与次数 */
+export function getTodayFocusSummary(
+  focusLogs: readonly CourseFocusLog[] | undefined,
+  now = Date.now(),
+): { minutes: number; coins: number; sessions: number } {
+  if (!Array.isArray(focusLogs) || !focusLogs.length) {
+    return { minutes: 0, coins: 0, sessions: 0 };
+  }
+  const todayIso = toIsoDate(new Date(now));
+  let minutes = 0;
+  let coins = 0;
+  let sessions = 0;
+  for (const log of focusLogs) {
+    if (!log || !Number.isFinite(log.at) || !Number.isFinite(log.minutes)) continue;
+    if (toIsoDate(new Date(log.at)) === todayIso) {
+      minutes += Math.max(0, Math.round(log.minutes));
+      coins +=
+        typeof log.coinsAwarded === "number" && Number.isFinite(log.coinsAwarded)
+          ? Math.max(0, Math.round(log.coinsAwarded))
+          : 0;
+      sessions += 1;
+    }
+  }
+  return { minutes, coins, sessions };
+}
+
 /** 汇总今日累计专注分钟数 */
 export function getTodayFocusMinutes(
   focusLogs: readonly CourseFocusLog[] | undefined,
   now = Date.now(),
 ): number {
-  if (!Array.isArray(focusLogs) || !focusLogs.length) return 0;
-  const todayIso = toIsoDate(new Date(now));
-  let total = 0;
-  for (const log of focusLogs) {
-    if (!log || !Number.isFinite(log.at) || !Number.isFinite(log.minutes)) continue;
-    if (toIsoDate(new Date(log.at)) === todayIso) {
-      total += Math.max(0, Math.round(log.minutes));
-    }
-  }
-  return total;
+  return getTodayFocusSummary(focusLogs, now).minutes;
 }
 
 /** 汇总指定学科的累计专注分钟数 */
@@ -881,8 +900,19 @@ export function normalizeStudyProgressState(
     focusLogs: [],
     pendingFarmRewards: [],
     activeFocusSession: null,
+    dailyFocusGoalMinutes: DEFAULT_DAILY_FOCUS_GOAL_MINUTES,
   };
   if (!isRecord(raw)) return base;
+
+  if (
+    typeof raw.dailyFocusGoalMinutes === "number" &&
+    Number.isFinite(raw.dailyFocusGoalMinutes)
+  ) {
+    base.dailyFocusGoalMinutes = Math.max(
+      10,
+      Math.min(600, Math.round(raw.dailyFocusGoalMinutes)),
+    );
+  }
 
   if (isRecord(raw.attendanceByCourse)) {
     for (const [key, list] of Object.entries(raw.attendanceByCourse)) {

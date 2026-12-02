@@ -8,16 +8,18 @@ import {
   type ViewStyle,
 } from "react-native";
 
+import {
+  PrismLiquidGlass,
+  usePrismCardSurface,
+} from "@/components/prism/PrismLiquidGlass";
 import { rgba } from "@/theme/hct";
 import {
   SurfaceScope,
   usePrismTheme,
-  useRaisedSurfaceLevel,
 } from "@/theme/PrismThemeProvider";
 import {
   AppCorner,
   PrismShadows,
-  resolveSurfaceColor,
 } from "@/theme/prismTokens";
 import { tapHaptic } from "@/utils/haptics";
 
@@ -37,6 +39,8 @@ export interface PrismCardProps extends ViewProps {
   shadow?: boolean;
   /** 显式底色覆写 */
   fill?: string;
+  /** 组件管理自己的材质时，可禁用主题玻璃。 */
+  glass?: boolean;
   haptic?: boolean;
   style?: StyleProp<ViewStyle>;
   contentStyle?: StyleProp<ViewStyle>;
@@ -58,6 +62,7 @@ export function PrismCard({
   isError = false,
   shadow = false,
   fill,
+  glass = true,
   haptic = false,
   style,
   contentStyle,
@@ -65,21 +70,38 @@ export function PrismCard({
   ...rest
 }: PrismCardProps) {
   const { brightness, colorScheme } = usePrismTheme();
-  const raisedLevel = useRaisedSurfaceLevel();
   const filledSelection = isSelected && fillsSelection;
-
-  const backgroundColor = isError
-    ? colorScheme.errorContainer
-    : filledSelection
-      ? colorScheme.primary
-      : (fill ?? resolveSurfaceColor(colorScheme, raisedLevel));
+  const { useGlass, level: raisedLevel, fallbackStyle } = usePrismCardSurface(
+    glass && !isError && !filledSelection && fill == null,
+  );
+  const backgroundColor = useGlass
+    ? "transparent"
+    : isError
+      ? colorScheme.errorContainer
+      : filledSelection
+        ? colorScheme.primary
+        : fill ?? fallbackStyle.backgroundColor;
 
   const pressOverlayColor = filledSelection
     ? rgba(colorScheme.onPrimary, 0.14)
     : rgba(colorScheme.onSurface, 0.1);
 
-  const shadowStyle = shadow ? PrismShadows.card(brightness) : undefined;
+  const shadowStyle = shadow && !useGlass && !filledSelection ? PrismShadows.card(brightness) : undefined;
   const interactive = Boolean(onPress || onLongPress) && !disabled;
+  const surfaceStyle: ViewStyle = {
+    ...(useGlass ? undefined : fallbackStyle),
+    borderRadius: radius,
+    borderCurve: "continuous",
+    backgroundColor,
+  };
+  const backdrop = useGlass ? (
+    <PrismLiquidGlass
+      pointerEvents="none"
+      preset="card"
+      radius={radius}
+      style={StyleSheet.absoluteFill}
+    />
+  ) : null;
 
   const inner = (
     <SurfaceScope level={raisedLevel}>
@@ -101,15 +123,12 @@ export function PrismCard({
         {...rest}
         style={[
           styles.card,
-          {
-            borderRadius: radius,
-            borderCurve: "continuous",
-            backgroundColor,
-          },
+          surfaceStyle,
           shadowStyle,
           style,
         ]}
       >
+        {backdrop}
         {inner}
       </View>
     );
@@ -119,15 +138,12 @@ export function PrismCard({
     <View
       style={[
         styles.card,
-        {
-          borderRadius: radius,
-          borderCurve: "continuous",
-          backgroundColor,
-        },
+        surfaceStyle,
         shadowStyle,
         style,
       ]}
     >
+      {backdrop}
       <Pressable
         disabled={!interactive}
         accessibilityState={{ selected: isSelected, disabled }}

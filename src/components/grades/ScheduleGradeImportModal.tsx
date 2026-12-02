@@ -1,7 +1,7 @@
+import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,16 +11,23 @@ import {
 } from "react-native";
 
 import {
+  prismAlert,
   PrismButton,
   PrismCard,
+  PrismChip,
+  PrismSegmentedControl,
   PrismSheet,
   SelectionBadge,
 } from "@/components/prism";
+import {
+  resolvePrismNestedFill,
+  usePrismGlassMode,
+} from "@/components/prism/PrismLiquidGlass";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
 import type { GradeRecord, SemesterKind } from "@/types";
 import {
   buildScheduleGradeCandidates,
@@ -149,11 +156,11 @@ export function ScheduleGradeImportModal({
 
   const submitScheduleImport = () => {
     if (!effectiveScheduleYearId) {
-      Alert.alert("请先创建学年", "先点击上方「+ 学年」创建归属学年。");
+      prismAlert("请先创建学年", "先点击上方「+ 学年」创建归属学年。");
       return;
     }
     if (!selectedScheduleCandidates.length) {
-      Alert.alert("请选择课程", "至少勾选一门课表课程后再导入。");
+      prismAlert("请选择课程", "至少勾选一门课表课程后再导入。");
       return;
     }
 
@@ -195,7 +202,7 @@ export function ScheduleGradeImportModal({
       if (scoreType === "numeric") {
         const num = Number(rawScore);
         if (!Number.isFinite(num) || num < 0 || num > 100) {
-          Alert.alert(
+          prismAlert(
             "分数格式不正确",
             `「${candidate.name}」的百分制分数需在 0 ~ 100 之间，或留空待填。`,
           );
@@ -225,7 +232,7 @@ export function ScheduleGradeImportModal({
       result.updated > 0 ? `更新 ${result.updated} 门` : null,
       result.skipped > 0 ? `跳过已有 ${result.skipped} 门` : null,
     ].filter(Boolean);
-    Alert.alert(
+    prismAlert(
       "课表结课导入完成",
       `已归入「${yearName(effectiveScheduleYearId)} · ${semesterLabel(scheduleSemester)}」${
         summaryParts.length ? `（${summaryParts.join("，")}）` : ""
@@ -233,15 +240,20 @@ export function ScheduleGradeImportModal({
     );
   };
 
-  const cardSurface = resolveSurfaceColor(colorScheme, "card");
-  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const glassMode = usePrismGlassMode();
+  const cardSurface = resolvePrismNestedFill(colorScheme, "card", glassMode, {
+    inSheet: true,
+  });
+  const blockSurface = resolvePrismNestedFill(colorScheme, "block", glassMode, {
+    inSheet: true,
+  });
 
   return (
     <PrismSheet
       visible
       onClose={onClose}
       title="从课表一键结课导入"
-      maxHeightRatio={0.9}
+      maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
     >
       <View style={styles.body}>
         <Text
@@ -270,34 +282,15 @@ export function ScheduleGradeImportModal({
               contentContainerStyle={styles.chipsScroll}
               style={styles.flexOne}
             >
-              {gradeYears.map((y) => {
-                const on = y.id === effectiveScheduleYearId;
-                return (
-                  <Pressable
-                    key={y.id}
-                    onPress={() => setScheduleYearId(y.id)}
-                    style={[
-                      styles.pillChip,
-                      {
-                        backgroundColor: on ? colorScheme.primary : cardSurface,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {
-                          color: on
-                            ? colorScheme.onPrimary
-                            : colorScheme.onSurfaceVariant,
-                        },
-                      ]}
-                    >
-                      {y.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {gradeYears.map((y) => (
+                <PrismChip
+                  key={y.id}
+                  label={y.name}
+                  size="sm"
+                  selected={y.id === effectiveScheduleYearId}
+                  onPress={() => setScheduleYearId(y.id)}
+                />
+              ))}
             </ScrollView>
           </View>
 
@@ -310,36 +303,16 @@ export function ScheduleGradeImportModal({
             >
               归入学期
             </Text>
-            <View style={styles.semRow}>
-              {GRADE_SEMESTERS.map((s) => {
-                const on = s.kind === scheduleSemester;
-                return (
-                  <Pressable
-                    key={s.kind}
-                    onPress={() => setScheduleSemester(s.kind)}
-                    style={[
-                      styles.semBtn,
-                      {
-                        backgroundColor: on ? colorScheme.primary : cardSurface,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {
-                          color: on
-                            ? colorScheme.onPrimary
-                            : colorScheme.onSurfaceVariant,
-                        },
-                      ]}
-                    >
-                      {s.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <PrismSegmentedControl
+              size="sm"
+              value={scheduleSemester}
+              onChange={setScheduleSemester}
+              style={styles.flexOne}
+              options={GRADE_SEMESTERS.map((s) => ({
+                key: s.kind,
+                label: s.label,
+              }))}
+            />
           </View>
 
           <View style={styles.filterRow}>
@@ -357,36 +330,15 @@ export function ScheduleGradeImportModal({
               contentContainerStyle={styles.chipsScroll}
               style={styles.flexOne}
             >
-              {gradeTypes.map((t) => {
-                const on = t.id === effectiveScheduleTypeId;
-                return (
-                  <Pressable
-                    key={t.id}
-                    onPress={() => setScheduleTypeId(t.id)}
-                    style={[
-                      styles.pillChip,
-                      {
-                        backgroundColor: on
-                          ? colorScheme.tertiary
-                          : cardSurface,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {
-                          color: on
-                            ? colorScheme.onTertiary
-                            : colorScheme.onSurfaceVariant,
-                        },
-                      ]}
-                    >
-                      {t.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {gradeTypes.map((t) => (
+                <PrismChip
+                  key={t.id}
+                  label={t.name}
+                  size="sm"
+                  selected={t.id === effectiveScheduleTypeId}
+                  onPress={() => setScheduleTypeId(t.id)}
+                />
+              ))}
             </ScrollView>
           </View>
         </View>

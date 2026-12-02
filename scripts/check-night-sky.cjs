@@ -775,8 +775,8 @@ async function main() {
     "NightSky.tsx must conditionally mount BloodMoonRealm",
   );
   assert.ok(
-    nightSkySrc.includes("✦ 大肥鱼 · 星海漫游"),
-    "NightSky.tsx whale bubble must show nameplate",
+    nightSkySrc.includes("{sky.whaleBubble ? (") && nightSkySrc.includes(">{sky.whaleBubble}</Text>"),
+    "NightSky.tsx must render the active whale bubble text",
   );
   assert.ok(
     !nightSkySrc.includes("whalePhrase"),

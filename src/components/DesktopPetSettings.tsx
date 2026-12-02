@@ -1,10 +1,11 @@
+import { generatePrismColorScheme, rgba } from "@/theme/hct";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { PrismButton, PrismCard, PrismChip, PrismListGroup, PrismRow, PrismSwitch, usePrismNestedFill } from "@/components/prism";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useColorScheme } from "nativewind";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Platform, Pressable, Switch, Text, View } from "react-native";
+import { AppState, Platform, Pressable, Text, View } from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
-import { GlassContainer } from "@/components/GlassContainer";
 import { PetAnimation, type PetAnimationKind } from "@/components/PetAnimation";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { buildDesktopPetPayload } from "@/hooks/useDesktopPetSync";
@@ -70,18 +71,6 @@ const TAP_ACTION_OPTIONS: readonly {
   },
 ];
 
-const GESTURE_TIPS: readonly {
-  icon: keyof typeof Ionicons.glyphMap;
-  tint: string;
-  title: string;
-  desc: string;
-}[] = [
-  { icon: "happy-outline", tint: "#F472B6", title: "分区触控", desc: "点头部温柔蹭蹭，戳身体傲娇回应" },
-  { icon: "grid-outline", tint: "#38BDF8", title: "玻璃互动卡片", desc: "喂团子、换动作、查课表、快速聊两句" },
-  { icon: "hand-left-outline", tint: "#F59E0B", title: "物理拖拽抛掷", desc: "拎起悬空晃脚，猛晃会晕乎乎" },
-  { icon: "moon-outline", tint: "#818CF8", title: "贴边安静休息", desc: "不挡屏幕内容，轻点随时唤醒" },
-];
-
 function oemKeepAliveTip(manufacturer: string): string {
   const m = manufacturer.toLowerCase();
   if (/xiaomi|redmi|poco/.test(m)) {
@@ -100,8 +89,8 @@ function oemKeepAliveTip(manufacturer: string): string {
 }
 
 export function DesktopPetSettings() {
-  const { colorScheme } = useColorScheme();
-  const systemDark = colorScheme !== "light";
+  const { colorScheme, isDark: systemDark, primaryColor, effectiveColorStyle } = usePrismTheme();
+  const blockFill = usePrismNestedFill("block");
 
   const running = useDesktopPet((s) => s.running);
   const visible = useDesktopPet((s) => s.visible);
@@ -149,6 +138,9 @@ export function DesktopPetSettings() {
   const upcomingCourse = useMemo(() => findUpcomingCourse(schedule, new Date(), 240), [schedule]);
 
   const previewDark = panelTheme === "dark" || (panelTheme === "auto" && systemDark);
+  const previewScheme = useMemo(() => generatePrismColorScheme({
+    seedColor: primaryColor, style: effectiveColorStyle, brightness: previewDark ? "dark" : "light",
+  }), [primaryColor, effectiveColorStyle, previewDark]);
 
   useEffect(() => {
     void refresh().catch(() => {});
@@ -296,15 +288,15 @@ export function DesktopPetSettings() {
 
   const statusMeta = useMemo(() => {
     if (!desktopPetAvailable) {
-      return { label: Platform.OS === "android" ? "待更新原生包" : "仅应用内支持", dot: "#94A3B8" };
+      return { label: Platform.OS === "android" ? "待更新原生包" : "仅应用内支持", dot: colorScheme.onSurfaceVariant };
     }
-    if (!permission) return { label: "待授予悬浮权限", dot: "#F59E0B" };
-    if (running && ghostMode) return { label: "防误触穿透中", dot: "#A78BFA" };
-    if (running && edgeRest) return { label: "贴边安静休息中", dot: "#818CF8" };
-    if (running && visible) return { label: "桌面陪伴运行中", dot: "#34D399" };
-    if (running) return { label: "后台随行待命中", dot: "#38BDF8" };
-    return { label: "未在桌面运行", dot: "#94A3B8" };
-  }, [permission, running, visible, ghostMode, edgeRest]);
+    if (!permission) return { label: "待授予悬浮权限", dot: colorScheme.warning };
+    if (running && ghostMode) return { label: "防误触穿透中", dot: colorScheme.primary };
+    if (running && edgeRest) return { label: "贴边安静休息中", dot: colorScheme.primary };
+    if (running && visible) return { label: "桌面陪伴运行中", dot: colorScheme.success };
+    if (running) return { label: "后台随行待命中", dot: colorScheme.primary };
+    return { label: "未在桌面运行", dot: colorScheme.onSurfaceVariant };
+  }, [permission, running, visible, ghostMode, edgeRest, colorScheme]);
 
   const previewPetWidth = Math.round(76 * petScale);
   const previewPetHeight = Math.round(previewPetWidth * 1.33);
@@ -312,35 +304,33 @@ export function DesktopPetSettings() {
   return (
     <View className="gap-4">
       {/* 1. 实时互动预览舞台 + 一键召唤主卡 */}
-      <GlassContainer radius={24}>
+      <PrismListGroup>
         <View className="p-4">
           <View className="flex-row items-center justify-between">
             <View className="flex-1 pr-2">
-              <Text className="text-[16px] font-extrabold text-slate-800 dark:text-white">
+              <Text className="text-[16px] font-extrabold" style={{ color: colorScheme.onSurface }}>
                 桌面悬浮大肥鱼
               </Text>
-              <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <Text className="mt-0.5 text-[11px]" style={{ color: colorScheme.onSurfaceVariant }}>
                 液态玻璃悬浮互动卡片 · 贴边自适应展开
               </Text>
             </View>
-            <View className="flex-row items-center rounded-full border border-sky-400/30 bg-sky-400/10 px-2.5 py-1">
+            <View className="flex-row items-center rounded-full border px-2.5 py-1" style={{ borderColor: rgba(colorScheme.primary, 0.3), backgroundColor: rgba(colorScheme.primary, 0.1) }}>
               <View
                 style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: statusMeta.dot }}
                 className="mr-1.5"
               />
-              <Text className="text-[10.5px] font-bold text-slate-700 dark:text-sky-100">
+              <Text className="text-[10.5px] font-bold" style={{ color: colorScheme.onSurface }}>
                 {statusMeta.label}
               </Text>
             </View>
           </View>
 
           {/* 沉浸式桌面效果实时预览舞台 */}
-          <View className="mt-3.5 overflow-hidden rounded-[22px] border border-sky-300/30">
+          <View className="mt-3.5 overflow-hidden rounded-[22px] border" style={{ borderColor: rgba(colorScheme.primary, 0.3) }}>
             <LinearGradient
               colors={
-                previewDark
-                  ? ["#0A172D", "#122647", "#14213D"]
-                  : ["#DDF0FF", "#EEF6FF", "#E5EDFF"]
+                [previewScheme.surfaceContainer, previewScheme.primaryContainer, previewScheme.surfaceBright]
               }
               start={{ x: 0, y: 0 }}
               end={{ x: 1, y: 1 }}
@@ -351,27 +341,27 @@ export function DesktopPetSettings() {
                 style={{
                   borderRadius: 18,
                   padding: 11,
-                  backgroundColor: previewDark ? "rgba(13, 28, 54, 0.86)" : "rgba(255, 255, 255, 0.88)",
+                  backgroundColor: previewScheme.surfaceBright,
                   borderWidth: 1,
-                  borderColor: previewDark ? "rgba(125, 211, 252, 0.36)" : "rgba(56, 189, 248, 0.36)",
+                  borderColor: rgba(previewScheme.primary, 0.22),
                 }}
               >
                 <View className="flex-row items-center justify-between">
                   <View className="flex-row items-center">
                     <Text
-                      style={{ color: previewDark ? "#F8FAFC" : "#0F172A" }}
+                      style={{ color: previewScheme.onSurface }}
                       className="text-[12.5px] font-extrabold"
                     >
                       {personaName}
                     </Text>
                     <View
                       style={{
-                        backgroundColor: previewDark ? "rgba(56,189,248,0.18)" : "rgba(14,165,233,0.12)",
+                        backgroundColor: rgba(previewScheme.primary, 0.22),
                       }}
                       className="ml-2 rounded-full px-2 py-0.5"
                     >
                       <Text
-                        style={{ color: previewDark ? "#BAE6FD" : "#0369A1" }}
+                        style={{ color: previewScheme.primary }}
                         className="text-[9.5px] font-bold"
                       >
                         ● {emotionDesc.label}
@@ -379,7 +369,7 @@ export function DesktopPetSettings() {
                     </View>
                   </View>
                   <Text
-                    style={{ color: previewDark ? "#94A3B8" : "#64748B" }}
+                    style={{ color: previewScheme.onSurfaceVariant }}
                     className="text-[9.5px] font-semibold"
                   >
                     饱食 {Math.round(care.fullness)} · 心情 {Math.round(care.mood)}
@@ -389,19 +379,19 @@ export function DesktopPetSettings() {
                 {upcomingCourse ? (
                   <View
                     style={{
-                      backgroundColor: previewDark ? "rgba(56,189,248,0.16)" : "rgba(14,165,233,0.11)",
-                      borderColor: previewDark ? "rgba(125,211,252,0.32)" : "rgba(56,189,248,0.32)",
+                      backgroundColor: rgba(previewScheme.primary, 0.22),
+                      borderColor: rgba(previewScheme.primary, 0.22),
                     }}
                     className="mt-2 flex-row items-center justify-between rounded-xl border px-2.5 py-1.5"
                   >
                     <Text
                       numberOfLines={1}
-                      style={{ color: previewDark ? "#E0F2FE" : "#0C4A6E" }}
+                      style={{ color: previewScheme.primary }}
                       className="flex-1 text-[10px] font-bold"
                     >
                       下一节 · {upcomingCourse.name} · {upcomingCourse.minutesUntil}分钟后
                     </Text>
-                    <Text style={{ color: previewDark ? "#7DD3FC" : "#0284C7" }} className="ml-2 text-[10px] font-bold">
+                    <Text style={{ color: previewScheme.primary }} className="ml-2 text-[10px] font-bold">
                       课表 ›
                     </Text>
                   </View>
@@ -420,14 +410,14 @@ export function DesktopPetSettings() {
                       accessibilityRole="button"
                       onPress={() => triggerPreviewAction(item.clip, item.line)}
                       style={{
-                        backgroundColor: previewDark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.92)",
-                        borderColor: previewDark ? "rgba(125,211,252,0.22)" : "rgba(56,189,248,0.24)",
+                        backgroundColor: previewScheme.surfaceBright,
+                        borderColor: rgba(previewScheme.primary, 0.22),
                       }}
                       className="flex-1 items-center rounded-xl border py-1.5"
                     >
-                      <Ionicons name={item.icon} size={13} color={previewDark ? "#7DD3FC" : "#0284C7"} />
+                      <Ionicons name={item.icon} size={13} color={previewScheme.primary} />
                       <Text
-                        style={{ color: previewDark ? "#E2E8F0" : "#1E293B" }}
+                        style={{ color: previewScheme.onSurface }}
                         className="mt-0.5 text-[9.5px] font-bold"
                       >
                         {item.label}
@@ -443,15 +433,15 @@ export function DesktopPetSettings() {
                   {showBubbles ? (
                     <View
                       style={{
-                        backgroundColor: previewDark ? "rgba(12, 27, 52, 0.9)" : "rgba(255, 255, 255, 0.94)",
-                        borderColor: previewDark ? "rgba(125, 211, 252, 0.4)" : "rgba(56, 189, 248, 0.38)",
+                        backgroundColor: previewScheme.surfaceBright,
+                        borderColor: rgba(previewScheme.primary, 0.22),
                       }}
                       className="rounded-2xl border px-3 py-2"
                     >
                       <View className="flex-row items-center">
-                        <View className="mr-1.5 h-1.5 w-1.5 rounded-full bg-sky-400" />
+                        <View className="mr-1.5 h-1.5 w-1.5 rounded-full" style={{ backgroundColor: rgba(previewScheme.primary, 0.14) }} />
                         <Text
-                          style={{ color: previewDark ? "#E2E8F0" : "#1E293B" }}
+                          style={{ color: previewScheme.onSurface }}
                           className="flex-1 text-[11px] leading-4"
                         >
                           {previewBubble}
@@ -460,14 +450,14 @@ export function DesktopPetSettings() {
                     </View>
                   ) : (
                     <Text
-                      style={{ color: previewDark ? "#94A3B8" : "#64748B" }}
+                      style={{ color: previewScheme.onSurfaceVariant }}
                       className="text-[11px] leading-4"
                     >
                       自主气泡已静音（主动喂饭/摸头时仍会回应）
                     </Text>
                   )}
                   <Text
-                    style={{ color: previewDark ? "#7DD3FC" : "#0369A1" }}
+                    style={{ color: previewScheme.primary }}
                     className="mt-2 text-[10px] font-semibold"
                   >
                     当前预览：体型 {Math.round(petScale * 100)}% · 透明度 {Math.round(petOpacity * 100)}%
@@ -498,9 +488,9 @@ export function DesktopPetSettings() {
           </View>
 
           {!desktopPetAvailable ? (
-            <View className="mt-3 flex-row items-start rounded-2xl border border-amber-400/30 bg-amber-400/10 p-3">
-              <Ionicons name="information-circle-outline" size={16} color="#F59E0B" style={{ marginTop: 1 }} />
-              <Text className="ml-2 flex-1 text-[11.5px] leading-5 text-amber-700 dark:text-amber-200">
+            <View className="mt-3 flex-row items-start rounded-2xl border p-3" style={{ borderColor: rgba(colorScheme.warning, 0.3), backgroundColor: rgba(colorScheme.warning, 0.1) }}>
+              <Ionicons name="information-circle-outline" size={16} color={colorScheme.warning} style={{ marginTop: 1 }} />
+              <Text className="ml-2 flex-1 text-[11.5px] leading-5" style={{ color: colorScheme.warning }}>
                 {Platform.OS === "android"
                   ? "当前安装包尚未包含升级后的原生桌面悬浮模块，请安装重新构建的新 APK（Expo Go 不支持应用外悬浮）。"
                   : "应用外悬浮桌宠目前支持 Android 手机；网页与 iOS 保留完整的软件内互动桌宠。"}
@@ -509,451 +499,294 @@ export function DesktopPetSettings() {
           ) : null}
 
           {/* 主召唤按钮 + 运行时快捷控制 */}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={isAlwaysActive ? "收回桌面桌宠" : "召唤到桌面陪你"}
-            disabled={busy || !desktopPetAvailable}
+          <PrismButton
+            label={isAlwaysActive ? "收回桌面桌宠" : "立刻常驻到桌面"}
+            icon={isAlwaysActive ? "close-circle-outline" : "sparkles"}
+            variant={isAlwaysActive ? "tonal" : "filled"}
+            disabled={!desktopPetAvailable}
+            loading={busy}
+            fullWidth
+            style={{ marginTop: 16 }}
             onPress={() => void toggleAlwaysDesktop()}
-            className="mt-4 overflow-hidden rounded-2xl"
-          >
-            <LinearGradient
-              colors={
-                busy || !desktopPetAvailable
-                  ? ["#94A3B8", "#64748B"]
-                  : isAlwaysActive
-                    ? ["#475569", "#334155"]
-                    : ["#0EA5E9", "#2563EB"]
-              }
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 0 }}
-              style={{
-                minHeight: 48,
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "center",
-                paddingHorizontal: 16,
-              }}
-            >
-              <Ionicons
-                name={isAlwaysActive ? "close-circle-outline" : "sparkles"}
-                size={16}
-                color="#FFFFFF"
-              />
-              <Text className="ml-2 text-[13.5px] font-extrabold text-white">
-                {busy ? "正在处理…" : isAlwaysActive ? "收回桌面桌宠" : "立刻常驻到桌面"}
-              </Text>
-            </LinearGradient>
-          </Pressable>
+          />
 
           {/* 运行时三项快捷胶囊：展开互动卡 / 贴边休息 / 防误触穿透 */}
           {desktopPetAvailable && running ? (
             <View className="mt-2.5 flex-row gap-2">
               {desktopPetSupportsPanel ? (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    tapHaptic();
-                    void openDesktopPetPanel().catch(() => {});
-                  }}
-                  className="min-h-10 flex-1 flex-row items-center justify-center rounded-xl border border-sky-400/35 bg-sky-400/12 px-2"
-                >
-                  <Ionicons name="apps-outline" size={14} color="#38BDF8" />
-                  <Text className="ml-1.5 text-[11.5px] font-bold text-sky-700 dark:text-sky-200">
-                    呼出互动卡
-                  </Text>
-                </Pressable>
+                <PrismButton
+                  label="呼出互动卡"
+                  icon="apps-outline"
+                  variant="tonal"
+                  size="section"
+                  style={{ flex: 1 }}
+                  onPress={() => { void openDesktopPetPanel().catch(() => {}); }}
+                />
               ) : null}
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  tapHaptic();
-                  void toggleEdgeRest(!edgeRest).catch(() => {});
-                }}
-                className={`min-h-10 flex-1 flex-row items-center justify-center rounded-xl border px-2 ${
-                  edgeRest
-                    ? "border-indigo-400/55 bg-indigo-400/20"
-                    : "border-slate-300/30 bg-white/20 dark:bg-white/[0.04]"
-                }`}
-              >
-                <Ionicons name={edgeRest ? "sunny-outline" : "moon-outline"} size={14} color={edgeRest ? "#818CF8" : "#94A3B8"} />
-                <Text className="ml-1.5 text-[11.5px] font-bold text-slate-700 dark:text-slate-200">
-                  {edgeRest ? "唤醒她" : "贴边休息"}
-                </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  tapHaptic();
-                  void toggleGhostMode(!ghostMode).catch(() => {});
-                }}
-                className={`min-h-10 flex-1 flex-row items-center justify-center rounded-xl border px-2 ${
-                  ghostMode
-                    ? "border-violet-400/55 bg-violet-400/20"
-                    : "border-slate-300/30 bg-white/20 dark:bg-white/[0.04]"
-                }`}
-              >
-                <Ionicons name="eye-off-outline" size={14} color={ghostMode ? "#A78BFA" : "#94A3B8"} />
-                <Text className="ml-1.5 text-[11.5px] font-bold text-slate-700 dark:text-slate-200">
-                  {ghostMode ? "恢复触控" : "防误触"}
-                </Text>
-              </Pressable>
+              <PrismChip
+                label={edgeRest ? "唤醒她" : "贴边休息"}
+                icon={edgeRest ? "sunny-outline" : "moon-outline"}
+                selected={edgeRest}
+                size="sm"
+                style={{ flex: 1 }}
+                onPress={() => { void toggleEdgeRest(!edgeRest).catch(() => {}); }}
+              />
+              <PrismChip
+                label={ghostMode ? "恢复触控" : "防误触"}
+                icon="eye-off-outline"
+                selected={ghostMode}
+                size="sm"
+                style={{ flex: 1 }}
+                onPress={() => { void toggleGhostMode(!ghostMode).catch(() => {}); }}
+              />
             </View>
           ) : null}
 
           {notice ? (
-            <View className="mt-3 flex-row items-start rounded-2xl bg-sky-400/12 px-3 py-2.5">
-              <Ionicons name="sparkles-outline" size={14} color="#38BDF8" style={{ marginTop: 2 }} />
+            <View className="mt-3 flex-row items-start rounded-2xl px-3 py-2.5" style={{ backgroundColor: rgba(colorScheme.primary, 0.12) }}>
+              <Ionicons name="sparkles-outline" size={14} color={colorScheme.primary} style={{ marginTop: 2 }} />
               <Text
                 accessibilityLiveRegion="polite"
-                className="ml-2 flex-1 text-[11.5px] leading-5 text-sky-700 dark:text-sky-200"
+                className="ml-2 flex-1 text-[11.5px] leading-5" style={{ color: colorScheme.primary }}
               >
                 {notice}
               </Text>
             </View>
           ) : null}
         </View>
-      </GlassContainer>
+      </PrismListGroup>
 
       {/* 2. 外观尺寸、透明度与液态玻璃主题 */}
-      <GlassContainer radius={24}>
+      <PrismListGroup>
         <View className="p-4">
           <View className="flex-row items-center">
-            <Ionicons name="color-palette-outline" size={17} color="#38BDF8" />
-            <Text className="ml-2 text-[15px] font-bold text-slate-800 dark:text-white">
+            <Ionicons name="color-palette-outline" size={17} color={colorScheme.primary} />
+            <Text className="ml-2 text-[15px] font-bold" style={{ color: colorScheme.onSurface }}>
               外观与玻璃质感
             </Text>
           </View>
-          <Text className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+          <Text className="mt-1 text-[11px]" style={{ color: colorScheme.onSurfaceVariant }}>
             调整后实时同步到桌面悬浮大肥鱼，无需重启服务
           </Text>
 
           {/* 体型大小 */}
-          <Text className="mt-3.5 text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+          <Text className="mt-3.5 text-[12px] font-semibold" style={{ color: colorScheme.onSurfaceVariant }}>
             桌面体型尺寸
           </Text>
           <View className="mt-2 flex-row gap-2">
             {SCALE_OPTIONS.map((opt) => {
               const active = Math.abs(petScale - opt.value) < 0.05;
               return (
-                <Pressable
+                <PrismChip
                   key={opt.label}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    tapHaptic();
-                    setPetScale(opt.value);
-                  }}
-                  className={`min-h-12 flex-1 items-center justify-center rounded-2xl border py-1.5 ${
-                    active
-                      ? "border-sky-400/70 bg-sky-400/20"
-                      : "border-slate-300/25 bg-white/15 dark:bg-white/[0.03]"
-                  }`}
-                >
-                  <Text
-                    className={`text-[12.5px] font-bold ${
-                      active ? "text-sky-600 dark:text-sky-300" : "text-slate-700 dark:text-slate-200"
-                    }`}
-                  >
-                    {opt.label}
-                  </Text>
-                  <Text className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                    {opt.hint}
-                  </Text>
-                </Pressable>
+                  label={opt.label}
+                  accessibilityLabel={opt.label + "，" + opt.hint}
+                  selected={active}
+                  accessibilityRole="radio"
+                  size="sm"
+                  style={{ flex: 1 }}
+                  onPress={() => setPetScale(opt.value)}
+                />
               );
             })}
           </View>
 
           {/* 本体透明度 */}
-          <Text className="mt-4 text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+          <Text className="mt-4 text-[12px] font-semibold" style={{ color: colorScheme.onSurfaceVariant }}>
             桌宠透明度（兼顾阅读与打游戏不遮挡）
           </Text>
           <View className="mt-2 flex-row gap-2">
             {OPACITY_OPTIONS.map((opt) => {
               const active = Math.abs(petOpacity - opt.value) < 0.05;
               return (
-                <Pressable
+                <PrismChip
                   key={opt.label}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    tapHaptic();
-                    setPetOpacity(opt.value);
-                  }}
-                  className={`min-h-12 flex-1 items-center justify-center rounded-2xl border py-1.5 ${
-                    active
-                      ? "border-sky-400/70 bg-sky-400/20"
-                      : "border-slate-300/25 bg-white/15 dark:bg-white/[0.03]"
-                  }`}
-                >
-                  <Text
-                    className={`text-[12.5px] font-bold ${
-                      active ? "text-sky-600 dark:text-sky-300" : "text-slate-700 dark:text-slate-200"
-                    }`}
-                  >
-                    {opt.label}
-                  </Text>
-                  <Text className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                    {opt.hint}
-                  </Text>
-                </Pressable>
+                  label={opt.label}
+                  accessibilityLabel={opt.label + "，" + opt.hint}
+                  selected={active}
+                  accessibilityRole="radio"
+                  size="sm"
+                  style={{ flex: 1 }}
+                  onPress={() => setPetOpacity(opt.value)}
+                />
               );
             })}
           </View>
 
           {/* 互动卡片主题 */}
-          <Text className="mt-4 text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+          <Text className="mt-4 text-[12px] font-semibold" style={{ color: colorScheme.onSurfaceVariant }}>
             互动面板与气泡主题
           </Text>
           <View className="mt-2 flex-row gap-2">
             {PANEL_THEME_OPTIONS.map((opt) => {
               const active = panelTheme === opt.key;
               return (
-                <Pressable
+                <PrismChip
                   key={opt.key}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    tapHaptic();
-                    setPanelTheme(opt.key);
-                  }}
-                  className={`min-h-11 flex-1 flex-row items-center justify-center rounded-2xl border px-2 ${
-                    active
-                      ? "border-sky-400/70 bg-sky-400/20"
-                      : "border-slate-300/25 bg-white/15 dark:bg-white/[0.03]"
-                  }`}
-                >
-                  <Ionicons
-                    name={opt.icon}
-                    size={14}
-                    color={active ? "#38BDF8" : "#94A3B8"}
-                  />
-                  <Text
-                    className={`ml-1.5 text-[11.5px] font-bold ${
-                      active ? "text-sky-600 dark:text-sky-300" : "text-slate-700 dark:text-slate-200"
-                    }`}
-                  >
-                    {opt.label}
-                  </Text>
-                </Pressable>
+                  label={opt.label}
+                  icon={opt.icon}
+                  selected={active}
+                  accessibilityRole="radio"
+                  size="sm"
+                  style={{ flex: 1 }}
+                  onPress={() => setPanelTheme(opt.key)}
+                />
               );
             })}
           </View>
         </View>
-      </GlassContainer>
+      </PrismListGroup>
 
       {/* 3. 互动偏好与手势指南 */}
-      <GlassContainer radius={24}>
+      <PrismListGroup>
         <View className="p-4">
           <View className="flex-row items-center">
-            <Ionicons name="hand-right-outline" size={17} color="#38BDF8" />
-            <Text className="ml-2 text-[15px] font-bold text-slate-800 dark:text-white">
+            <Ionicons name="hand-right-outline" size={17} color={colorScheme.primary} />
+            <Text className="ml-2 text-[15px] font-bold" style={{ color: colorScheme.onSurface }}>
               互动偏好与手势
             </Text>
           </View>
 
           {/* 切后台自动随行 */}
-          <View className="mt-3.5 flex-row items-center justify-between rounded-2xl bg-sky-400/10 px-3.5 py-3">
+          <View className="mt-3.5 flex-row items-center justify-between rounded-2xl px-3.5 py-3" style={{ backgroundColor: blockFill }}>
             <View className="flex-1 pr-3">
-              <Text className="text-[13px] font-bold text-slate-800 dark:text-white">
+              <Text className="text-[13px] font-bold" style={{ color: colorScheme.onSurface }}>
                 切后台自动出现在桌面
               </Text>
-              <Text className="mt-0.5 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+              <Text className="mt-0.5 text-[11px] leading-4" style={{ color: colorScheme.onSurfaceVariant }}>
                 在软件内叫出桌宠后，按 Home 键或切应用 0ms 无缝接力到桌面；待命时自动释放贴图内存
               </Text>
             </View>
-            <Switch
+            <PrismSwitch
               accessibilityLabel="切后台自动出现在桌面"
               value={autoFollow}
               disabled={busy || !desktopPetAvailable}
               onValueChange={(v) => void handleAutoFollowToggle(v)}
-              trackColor={{ true: "#38BDF8", false: "#64748B" }}
             />
           </View>
 
           {/* 自主冒泡对话 */}
-          <View className="mt-2.5 flex-row items-center justify-between rounded-2xl bg-white/20 px-3.5 py-3 dark:bg-white/[0.04]">
+          <View className="mt-2.5 flex-row items-center justify-between rounded-2xl px-3.5 py-3" style={{ backgroundColor: blockFill }}>
             <View className="flex-1 pr-3">
-              <Text className="text-[13px] font-bold text-slate-800 dark:text-white">
+              <Text className="text-[13px] font-bold" style={{ color: colorScheme.onSurface }}>
                 自主冒泡对话与闲聊
               </Text>
-              <Text className="mt-0.5 text-[11px] leading-4 text-slate-500 dark:text-slate-400">
+              <Text className="mt-0.5 text-[11px] leading-4" style={{ color: colorScheme.onSurfaceVariant }}>
                 关闭后更安静专注，但课前倒计时与你主动摸头/喂饭仍会温柔回应
               </Text>
             </View>
-            <Switch
+            <PrismSwitch
               accessibilityLabel="自主冒泡对话与闲聊"
               value={showBubbles}
               onValueChange={(v) => {
                 tapHaptic();
                 setShowBubbles(v);
               }}
-              trackColor={{ true: "#38BDF8", false: "#64748B" }}
             />
           </View>
 
           {/* 单击手势偏好 */}
-          <Text className="mt-4 text-[12px] font-semibold text-slate-600 dark:text-slate-300">
+          <Text className="mt-4 text-[12px] font-semibold" style={{ color: colorScheme.onSurfaceVariant }}>
             单击桌宠触发方式
           </Text>
           <View className="mt-2 gap-2">
             {TAP_ACTION_OPTIONS.map((opt) => {
               const active = tapAction === opt.key;
               return (
-                <Pressable
-                  key={opt.key}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    tapHaptic();
-                    setTapAction(opt.key);
-                  }}
-                  className={`flex-row items-center rounded-2xl border px-3.5 py-2.5 ${
-                    active
-                      ? "border-sky-400/65 bg-sky-400/15"
-                      : "border-slate-300/25 bg-white/15 dark:bg-white/[0.03]"
-                  }`}
-                >
-                  <View
-                    className={`h-8 w-8 items-center justify-center rounded-xl ${
-                      active ? "bg-sky-400/25" : "bg-slate-400/15"
-                    }`}
-                  >
-                    <Ionicons name={opt.icon} size={16} color={active ? "#38BDF8" : "#94A3B8"} />
-                  </View>
-                  <View className="ml-3 flex-1">
-                    <Text
-                      className={`text-[12.5px] font-bold ${
-                        active ? "text-sky-700 dark:text-sky-200" : "text-slate-700 dark:text-slate-200"
-                      }`}
-                    >
-                      {opt.label}
-                    </Text>
-                    <Text className="mt-0.5 text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
-                      {opt.desc}
-                    </Text>
-                  </View>
-                  <Ionicons
-                    name={active ? "checkmark-circle" : "ellipse-outline"}
-                    size={18}
-                    color={active ? "#38BDF8" : "#94A3B8"}
+                <PrismCard key={opt.key}>
+                  <PrismRow
+                    leading={<Ionicons name={opt.icon} size={16} color={active ? colorScheme.primary : colorScheme.onSurfaceVariant} />}
+                    title={opt.label}
+                    subtitle={opt.desc}
+                    accessibilityRole="radio"
+                    selected={active}
+                    onPress={() => setTapAction(opt.key)}
                   />
-                </Pressable>
+                </PrismCard>
               );
             })}
           </View>
-
-          {/* 手势速查 2×2 卡片 */}
-          <View className="mt-4 flex-row flex-wrap gap-2">
-            {GESTURE_TIPS.map((tip) => (
-              <View
-                key={tip.title}
-                className="min-w-[46%] flex-1 rounded-2xl bg-white/20 p-2.5 dark:bg-white/[0.04]"
-              >
-                <View className="flex-row items-center">
-                  <Ionicons name={tip.icon} size={14} color={tip.tint} />
-                  <Text className="ml-1.5 text-[11.5px] font-bold text-slate-700 dark:text-slate-200">
-                    {tip.title}
-                  </Text>
-                </View>
-                <Text className="mt-1 text-[10px] leading-4 text-slate-500 dark:text-slate-400">
-                  {tip.desc}
-                </Text>
-              </View>
-            ))}
-          </View>
         </View>
-      </GlassContainer>
+      </PrismListGroup>
 
       {/* 4. 权限与后台保活引导卡片（Android） */}
       {Platform.OS === "android" && desktopPetAvailable ? (
-        <GlassContainer radius={24}>
+        <PrismListGroup>
           <View className="p-4">
             <View className="flex-row items-center">
-              <Ionicons name="shield-checkmark-outline" size={17} color="#38BDF8" />
-              <Text className="ml-2 text-[15px] font-bold text-slate-800 dark:text-white">
+              <Ionicons name="shield-checkmark-outline" size={17} color={colorScheme.primary} />
+              <Text className="ml-2 text-[15px] font-bold" style={{ color: colorScheme.onSurface }}>
                 权限与防系统清理
               </Text>
             </View>
 
             {/* 权限状态条目 1：悬浮窗 */}
-            <View className="mt-3 flex-row items-center justify-between rounded-2xl bg-white/20 px-3 py-2.5 dark:bg-white/[0.04]">
+            <View className="mt-3 flex-row items-center justify-between rounded-2xl px-3 py-2.5" style={{ backgroundColor: blockFill }}>
               <View className="flex-1 pr-2">
-                <Text className="text-[12.5px] font-bold text-slate-800 dark:text-white">
+                <Text className="text-[12.5px] font-bold" style={{ color: colorScheme.onSurface }}>
                   显示在其他应用上层
                 </Text>
-                <Text className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                <Text className="mt-0.5 text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
                   {permission ? "已授权 · 可自由悬浮于桌面和其他软件上方" : "必须开启才能在桌面看到大肥鱼"}
                 </Text>
               </View>
               {permission ? (
-                <View className="flex-row items-center rounded-full bg-emerald-400/15 px-2.5 py-1">
-                  <Ionicons name="checkmark-circle" size={13} color="#10B981" />
-                  <Text className="ml-1 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-300">
+                <View className="flex-row items-center rounded-full px-2.5 py-1" style={{ backgroundColor: rgba(colorScheme.success, 0.15) }}>
+                  <Ionicons name="checkmark-circle" size={13} color={colorScheme.success} />
+                  <Text className="ml-1 text-[10.5px] font-bold" style={{ color: colorScheme.success }}>
                     已就绪
                   </Text>
                 </View>
               ) : (
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void requestPermissionOnly()}
-                  className="rounded-xl bg-sky-500 px-3 py-1.5"
-                >
-                  <Text className="text-[11px] font-bold text-white">去开启</Text>
-                </Pressable>
+                <PrismButton label="去开启" size="section" variant="filled" onPress={() => void requestPermissionOnly()} />
               )}
             </View>
 
             {/* 权限状态条目 2：电池优化白名单 */}
-            <View className="mt-2 flex-row items-center justify-between rounded-2xl bg-white/20 px-3 py-2.5 dark:bg-white/[0.04]">
+            <View className="mt-2 flex-row items-center justify-between rounded-2xl px-3 py-2.5" style={{ backgroundColor: blockFill }}>
               <View className="flex-1 pr-2">
-                <Text className="text-[12.5px] font-bold text-slate-800 dark:text-white">
+                <Text className="text-[12.5px] font-bold" style={{ color: colorScheme.onSurface }}>
                   忽略电池优化（后台保活）
                 </Text>
-                <Text className="mt-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                <Text className="mt-0.5 text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
                   {batteryIgnored ? "已放行 · 切后台不易被系统误杀" : "建议放行，防止锁屏或切应用后桌宠被回收"}
                 </Text>
               </View>
               {batteryIgnored ? (
-                <View className="flex-row items-center rounded-full bg-emerald-400/15 px-2.5 py-1">
-                  <Ionicons name="checkmark-circle" size={13} color="#10B981" />
-                  <Text className="ml-1 text-[10.5px] font-bold text-emerald-600 dark:text-emerald-300">
+                <View className="flex-row items-center rounded-full px-2.5 py-1" style={{ backgroundColor: rgba(colorScheme.success, 0.15) }}>
+                  <Ionicons name="checkmark-circle" size={13} color={colorScheme.success} />
+                  <Text className="ml-1 text-[10.5px] font-bold" style={{ color: colorScheme.success }}>
                     已放行
                   </Text>
                 </View>
               ) : (
-                <Pressable
-                  accessibilityRole="button"
+                <PrismButton
+                  label="去放行"
+                  size="section"
+                  variant="filled"
                   onPress={() => {
                     tapHaptic();
                     void requestDesktopPetBatteryWhitelist().catch(() => {});
                   }}
-                  className="rounded-xl bg-amber-500 px-3 py-1.5"
-                >
-                  <Text className="text-[11px] font-bold text-white">去放行</Text>
-                </Pressable>
+                />
               )}
             </View>
 
-            <Text className="mt-3 text-[11px] leading-5 text-slate-600 dark:text-slate-300">
+            <Text className="mt-3 text-[11px] leading-5" style={{ color: colorScheme.onSurfaceVariant }}>
               {oemKeepAliveTip(manufacturer)}
             </Text>
 
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                tapHaptic();
-                void openDesktopPetAppSettings().catch(() => {});
-              }}
-              className="mt-3 min-h-10 flex-row items-center justify-center rounded-xl border border-sky-400/35 bg-white/20 px-3 dark:bg-white/[0.04]"
-            >
-              <Ionicons name="settings-outline" size={14} color="#38BDF8" />
-              <Text className="ml-1.5 text-[12px] font-semibold text-sky-700 dark:text-sky-200">
-                打开系统应用详情（配置自启动与省电策略）
-              </Text>
-            </Pressable>
+            <PrismButton
+              label="打开系统应用详情"
+              icon="settings-outline"
+              variant="tonal"
+              fullWidth
+              size="bar"
+              style={{ marginTop: 12 }}
+              onPress={() => { void openDesktopPetAppSettings().catch(() => {}); }}
+            />
           </View>
-        </GlassContainer>
+        </PrismListGroup>
       ) : null}
     </View>
   );

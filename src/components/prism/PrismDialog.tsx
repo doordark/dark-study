@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  BackHandler,
   Modal,
   Pressable,
   type StyleProp,
@@ -19,13 +20,11 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { PrismLiquidGlass } from "@/components/prism/PrismLiquidGlass";
-import { glassFillOf } from "@/components/prism/prismGlassStyles";
-import { useSettings } from "@/store/useSettings";
-import { rgba } from "@/theme/hct";
-import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { GlassTargetProvider } from "@/components/prism/GlassTargetContext";
+import { PrismButton } from "@/components/prism/PrismButton";
+import { ElevatedSurfaceTheme, SheetScope, usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
-import { tapHaptic } from "@/utils/haptics";
-import { renderQuality } from "@/utils/renderQuality";
+import { appRenderQuality } from "@/utils/renderQuality";
 
 export type PrismDialogActionRole = "default" | "cancel" | "destructive";
 
@@ -43,6 +42,7 @@ export interface PrismDialogProps {
   message?: string;
   actions?: PrismDialogAction[];
   dismissible?: boolean;
+  inline?: boolean;
   contentStyle?: StyleProp<ViewStyle>;
   children?: React.ReactNode;
 }
@@ -58,24 +58,23 @@ const ALERT_ENTRY_SPRING = {
  * FlClash / iOS 27 风格居中液态玻璃弹窗：
  * `AppCorner.alert (34dp)`、`alert` 高斯雾化材质、`48dp` 胶囊操作按钮。
  */
-export function PrismDialog({
+function PrismDialogInner({
   visible,
   onClose,
   title,
   message,
   actions = [],
   dismissible = true,
+  inline = false,
   contentStyle,
   children,
 }: PrismDialogProps) {
-  const { colorScheme } = usePrismTheme();
-  const quality = useSettings((s) => s.renderQuality);
+  const { colorScheme, liquidGlassMode } = usePrismTheme();
   const reducedMotion = useReducedMotion();
-  const canAnimate = !reducedMotion && renderQuality(quality).idleAnimation;
+  const canAnimate = !reducedMotion && appRenderQuality(liquidGlassMode).idleAnimation;
 
   const titleSize = useScaledFont(17);
   const messageSize = useScaledFont(15);
-  const buttonSize = useScaledFont(17);
 
   const [mounted, setMounted] = useState(visible);
   const [prevVisible, setPrevVisible] = useState(visible);
@@ -130,6 +129,15 @@ export function PrismDialog({
     [progress],
   );
 
+  useEffect(() => {
+    if (!inline || !mounted) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (dismissible) onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [inline, mounted, dismissible, onClose]);
+
   const scrimStyle = useAnimatedStyle(() => ({
     opacity: progress.get(),
   }));
@@ -146,7 +154,6 @@ export function PrismDialog({
 
   if (!mounted) return null;
 
-  const secondaryFill = glassFillOf(colorScheme);
   const twoSideBySide =
     actions.length === 2 &&
     actions.every((a) => a.label.length <= 6);
@@ -163,6 +170,86 @@ export function PrismDialog({
     return [...others, ...cancels];
   })();
 
+  const dialogTree = (
+    <View
+      pointerEvents={visible ? "auto" : "none"}
+      style={inline ? [StyleSheet.absoluteFill, styles.inlineHost, styles.root] : styles.root}
+    >
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: colorScheme.alertScrim },
+          scrimStyle,
+        ]}
+      >
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          disabled={!dismissible}
+          onPress={onClose}
+        />
+      </Animated.View>
+
+      <Animated.View style={[styles.dialogWrap, dialogStyle]}>
+        <PrismLiquidGlass
+          preset="alert"
+          radius={AppCorner.alert}
+          shadow="menu"
+          style={[styles.dialogCard, contentStyle]}
+        >
+          <View style={styles.textBlock}>
+            <Text
+              style={{
+                fontSize: titleSize,
+                lineHeight: Math.round(titleSize * 1.3),
+                fontWeight: "600",
+                color: colorScheme.onSurface,
+              }}
+            >
+              {title}
+            </Text>
+            {message ? (
+              <Text
+                style={{
+                  marginTop: 7.33,
+                  fontSize: messageSize,
+                  lineHeight: Math.round(messageSize * 1.4),
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                {message}
+              </Text>
+            ) : null}
+          </View>
+
+          {children ? <View style={styles.customBody}>{children}</View> : null}
+
+          {orderedActions.length > 0 ? (
+            <View
+              style={[
+                styles.actions,
+                twoSideBySide ? styles.actionsRow : styles.actionsCol,
+              ]}
+            >
+              {orderedActions.map((action, index) => (
+                <PrismButton
+                  key={`${action.label}-${index}`}
+                  label={action.label}
+                  variant={action.role === "cancel" ? "tonal" : action.role === "destructive" ? "destructive" : "filled"}
+                  disabled={action.disabled}
+                  fullWidth={!twoSideBySide}
+                  style={twoSideBySide ? styles.actionFlex : undefined}
+                  onPress={action.onPress ?? onClose}
+                />
+              ))}
+            </View>
+          ) : null}
+        </PrismLiquidGlass>
+      </Animated.View>
+    </View>
+  );
+
+  if (inline) return dialogTree;
+
   return (
     <Modal
       visible={mounted}
@@ -171,132 +258,20 @@ export function PrismDialog({
       animationType="none"
       onRequestClose={dismissible ? onClose : undefined}
     >
-      <View style={styles.root}>
-        <Animated.View
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: colorScheme.alertScrim },
-            scrimStyle,
-          ]}
-        >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            disabled={!dismissible}
-            onPress={onClose}
-          />
-        </Animated.View>
-
-        <Animated.View style={[styles.dialogWrap, dialogStyle]}>
-          <PrismLiquidGlass
-            preset="alert"
-            radius={AppCorner.alert}
-            shadow="menu"
-            style={[styles.dialogCard, contentStyle]}
-          >
-            <View style={styles.textBlock}>
-              <Text
-                style={{
-                  fontSize: titleSize,
-                  lineHeight: Math.round(titleSize * 1.3),
-                  fontWeight: "600",
-                  color: colorScheme.onSurface,
-                }}
-              >
-                {title}
-              </Text>
-              {message ? (
-                <Text
-                  style={{
-                    marginTop: 7.33,
-                    fontSize: messageSize,
-                    lineHeight: Math.round(messageSize * 1.4),
-                    color: colorScheme.onSurfaceVariant,
-                  }}
-                >
-                  {message}
-                </Text>
-              ) : null}
-            </View>
-
-            {children ? <View style={styles.customBody}>{children}</View> : null}
-
-            {orderedActions.length > 0 ? (
-              <View
-                style={[
-                  styles.actions,
-                  twoSideBySide ? styles.actionsRow : styles.actionsCol,
-                ]}
-              >
-                {orderedActions.map((action, idx) => {
-                  const role = action.role ?? "default";
-                  const isDefault = role === "default";
-                  const isDestructive = role === "destructive";
-                  const btnBg = isDefault ? colorScheme.primary : secondaryFill;
-                  const btnFg = isDefault
-                    ? colorScheme.onPrimary
-                    : isDestructive
-                      ? colorScheme.destructive
-                      : colorScheme.onSurface;
-
-                  return (
-                    <Pressable
-                      key={`${action.label}-${idx}`}
-                      disabled={action.disabled}
-                      accessibilityRole="button"
-                      onPress={() => {
-                        tapHaptic();
-                        if (action.onPress) {
-                          action.onPress();
-                        } else {
-                          onClose();
-                        }
-                      }}
-                      style={[
-                        styles.actionBtn,
-                        twoSideBySide ? styles.actionFlex : null,
-                        {
-                          backgroundColor: btnBg,
-                          opacity: action.disabled ? 0.45 : 1,
-                        },
-                      ]}
-                    >
-                      {({ pressed }) => (
-                        <>
-                          <Text
-                            numberOfLines={1}
-                            style={{
-                              fontSize: buttonSize,
-                              fontWeight: isDefault ? "600" : "500",
-                              color: btnFg,
-                            }}
-                          >
-                            {action.label}
-                          </Text>
-                          {pressed && !action.disabled ? (
-                            <View
-                              pointerEvents="none"
-                              style={[
-                                StyleSheet.absoluteFill,
-                                {
-                                  backgroundColor: rgba(
-                                    isDefault ? "#FFFFFF" : colorScheme.onSurface,
-                                    0.18,
-                                  ),
-                                },
-                              ]}
-                            />
-                          ) : null}
-                        </>
-                      )}
-                    </Pressable>
-                  );
-                })}
-              </View>
-            ) : null}
-          </PrismLiquidGlass>
-        </Animated.View>
-      </View>
+      {dialogTree}
     </Modal>
+  );
+}
+
+export function PrismDialog(props: PrismDialogProps) {
+  return (
+    <ElevatedSurfaceTheme>
+      <SheetScope inSheet>
+        <GlassTargetProvider>
+          <PrismDialogInner {...props} />
+        </GlassTargetProvider>
+      </SheetScope>
+    </ElevatedSurfaceTheme>
   );
 }
 
@@ -306,6 +281,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 24,
+  },
+  inlineHost: {
+    zIndex: 9999,
+    elevation: 9999,
   },
   dialogWrap: {
     width: "100%",
@@ -334,15 +313,6 @@ const styles = StyleSheet.create({
   },
   actionsCol: {
     flexDirection: "column",
-  },
-  actionBtn: {
-    height: 48,
-    borderRadius: AppCorner.full,
-    borderCurve: "continuous",
-    alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 16,
-    overflow: "hidden",
   },
   actionFlex: {
     flex: 1,

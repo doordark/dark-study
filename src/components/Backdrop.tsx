@@ -1,9 +1,8 @@
 import { BlurTargetView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { type ComponentRef, useEffect, useRef } from "react";
-import { findNodeHandle, ImageBackground, StyleSheet, View } from "react-native";
+import React, { type ComponentRef, useEffect } from "react";
+import { findNodeHandle, ImageBackground, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import Animated, {
-  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useReducedMotion,
@@ -11,20 +10,16 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useColorScheme } from "nativewind";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 
-import {
-  BACKGROUND_PRESETS,
-  resolveEffect,
-  resolveTint,
-} from "@/constants/backgrounds";
+import { resolveBackgroundLayers } from "@/constants/backgrounds";
 import { GlassTargetProvider } from "@/components/GlassContainer";
 import { NativeLiquidGlassTargetView } from "@/components/LiquidGlassNative";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings } from "@/store/useSettings";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
-import { renderQuality } from "@/utils/renderQuality";
+import { resolveSurfaceColor } from "@/theme/prismTokens";
+import { appRenderQuality } from "@/utils/renderQuality";
 
 const GLASS_LIGHT_ORBS = [
   { cx: 345, cy: 110, rx: 280, ry: 310, alpha: 0.42 },
@@ -47,27 +42,26 @@ const GLASS_DARK_ORBS = [
 export function Backdrop({
   children,
   overlay,
+  style,
 }: {
   children?: React.ReactNode;
   overlay?: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
 }) {
-  const { colorScheme } = useColorScheme();
-  const isDark = colorScheme !== "light";
-  const { liquidGlassMode } = usePrismTheme();
+  const { backgroundMode, colorScheme, isDark, liquidGlassMode } = usePrismTheme();
   const backgroundImage = useSettings((s) => s.backgroundImage);
   const backgroundDim = useSettings((s) => s.backgroundDim);
   const tint = useSettings((s) => s.backgroundTint);
   const effect = useSettings((s) => s.backgroundEffect);
   const courseCardMaterial = useSettings((s) => s.material);
-  const quality = useSettings((s) => s.renderQuality);
   const reduceTransparency = useReducedTransparency();
+  const qualitySpec = appRenderQuality(liquidGlassMode);
   const blurEnabled =
     (liquidGlassMode !== "none" ||
       courseCardMaterial === "glass" ||
       courseCardMaterial === "frosted") &&
     !reduceTransparency &&
-    renderQuality(quality).blur;
-  const glowId = React.useId().replace(/:/g, "");
+    qualitySpec.blur;
   const insets = useSafeAreaInsets();
   // 背景层作为页面内玻璃组件与课程卡片的统一模糊/折射目标
   const glassTarget = React.useRef<ComponentRef<typeof View> | null>(null);
@@ -83,64 +77,94 @@ export function Backdrop({
     [],
   );
 
-  const preset = BACKGROUND_PRESETS[resolveTint(tint)];
-  const mode = resolveEffect(effect);
-  const richGlassBackdrop = liquidGlassMode !== "none" && !reduceTransparency;
-  const gradientColors = richGlassBackdrop
-    ? isDark
-      ? preset.glassDark
-      : preset.glassLight
-    : isDark
-      ? preset.dark
-      : preset.light;
-  const reducedMotion = useReducedMotion();
-  const canAnimateTransition = !reducedMotion && renderQuality(quality).idleAnimation;
-  const themeSignature = `${resolveTint(tint)}:${isDark ? 1 : 0}:${richGlassBackdrop ? 1 : 0}`;
-  const primaryColor = gradientColors[0];
-  const prevThemeRef = useRef<{ sig: string; color: string } | null>(null);
-  const veilOpacity = useSharedValue(0);
-  const veilColor = useSharedValue("transparent");
-
-  useEffect(() => {
-    if (!prevThemeRef.current) {
-      prevThemeRef.current = { sig: themeSignature, color: primaryColor };
-      return;
-    }
-    if (prevThemeRef.current.sig !== themeSignature) {
-      const fromColor = prevThemeRef.current.color;
-      prevThemeRef.current = { sig: themeSignature, color: primaryColor };
-      if (canAnimateTransition) {
-        veilColor.value = fromColor;
-        veilOpacity.value = 0.62;
-        veilOpacity.value = withTiming(0, {
-          duration: 460,
-          easing: Easing.out(Easing.cubic),
-        });
-      }
-    }
-  }, [themeSignature, primaryColor, canAnimateTransition, veilColor, veilOpacity]);
-
-  useEffect(
-    () => () => {
-      cancelAnimation(veilOpacity);
-    },
-    [veilOpacity],
-  );
-
-  const transitionVeilStyle = useAnimatedStyle(() => ({
-    opacity: veilOpacity.value,
-    backgroundColor: veilColor.value,
-  }));
-  const flatGlowAlpha = isDark ? [0.18, 0.15, 0.08] : [0.24, 0.20, 0.12];
-  // 玻璃材质下壁纸暗罩更克制，避免平涂灰雾抹平透色光泽
-  const effectiveDim = Math.max(
-    0,
-    Math.min(0.65, richGlassBackdrop ? backgroundDim * 0.72 : backgroundDim),
-  );
-
   const TargetContainer = NativeLiquidGlassTargetView ?? BlurTargetView;
-
   const body = (
+    <BackdropSurface
+      mode={backgroundMode}
+      image={backgroundImage}
+      dim={backgroundDim}
+      tint={tint}
+      effect={effect}
+      isDark={isDark}
+      richGlassBackdrop={liquidGlassMode !== "none" && !reduceTransparency}
+      solidPageColor={resolveSurfaceColor(colorScheme, "page")}
+    />
+  );
+
+  // 页面级模糊源：统一使用极光/渐变/壁纸背景作为本页液态玻璃与课程卡片的采样目标，
+  // 仅包裹纯静态背景层，内容层与悬浮层作为兄弟节点，避免嵌套采样与转场异常。
+  return (
+    <GlassTargetProvider
+      target={blurEnabled ? glassTarget : undefined}
+      targetId={blurEnabled ? glassTargetId : undefined}
+    >
+      <View style={[styles.root, style]}>
+        {blurEnabled ? (
+          <TargetContainer
+            ref={bindGlassTarget}
+            pointerEvents="none"
+            style={StyleSheet.absoluteFill}
+          >
+            {body}
+          </TargetContainer>
+        ) : (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {body}
+          </View>
+        )}
+
+        {/* 内容层：避开状态栏（顶部安全区），渐变仍铺满全屏 */}
+        <View style={{ flex: 1, paddingTop: insets.top }}>{children}</View>
+        {overlay ? (
+          <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+            {overlay}
+          </View>
+        ) : null}
+      </View>
+    </GlassTargetProvider>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, overflow: "hidden" },
+});
+
+const BackdropSurface = React.memo(function BackdropSurface({
+  mode, image, dim, tint, effect, isDark, richGlassBackdrop, solidPageColor,
+}: Pick<Parameters<typeof resolveBackgroundLayers>[0], "mode" | "image" | "dim" | "tint" | "effect" | "isDark"> & {
+  richGlassBackdrop: boolean;
+  solidPageColor: string;
+}) {
+  const glowId = React.useId().replace(/:/g, "");
+  const { wallpaper, preset, gradientColors, showAurora, wallpaperDimColor } =
+    resolveBackgroundLayers({ mode, tint, effect, image, dim, isDark, richGlass: richGlassBackdrop });
+  const isSolid = mode === "solid";
+  const reducedMotion = useReducedMotion();
+  const auroraOpacity = useSharedValue(showAurora ? 1 : 0);
+  useEffect(() => {
+    const opacity = showAurora ? 1 : 0;
+    auroraOpacity.set(reducedMotion ? opacity : withTiming(opacity, {
+      duration: 200,
+      easing: Easing.out(Easing.cubic),
+    }));
+  }, [auroraOpacity, reducedMotion, showAurora]);
+  const auroraStyle = useAnimatedStyle(() => ({ opacity: auroraOpacity.get() }));
+  const flatGlowAlpha = isDark ? [0.18, 0.15, 0.08] : [0.24, 0.20, 0.12];
+
+  return isSolid ? (
+    <View style={[StyleSheet.absoluteFill, { backgroundColor: solidPageColor }]} />
+  ) : wallpaper ? (
+    <>
+      <ImageBackground
+        source={{ uri: wallpaper }}
+        style={[StyleSheet.absoluteFill, { backgroundColor: gradientColors[0] }]}
+        resizeMode="cover"
+        resizeMethod="resize"
+        fadeDuration={0}
+      />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: wallpaperDimColor }]} />
+    </>
+  ) : (
     <>
       <LinearGradient
         style={StyleSheet.absoluteFill}
@@ -148,51 +172,10 @@ export function Backdrop({
         start={{ x: 0.12, y: 0 }}
         end={{ x: 0.88, y: 1 }}
       />
-      {/* 主题/色调切换时的柔和色温过渡薄纱（纯 UI 线程淡出，避免画面生硬跳变） */}
-      <Animated.View
-        pointerEvents="none"
-        style={[StyleSheet.absoluteFill, transitionVeilStyle]}
-      />
-
-      {/* 自定义背景图层 */}
-      {backgroundImage ? (
-        <>
-          <ImageBackground
-            source={{ uri: backgroundImage }}
-            style={StyleSheet.absoluteFill}
-            resizeMode="cover"
-            resizeMethod="resize"
-            fadeDuration={0}
-          />
-          {/* 可调可读性遮罩 + 轻色调薄雾，避免花哨壁纸导致课表文字看不清 */}
-          <View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                backgroundColor: isDark
-                  ? `rgba(6,10,20,${effectiveDim})`
-                  : `rgba(248,250,252,${effectiveDim})`,
-              },
-            ]}
-          />
-          <View
-            pointerEvents="none"
-            style={[
-              StyleSheet.absoluteFill,
-              {
-                backgroundColor: `rgba(${preset.glowRgb[0]},${
-                  richGlassBackdrop ? (isDark ? 0.05 : 0.05) : isDark ? 0.08 : 0.09
-                })`,
-              },
-            ]}
-          />
-        </>
-      ) : null}
 
       {/* 单个静态 SVG 光场，没有硬边圆，也不逐帧重算模糊。 */}
-      {!backgroundImage && mode === "aurora" ? (
-        richGlassBackdrop ? (
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, auroraStyle]}>
+        {richGlassBackdrop ? (
           <Svg
             pointerEvents="none"
             style={StyleSheet.absoluteFill}
@@ -277,41 +260,9 @@ export function Backdrop({
               />
             ))}
           </Svg>
-        )
-      ) : null}
+        )}
+      </Animated.View>
     </>
   );
 
-  // 页面级模糊源：统一使用极光/渐变/壁纸背景作为本页液态玻璃与课程卡片的采样目标，
-  // 仅包裹纯静态背景层，内容层与悬浮层作为兄弟节点，避免嵌套采样与转场异常。
-  return (
-    <GlassTargetProvider
-      target={blurEnabled ? glassTarget : undefined}
-      targetId={blurEnabled ? glassTargetId : undefined}
-    >
-      <View className="flex-1" style={{ overflow: "hidden" }}>
-        {blurEnabled ? (
-          <TargetContainer
-            ref={bindGlassTarget}
-            pointerEvents="none"
-            style={StyleSheet.absoluteFill}
-          >
-            {body}
-          </TargetContainer>
-        ) : (
-          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            {body}
-          </View>
-        )}
-
-        {/* 内容层：避开状态栏（顶部安全区），渐变仍铺满全屏 */}
-        <View style={{ flex: 1, paddingTop: insets.top }}>{children}</View>
-        {overlay ? (
-          <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-            {overlay}
-          </View>
-        ) : null}
-      </View>
-    </GlassTargetProvider>
-  );
-}
+});

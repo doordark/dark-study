@@ -11,6 +11,15 @@ const OVERLAY_ATLASES = [
   "pet-lively-v1.png",
 ];
 
+function writeAtlasLoader(app, variant, pkg, body) {
+  const target = path.join(app, "src", variant, "java", ...pkg.split("."));
+  fs.mkdirSync(target, { recursive: true });
+  fs.writeFileSync(
+    path.join(target, "WhaleOverlayAtlas.kt"),
+    `package ${pkg}\n\nimport android.content.Context\nimport java.io.InputStream\n\n${body}\n`,
+  );
+}
+
 const SPECIAL_USE_SUBTYPE =
   "User-started draggable animated desktop companion, visible above other apps until explicitly dismissed";
 
@@ -74,7 +83,8 @@ module.exports = function withWhaleOverlay(config) {
   return withDangerousMod(config, [
     "android",
     async (cfg) => {
-      const root = path.join(cfg.modRequest.platformProjectRoot, "app/src/main");
+      const app = path.join(cfg.modRequest.platformProjectRoot, "app");
+      const root = path.join(app, "src/main");
       const pkg = cfg.android.package;
       const target = path.join(root, "java", ...pkg.split("."));
       fs.mkdirSync(target, { recursive: true });
@@ -82,16 +92,31 @@ module.exports = function withWhaleOverlay(config) {
         path.join(target, "WhaleOverlay.kt"),
         fs.readFileSync(path.join(__dirname, "whale-overlay/WhaleOverlay.kt"), "utf8").replaceAll("__PACKAGE__", pkg),
       );
-      const assets = path.join(root, "assets/whale-overlay");
+      // Debug can run from Metro without embedded drawable resources.
+      const assets = path.join(app, "src/debug/assets/whale-overlay");
       fs.mkdirSync(assets, { recursive: true });
       for (const name of OVERLAY_ATLASES) {
         const src = path.join(cfg.modRequest.projectRoot, "assets/whale", name);
-        if (fs.existsSync(src)) {
-          fs.copyFileSync(src, path.join(assets, name));
-        } else {
-          console.warn(`[withWhaleOverlay] Missing overlay atlas: ${src}`);
-        }
+        fs.copyFileSync(src, path.join(assets, name));
+        fs.rmSync(path.join(root, "assets/whale-overlay", name), { force: true });
       }
+      writeAtlasLoader(app, "debug", pkg,
+        'internal fun openWhaleOverlayAtlas(context: Context, file: String): InputStream =\n' +
+        '  context.assets.open("whale-overlay/$file")');
+
+      // The release bundle already supplies the same sheets as Metro drawables.
+      // Direct R references keep them available when Android shrinks resources.
+      const atlasIds = OVERLAY_ATLASES.map(name => {
+        const resource = "assets_whale_" + path.basename(name, ".png").replaceAll("-", "");
+        return `    "${name}" -> R.drawable.${resource}`;
+      }).join("\n");
+      writeAtlasLoader(app, "release", pkg, `internal fun openWhaleOverlayAtlas(context: Context, file: String): InputStream {
+  val resource = when (file) {
+${atlasIds}
+    else -> error("Unknown whale atlas: $file")
+  }
+  return context.resources.openRawResource(resource)
+}`);
       return cfg;
     },
   ]);

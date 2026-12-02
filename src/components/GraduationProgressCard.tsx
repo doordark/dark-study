@@ -1,7 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo, useState } from "react";
 import {
-  Alert,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,14 +9,21 @@ import {
   View,
 } from "react-native";
 
-import { PrismButton, PrismCard, PrismSheet } from "@/components/prism";
+import {
+  prismAlert,
+  PrismButton,
+  PrismCard,
+  PrismChip,
+  PrismSheet,
+  usePrismNestedFill,
+} from "@/components/prism";
 import { useSettings } from "@/store/useSettings";
 import { rgba } from "@/theme/hct";
 import {
   usePrismTheme,
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
 import type { GradeRecord, GradeRule, GradeType, GradeYear } from "@/types";
 import {
   buildGraduationPresetTargets,
@@ -149,7 +155,7 @@ export function GraduationProgressCard({
       if (!raw) continue;
       const parsed = Number(raw);
       if (!Number.isFinite(parsed) || parsed < 0 || parsed > 500) {
-        Alert.alert(
+        prismAlert(
           "目标学分格式不正确",
           `「${t.name}」目标学分需为 0 ~ 500 之间的数字，或留空。`,
         );
@@ -168,7 +174,7 @@ export function GraduationProgressCard({
         parsedTotal < 0 ||
         parsedTotal > 500
       ) {
-        Alert.alert(
+        prismAlert(
           "总目标学分格式不正确",
           "总毕业学分目标需为 0 ~ 500 之间的数字，或留空自动按各类求和。",
         );
@@ -201,8 +207,8 @@ export function GraduationProgressCard({
         : `已修 ${progress.totalEarnedCredits} / ${progress.totalTargetCredits} 学分 · ${overallPct.toFixed(1)}%`
       : `已获 ${progress.totalEarnedCredits} 学分 · 尚未配置毕业目标`;
 
-  const blockSurface = resolveSurfaceColor(colorScheme, "block");
-  const insetSurface = resolveSurfaceColor(colorScheme, "inset");
+  const blockSurface = usePrismNestedFill("block");
+  const insetSurface = usePrismNestedFill("inset");
 
   const cardBody = (
     <View style={styles.cardInner}>
@@ -397,29 +403,13 @@ export function GraduationProgressCard({
               </Text>
               <View style={styles.presetRow}>
                 {TOTAL_PRESETS.map((preset) => (
-                  <Pressable
+                  <PrismChip
                     key={preset}
-                    accessibilityRole="button"
+                    label={`${preset} 学分`}
+                    size="sm"
+                    selected={false}
                     onPress={() => applyPresetImmediately(preset)}
-                    style={[
-                      styles.presetPill,
-                      {
-                        backgroundColor: rgba(
-                          colorScheme.primary,
-                          isDark ? 0.22 : 0.14,
-                        ),
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.presetPillText,
-                        { color: colorScheme.primary },
-                      ]}
-                    >
-                      {preset} 学分
-                    </Text>
-                  </Pressable>
+                  />
                 ))}
               </View>
             </View>
@@ -631,29 +621,13 @@ export function GraduationProgressCard({
           </Text>
           <View style={styles.sheetPresetsRow}>
             {TOTAL_PRESETS.map((preset) => (
-              <Pressable
+              <PrismChip
                 key={preset}
-                accessibilityRole="button"
+                label={`${preset} 学分`}
+                size="sm"
+                selected={Number(draftTotalInput) === preset}
                 onPress={() => applyPresetToDraft(preset)}
-                style={[
-                  styles.sheetPresetChip,
-                  {
-                    backgroundColor: rgba(
-                      colorScheme.primary,
-                      isDark ? 0.2 : 0.12,
-                    ),
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.sheetPresetText,
-                    { color: colorScheme.primary },
-                  ]}
-                >
-                  {preset} 学分
-                </Text>
-              </Pressable>
+              />
             ))}
           </View>
 

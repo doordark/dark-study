@@ -26,12 +26,13 @@ import Animated, {
 
 import { ChatImage } from "@/components/ChatImage";
 import { GlassContainer } from "@/components/GlassContainer";
+import { PrismCard } from "@/components/prism/PrismCard";
+import { usePrismCardSurface, usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import { WhaleAvatar } from "@/components/WhaleAvatar";
 import { getWhaleSticker, type WhaleStickerId } from "@/constants/whaleStickers";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { rgba, shiftColorTone } from "@/theme/hct";
 import {
-  SurfaceScope,
   usePrismTheme,
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
@@ -122,6 +123,7 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
   onApply: (actions: ScheduleAction[]) => void;
 }) {
   const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const { fallbackStyle } = usePrismCardSurface();
   const bodyFontSize = useScaledFont(13.5);
   const actionFontSize = useScaledFont(11.5);
   const sourceFontSize = useScaledFont(10);
@@ -236,19 +238,11 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
             paddingHorizontal: 14,
             paddingTop: 11,
             paddingBottom: timeLabel ? 8 : 11,
-            backgroundColor: isUser
-              ? colorScheme.primary
-              : useLegacyBackdrop
-                ? isDark
-                  ? rgba(colorScheme.surfaceContainerHigh, 0.78)
-                  : rgba(colorScheme.surfaceBright, 0.88)
-                : cardSurface,
-            borderWidth: checked ? 1.5 : useLegacyBackdrop ? 1 : 0,
+            backgroundColor: isUser ? colorScheme.primary : fallbackStyle.backgroundColor,
+            borderWidth: checked ? 1.5 : isUser ? 0 : fallbackStyle.borderWidth,
             borderColor: checked
               ? colorScheme.primary
-              : isUser
-                ? rgba(colorScheme.onPrimary, 0.24)
-                : rgba(colorScheme.outlineVariant, 0.45),
+              : fallbackStyle.borderColor,
             boxShadow: [
               {
                 offsetX: 0,
@@ -612,7 +606,8 @@ export function WhaleQuickPill({
   disabled: boolean;
   onPress: () => void;
 }) {
-  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const { colorScheme } = usePrismTheme();
+  const { fallbackStyle } = usePrismCardSurface();
   const labelSize = useScaledFont(11);
   const scale = useSharedValue(1);
   const reducedMotion = useReducedMotion();
@@ -642,9 +637,9 @@ export function WhaleQuickPill({
           borderRadius: AppCorner.full,
           paddingHorizontal: 11,
           paddingVertical: 6.5,
-          backgroundColor: resolveSurfaceColor(colorScheme, "card"),
-          borderWidth: useLegacyBackdrop ? 1 : 0,
-          borderColor: rgba(colorScheme.outlineVariant, 0.38),
+          backgroundColor: fallbackStyle.backgroundColor,
+          borderWidth: fallbackStyle.borderWidth,
+          borderColor: fallbackStyle.borderColor,
           boxShadow: [
             {
               offsetX: 0,
@@ -792,203 +787,194 @@ export function WhaleEmptyCard({
   bondTitle: string;
   onPickPrompt: (prompt: string) => void;
 }) {
-  const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const { colorScheme } = usePrismTheme();
   const titleSize = useScaledFont(16.5);
   const subtitleSize = useScaledFont(11.5);
   const cardTitleSize = useScaledFont(12);
   const cardSubSize = useScaledFont(10);
-  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+  const blockSurface = usePrismNestedFill("block");
 
   return (
     <Animated.View
       entering={reducedMotion ? undefined : FadeInDown.springify().damping(20)}
     >
-      <GlassContainer
-        radius={AppCorner.listGroup}
-        variant="surface"
-        borderOpacity={useLegacyBackdrop ? 0.24 : 0}
-        highlight
-      >
-        <SurfaceScope level="card">
-          <View style={{ alignItems: "center", paddingHorizontal: 18, paddingTop: 22, paddingBottom: 20 }}>
-            <View
-              style={{
-                width: 92,
-                height: 92,
-                borderRadius: 30,
-                borderCurve: "continuous",
-                alignItems: "center",
-                justifyContent: "center",
-                overflow: "hidden",
-                backgroundColor: rgba(colorScheme.primary, isDark ? 0.18 : 0.12),
-                borderWidth: 1.5,
-                borderColor: rgba(colorScheme.primary, 0.36),
-                boxShadow: [
-                  {
-                    offsetX: 0,
-                    offsetY: 6,
-                    blurRadius: 18,
-                    color: rgba(colorScheme.primary, 0.2),
-                  },
-                ],
-              }}
-            >
-              <WhaleAvatar size={84} />
-            </View>
+      <PrismCard radius={AppCorner.xl}>
+        <View style={{ alignItems: "center", paddingHorizontal: 18, paddingTop: 22, paddingBottom: 20 }}>
+          <View
+            style={{
+              width: 92,
+              height: 92,
+              borderRadius: 30,
+              borderCurve: "continuous",
+              alignItems: "center",
+              justifyContent: "center",
+              overflow: "hidden",
+              backgroundColor: rgba(colorScheme.primary, isDark ? 0.18 : 0.12),
+              borderWidth: 1.5,
+              borderColor: rgba(colorScheme.primary, 0.36),
+              boxShadow: [
+                {
+                  offsetX: 0,
+                  offsetY: 6,
+                  blurRadius: 18,
+                  color: rgba(colorScheme.primary, 0.2),
+                },
+              ],
+            }}
+          >
+            <WhaleAvatar size={84} />
+          </View>
 
-            <Text
-              style={{
-                marginTop: 12,
-                fontSize: titleSize,
-                fontWeight: "800",
-                color: colorScheme.onSurface,
-              }}
-            >
-              {persona.name}上线啦
-            </Text>
+          <Text
+            style={{
+              marginTop: 12,
+              fontSize: titleSize,
+              fontWeight: "800",
+              color: colorScheme.onSurface,
+            }}
+          >
+            {persona.name}上线啦
+          </Text>
 
+          <View
+            style={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              marginTop: 6,
+            }}
+          >
             <View
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 6,
-                marginTop: 6,
+                gap: 4,
+                borderRadius: AppCorner.full,
+                paddingHorizontal: 9,
+                paddingVertical: 3,
+                backgroundColor: rgba(colorScheme.primary, isDark ? 0.16 : 0.11),
               }}
             >
               <View
                 style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 4,
-                  borderRadius: AppCorner.full,
-                  paddingHorizontal: 9,
-                  paddingVertical: 3,
-                  backgroundColor: rgba(colorScheme.primary, isDark ? 0.16 : 0.11),
+                  width: 6,
+                  height: 6,
+                  borderRadius: 3,
+                  backgroundColor: emotionColor,
                 }}
-              >
-                <View
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 3,
-                    backgroundColor: emotionColor,
-                  }}
-                />
-                <Text
-                  style={{
-                    fontSize: 10,
-                    fontWeight: "700",
-                    color: colorScheme.primary,
-                  }}
-                >
-                  此刻 · {emotionLabel}
-                </Text>
-              </View>
-              <View
+              />
+              <Text
                 style={{
-                  borderRadius: AppCorner.full,
-                  paddingHorizontal: 9,
-                  paddingVertical: 3,
-                  backgroundColor: colorScheme.secondaryContainer,
+                  fontSize: 10,
+                  fontWeight: "700",
+                  color: colorScheme.primary,
                 }}
               >
-                <Text
-                  style={{
-                    fontSize: 10,
-                    fontWeight: "700",
-                    color: colorScheme.onSecondaryContainer,
-                  }}
-                >
-                  Lv.{bondLevel} {bondTitle}
-                </Text>
-              </View>
+                此刻 · {emotionLabel}
+              </Text>
             </View>
-
-            <Text
-              style={{
-                marginTop: 8,
-                textAlign: "center",
-                fontSize: subtitleSize,
-                lineHeight: Math.round(subtitleSize * 1.48),
-                color: colorScheme.onSurfaceVariant,
-              }}
-            >
-              {renderPersonaText(
-                "{{user}}，今天想让我做点什么？点右上角头像还能随时唤我当桌宠哦。",
-                persona,
-              )}
-            </Text>
-
-            {/* 2x2 玻璃态开场快捷卡片 */}
             <View
               style={{
-                marginTop: 14,
-                width: "100%",
-                flexDirection: "row",
-                flexWrap: "wrap",
-                gap: 8,
+                borderRadius: AppCorner.full,
+                paddingHorizontal: 9,
+                paddingVertical: 3,
+                backgroundColor: colorScheme.secondaryContainer,
               }}
             >
-              {WHALE_STARTER_CARDS.map((card) => (
-                <TactilePressable
-                  key={card.title}
-                  onPress={() => onPickPrompt(card.prompt)}
-                  pressedOpacity={0.78}
-                  pressedScale={0.97}
-                  style={{
-                    flexGrow: 1,
-                    flexBasis: "46%",
-                    minWidth: 0,
-                    borderRadius: AppCorner.md,
-                    borderCurve: "continuous",
-                    paddingHorizontal: 11,
-                    paddingVertical: 10,
-                    backgroundColor: blockSurface,
-                    borderWidth: useLegacyBackdrop ? 1 : 0,
-                    borderColor: rgba(colorScheme.outlineVariant, 0.35),
-                  }}
-                >
-                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                    <View
-                      style={{
-                        width: 24,
-                        height: 24,
-                        borderRadius: 9,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        backgroundColor: rgba(card.color, isDark ? 0.2 : 0.14),
-                      }}
-                    >
-                      <Ionicons name={card.icon} size={13} color={card.color} />
-                    </View>
-                    <Text
-                      numberOfLines={1}
-                      style={{
-                        flex: 1,
-                        fontSize: cardTitleSize,
-                        fontWeight: "700",
-                        color: colorScheme.onSurface,
-                      }}
-                    >
-                      {card.title}
-                    </Text>
+              <Text
+                style={{
+                  fontSize: 10,
+                  fontWeight: "700",
+                  color: colorScheme.onSecondaryContainer,
+                }}
+              >
+                Lv.{bondLevel} {bondTitle}
+              </Text>
+            </View>
+          </View>
+
+          <Text
+            style={{
+              marginTop: 8,
+              textAlign: "center",
+              fontSize: subtitleSize,
+              lineHeight: Math.round(subtitleSize * 1.48),
+              color: colorScheme.onSurfaceVariant,
+            }}
+          >
+            {renderPersonaText(
+              "{{user}}，今天想让我做点什么？点右上角头像还能随时唤我当桌宠哦。",
+              persona,
+            )}
+          </Text>
+
+          {/* 2x2 玻璃态开场快捷卡片 */}
+          <View
+            style={{
+              marginTop: 14,
+              width: "100%",
+              flexDirection: "row",
+              flexWrap: "wrap",
+              gap: 8,
+            }}
+          >
+            {WHALE_STARTER_CARDS.map((card) => (
+              <TactilePressable
+                key={card.title}
+                onPress={() => onPickPrompt(card.prompt)}
+                pressedOpacity={0.78}
+                pressedScale={0.97}
+                style={{
+                  flexGrow: 1,
+                  flexBasis: "46%",
+                  minWidth: 0,
+                  borderRadius: AppCorner.md,
+                  borderCurve: "continuous",
+                  paddingHorizontal: 11,
+                  paddingVertical: 10,
+                  backgroundColor: blockSurface,
+                }}
+              >
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                  <View
+                    style={{
+                      width: 24,
+                      height: 24,
+                      borderRadius: 9,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: rgba(card.color, isDark ? 0.2 : 0.14),
+                    }}
+                  >
+                    <Ionicons name={card.icon} size={13} color={card.color} />
                   </View>
                   <Text
                     numberOfLines={1}
                     style={{
-                      marginTop: 4,
-                      fontSize: cardSubSize,
-                      color: colorScheme.onSurfaceVariant,
+                      flex: 1,
+                      fontSize: cardTitleSize,
+                      fontWeight: "700",
+                      color: colorScheme.onSurface,
                     }}
                   >
-                    {card.subtitle}
+                    {card.title}
                   </Text>
-                </TactilePressable>
-              ))}
-            </View>
+                </View>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    marginTop: 4,
+                    fontSize: cardSubSize,
+                    color: colorScheme.onSurfaceVariant,
+                  }}
+                >
+                  {card.subtitle}
+                </Text>
+              </TactilePressable>
+            ))}
           </View>
-        </SurfaceScope>
-      </GlassContainer>
+        </View>
+      </PrismCard>
     </Animated.View>
   );
 }

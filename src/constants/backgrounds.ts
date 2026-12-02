@@ -9,6 +9,14 @@ export type BackgroundTint =
 
 /** 背景光效：aurora = 多层柔光光场，plain = 纯色渐变 */
 export type BackgroundEffect = "aurora" | "plain";
+export type BackgroundMode = "gradient" | "solid" | "image";
+
+export const DEFAULT_SOLID_BACKGROUND = "#FFFFFF";
+
+export function resolveBackgroundMode(value: unknown, hasImage = false): BackgroundMode {
+  if (value === "gradient" || value === "solid" || value === "image") return value;
+  return hasImage ? "image" : "gradient";
+}
 
 export interface BackgroundPreset {
   label: string;
@@ -100,4 +108,37 @@ export function resolveTint(value: unknown): BackgroundTint {
 
 export function resolveEffect(value: unknown): BackgroundEffect {
   return value === "plain" ? "plain" : "aurora";
+}
+
+/** Shared by the page backdrop and the lightweight appearance preview. */
+export function resolveBackgroundLayers({
+  mode,
+  tint,
+  effect,
+  image,
+  dim,
+  isDark,
+  richGlass,
+}: {
+  mode: BackgroundMode;
+  tint: BackgroundTint;
+  effect: BackgroundEffect;
+  image: string | null;
+  dim: number;
+  isDark: boolean;
+  richGlass: boolean;
+}) {
+  const wallpaper = mode === "image" ? image : null;
+  const gradientTint = mode === "gradient" ? resolveTint(tint) : "sky";
+  const preset = BACKGROUND_PRESETS[gradientTint];
+  const gradientColors = isDark
+    ? richGlass ? preset.glassDark : preset.dark
+    : richGlass ? preset.glassLight : preset.light;
+  const showAurora = mode === "image" ? !wallpaper : mode === "gradient" && resolveEffect(effect) === "aurora";
+  const effectiveDim = Math.max(0, Math.min(0.65, richGlass ? dim * 0.72 : dim));
+  const wallpaperDimColor = isDark
+    ? `rgba(6,10,20,${effectiveDim})`
+    : `rgba(248,250,252,${effectiveDim})`;
+
+  return { wallpaper, gradientTint, preset, gradientColors, showAurora, wallpaperDimColor };
 }

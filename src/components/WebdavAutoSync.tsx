@@ -5,11 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { DEFAULT_WEBDAV_REMOTE_PATH } from "@/constants/webdavPresets";
 import { getWebdavPassword } from "@/services/webdavCredentials";
-import {
-  DEFAULT_WEBDAV_REMOTE_PATH,
-  runAutoSyncOnLaunch,
-} from "@/services/webdavSync";
 import { useDataSession } from "@/store/useDataSession";
 import { useImportTask } from "@/store/useImportTask";
 import { useSettings } from "@/store/useSettings";
@@ -34,10 +31,6 @@ async function isNetworkReadyForSync(): Promise<boolean> {
  * 在后台安全检查云端备份并在有更新时非破坏性合并，完成后以轻量悬浮胶囊提示。
  */
 export function WebdavAutoSync() {
-  const { colorScheme } = useColorScheme();
-  const isDark = colorScheme !== "light";
-  const insets = useSafeAreaInsets();
-
   const [ready, setReady] = useState(false);
   const [toastText, setToastText] = useState<string | null>(null);
   const hasAttemptedRef = useRef(false);
@@ -99,6 +92,8 @@ export function WebdavAutoSync() {
           if (cancelled) return;
           if (username && !password) return;
 
+          const { runAutoSyncOnLaunch } = await import("@/services/webdavSync");
+          if (cancelled) return;
           const result = await runAutoSyncOnLaunch(
             { serverUrl, username, remotePath },
             password,
@@ -137,7 +132,13 @@ export function WebdavAutoSync() {
     };
   }, [ready]);
 
-  if (!toastText) return null;
+  return toastText ? <WebdavSyncToast text={toastText} onDismiss={() => setToastText(null)} /> : null;
+}
+
+function WebdavSyncToast({ text, onDismiss }: { text: string; onDismiss: () => void }) {
+  const { colorScheme } = useColorScheme();
+  const isDark = colorScheme !== "light";
+  const insets = useSafeAreaInsets();
 
   return (
     <View
@@ -154,7 +155,7 @@ export function WebdavAutoSync() {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="关闭云端同步提示"
-        onPress={() => setToastText(null)}
+        onPress={onDismiss}
         style={{
           flexDirection: "row",
           alignItems: "center",
@@ -185,7 +186,7 @@ export function WebdavAutoSync() {
             color: isDark ? "#E2E8F0" : "#0F172A",
           }}
         >
-          {toastText}
+          {text}
         </Text>
       </Pressable>
     </View>

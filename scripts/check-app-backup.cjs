@@ -1,13 +1,19 @@
 const assert = require('node:assert/strict');
 const disk = new Map();
 let fail = false;
+let failRemove = false;
 const storage = {
   getItem: async key => disk.get(key) ?? null,
   setItem: async (key, value) => { disk.set(key, value); },
   removeItem: async key => { disk.delete(key); },
   multiGet: async keys => keys.map(key => [key, disk.get(key) ?? null]),
   multiSet: async rows => { for (const [key, value] of rows) { disk.set(key, value); if (fail) { fail = false; throw new Error('disk full'); } } },
-  multiRemove: async keys => keys.forEach(key => disk.delete(key)),
+  multiRemove: async keys => {
+    for (const key of keys) {
+      disk.delete(key);
+      if (failRemove) { failRemove = false; throw new Error('remove failed'); }
+    }
+  },
 };
 const load = require('./load-project-ts.cjs')({ '@react-native-async-storage/async-storage': storage });
 const backup = load('src/utils/backup.ts');
@@ -43,23 +49,39 @@ async function run() {
   assert.equal(result.data['dark-study-settings'].state.showWeekend, false);
   assert.equal(result.data['dark-study-settings'].state.compactWeekGrid, true);
   assert.equal(result.data['dark-study-settings'].state.backgroundDim, 0.35);
-  assert.equal(result.data['dark-study-widget-settings'].state.style, 'porcelain');
+  assert.equal(result.data['dark-study-widget-settings'].state.style, 'frosted');
   assert.equal(result.data['dark-study-widget-settings'].state.mode, 'today');
   assert.equal(result.data['dark-study-widget-settings'].state.ignoredExtra, undefined);
   assert.equal(backup.backupSummary(result).courses, 1);
-  assert.deepEqual(backup.parseBackup(JSON.stringify(result)), result);
-  for (const style of ['frosted', 'porcelain', 'tinted']) {
+  assert.deepEqual(backup.parseBackup(JSON.stringify(result)), {
+    ...result,
+    data: {
+      ...result.data,
+      'dark-study-widget-settings': {
+        ...result.data['dark-study-widget-settings'],
+        state: { ...result.data['dark-study-widget-settings'].state, style: 'frosted' },
+      },
+    },
+  });
+  for (const [inputStyle, expectedStyle] of [
+    ['prism', 'prism'],
+    ['glass', 'glass'],
+    ['frosted', 'frosted'],
+    ['flat', 'flat'],
+    ['porcelain', 'frosted'],
+    ['tinted', 'prism'],
+  ]) {
     for (const mode of ['upcoming', 'today', 'week']) {
       const variant = structuredClone(result);
-      variant.data['dark-study-widget-settings'].state.style = style;
+      variant.data['dark-study-widget-settings'].state.style = inputStyle;
       variant.data['dark-study-widget-settings'].state.mode = mode;
       const parsedVariant = backup.parseBackup(JSON.stringify(variant));
-      assert.equal(parsedVariant.data['dark-study-widget-settings'].state.style, style);
+      assert.equal(parsedVariant.data['dark-study-widget-settings'].state.style, expectedStyle);
       assert.equal(parsedVariant.data['dark-study-widget-settings'].state.mode, mode);
     }
   }
   const badWidgetStyle = structuredClone(result);
-  badWidgetStyle.data['dark-study-widget-settings'].state.style = 'glass';
+  badWidgetStyle.data['dark-study-widget-settings'].state.style = 'neon';
   assert.throws(() => backup.parseBackup(JSON.stringify(badWidgetStyle)), /小组件质感/);
   const nullWidgetStyle = structuredClone(result);
   nullWidgetStyle.data['dark-study-widget-settings'].state.style = null;
@@ -94,13 +116,13 @@ async function run() {
   const replacement = new Map(backup.buildRestorePlan(result, current, 'replace'));
   assert.equal(JSON.parse(replacement.get('dark-study-settings')).state.apiKey, 'current-only-test');
   assert.equal(JSON.parse(replacement.get('dark-study-settings')).state.backgroundImage, 'file:///current.png');
-  assert.equal(JSON.parse(replacement.get('dark-study-widget-settings')).state.style, 'porcelain');
+  assert.equal(JSON.parse(replacement.get('dark-study-widget-settings')).state.style, 'frosted');
   assert.equal(JSON.parse(replacement.get('dark-study-widget-settings')).state.mode, 'today');
   const existingMain = structuredClone(main); existingMain.state.schedules[0].name = '当前版本';
   const merged = new Map(backup.buildRestorePlan(result, [['dark-study-storage', JSON.stringify(existingMain)]], 'merge'));
   assert.equal(JSON.parse(merged.get('dark-study-storage')).state.schedules[0].name, '当前版本');
   assert.equal(JSON.parse(merged.get('dark-study-storage')).state.schedules.length, 1);
-  assert.equal(JSON.parse(merged.get('dark-study-widget-settings')).state.style, 'porcelain');
+  assert.equal(JSON.parse(merged.get('dark-study-widget-settings')).state.style, 'frosted');
   assert.equal(JSON.parse(merged.get('dark-study-widget-settings')).state.mode, 'today');
   const mergedWithExistingWidget = new Map(backup.buildRestorePlan(result, [['dark-study-storage', JSON.stringify(existingMain)], ['dark-study-widget-settings', JSON.stringify(currentWidget)]], 'merge'));
   assert.equal(JSON.parse(mergedWithExistingWidget.get('dark-study-widget-settings')).state.style, 'tinted');
@@ -128,7 +150,10 @@ async function run() {
   // Real Zustand stores must reload restored values; local data stays test-only.
   disk.clear();
   disk.set('dark-study-storage', JSON.stringify(main));
-  disk.set('dark-study-settings', JSON.stringify({ version: 0, state: { apiKey: 'integration-only', appearance: 'light' } }));
+  disk.set('dark-study-settings', JSON.stringify({
+    version: 0,
+    state: { apiKey: 'integration-only', appearance: 'light', backgroundImage: 'file:///existing-wallpaper.png' },
+  }));
   disk.set('dark-study-widget-settings', JSON.stringify({ version: 0, state: { shape: 'rectangle', theme: 'system', accent: 'default', style: 'frosted', mode: 'upcoming', count: 3 } }));
   const secureStore = new Map();
   const realLoad = require('./load-project-ts.cjs')({
@@ -143,21 +168,32 @@ async function run() {
   });
   const service = realLoad('src/services/backupStorage.ts');
   await service.hydrateBackupStores();
+  const { useSettings } = realLoad('src/store/useSettings.ts');
+  assert.equal(useSettings.getState().backgroundMode, 'image', 'legacy wallpaper stays active on upgrade');
   const imported = structuredClone(result); imported.data['dark-study-storage'].state.schedules[0].name = '恢复后的课表';
   await service.restoreBackup(imported, 'replace');
   assert.equal(realLoad('src/store/useStore.ts').useStore.getState().schedules[0].name, '恢复后的课表');
   assert.equal(realLoad('src/store/useSettings.ts').useSettings.getState().apiKey, 'integration-only');
-  assert.equal(realLoad('src/store/useWidgetSettings.ts').useWidgetSettings.getState().style, 'porcelain');
+  assert.equal(realLoad('src/store/useWidgetSettings.ts').useWidgetSettings.getState().style, 'frosted');
   assert.equal(realLoad('src/store/useWidgetSettings.ts').useWidgetSettings.getState().mode, 'today');
   assert.equal(realLoad('src/store/useDataSession.ts').useDataSession.getState().revision, 1);
   assert(!disk.has('dark-study-restore-journal'));
   assert.equal(backup.backupSummary(await service.collectBackup()).courses, 1);
-  realLoad('src/store/useSettings.ts').useSettings.getState().setRenderQuality('beautiful');
+  useSettings.getState().setRenderQuality('beautiful');
+  useSettings.getState().setBackgroundSolidColor('#fff');
+  assert.equal(useSettings.getState().backgroundImage, 'file:///existing-wallpaper.png');
+  useSettings.getState().setCustomColors(Array.from({ length: 24 }, (_, index) => `#0100${index.toString(16).padStart(2, '0')}`));
+  useSettings.getState().addCustomColor('#00c7be');
+  assert.equal(useSettings.getState().primaryColor, '#00C7BE');
+  assert.equal(useSettings.getState().customColors.length, 24);
+  assert.ok(useSettings.getState().customColors.includes('#00C7BE'));
   realLoad('src/store/useWidgetSettings.ts').useWidgetSettings.getState().setStyle('tinted');
   realLoad('src/store/useWidgetSettings.ts').useWidgetSettings.getState().setMode('upcoming');
   const collected = await service.collectBackup();
   assert.equal(collected.data['dark-study-settings'].state.renderQuality, 'beautiful', 'export includes a preference changed immediately before exporting');
-  assert.equal(collected.data['dark-study-widget-settings'].state.style, 'tinted', 'export includes widget style changed immediately before exporting');
+  assert.equal(collected.data['dark-study-settings'].state.backgroundMode, 'solid');
+  assert.equal(collected.data['dark-study-settings'].state.backgroundSolidColor, '#FFFFFF');
+  assert.equal(collected.data['dark-study-widget-settings'].state.style, 'prism', 'export includes widget style changed immediately before exporting');
   assert.equal(collected.data['dark-study-widget-settings'].state.mode, 'upcoming', 'export includes widget mode changed immediately before exporting');
 
   // --- Upgrade 3: NightSky + DesktopPet + Forward-Compatible Grade/Settings/Focus Fields ---
@@ -293,8 +329,16 @@ async function run() {
   assert.equal(disk.get('dark-study-night-visits'), '12');
   assert.equal(JSON.parse(disk.get('dark-study-night-wishes')).length, 1);
 
+  const beforeFailedReplace = new Map(disk);
+  const sessionBefore = realLoad('src/store/useDataSession.ts').useDataSession.getState().revision;
+  failRemove = true;
+  await assert.rejects(service.restoreBackup(result, 'replace'), /remove failed/);
+  assert.deepEqual(disk, beforeFailedReplace, 'a failed deletion must roll back every restored key');
+  assert.equal(realLoad('src/store/useDataSession.ts').useDataSession.getState().revision, sessionBefore);
+
   // Restoring an older v1 backup (without night-sky keys) in replace mode clears stale night-sky keys smoothly
   await service.restoreBackup(result, 'replace');
+  assert.equal(realLoad('src/store/useSettings.ts').useSettings.getState().material, 'prism');
   assert.equal(disk.has('dark-study-night-chronicle'), false);
   assert.equal(disk.has('dark-study-night-favorites'), false);
   assert.equal(disk.has('dark-study-night-visits'), false);

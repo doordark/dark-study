@@ -3,11 +3,12 @@ import { persist } from "zustand/middleware";
 
 import type { WidgetAccent } from "@/constants/widgetPalette";
 import { setWidgetSyncExtras } from "@/services/courseWidget";
-import type {
-  WidgetDisplayMode,
-  WidgetShape,
-  WidgetSurfaceStyle,
-  WidgetTheme,
+import {
+  resolveWidgetSurfaceStyle,
+  type WidgetDisplayMode,
+  type WidgetShape,
+  type WidgetSurfaceStyle,
+  type WidgetTheme,
 } from "@/utils/courseWidget";
 import { coordinatedJSONStorage } from "@/utils/storage";
 
@@ -31,16 +32,17 @@ export const useWidgetSettings = create<WidgetSettings>()(
     (set) => ({
       shape: "rectangle",
       theme: "system",
-      accent: "default",
-      style: "frosted",
+      accent: "theme",
+      style: "prism",
       mode: "upcoming",
       count: 3,
       setShape: (shape) => set({ shape }),
       setTheme: (theme) => set({ theme }),
       setAccent: (accent) => set({ accent }),
       setStyle: (style) => {
-        setWidgetSyncExtras({ style });
-        set({ style });
+        const normalized = resolveWidgetSurfaceStyle(style);
+        setWidgetSyncExtras({ style: normalized });
+        set({ style: normalized });
       },
       setMode: (mode) => {
         setWidgetSyncExtras({ mode });
@@ -54,8 +56,12 @@ export const useWidgetSettings = create<WidgetSettings>()(
       storage: coordinatedJSONStorage("dark-study-widget-settings"),
       onRehydrateStorage: () => (state) => {
         if (state) {
+          const normalizedStyle = resolveWidgetSurfaceStyle(state.style);
+          if (normalizedStyle !== state.style) {
+            state.style = normalizedStyle;
+          }
           setWidgetSyncExtras({
-            style: state.style ?? "frosted",
+            style: normalizedStyle,
             mode: state.mode ?? "upcoming",
           });
         }

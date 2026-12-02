@@ -1,7 +1,8 @@
+import { useReducedMotion } from "react-native-reanimated";
 import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, usePathname } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { colorScheme as appColorScheme, useColorScheme } from "nativewind";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PropsWithChildren } from "react";
 import { ActivityIndicator, AppState, Platform, Pressable, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { enableFreeze } from "react-native-screens";
@@ -9,6 +10,7 @@ import { enableFreeze } from "react-native-screens";
 import { useDataSession } from '@/store/useDataSession';
 import { recoverInterruptedRestore } from '@/services/restoreTransaction';
 import { flushPendingWrites, withPendingWritesSuspended } from '@/utils/coalescedWriter';
+import { storageHealth } from '@/utils/coordinatedStorage';
 import { disposeWhaleVoice, stopWhaleVoice } from "@/services/whaleVoice";
 import { releaseVoiceCacheMemory } from "@/services/whaleVoiceCache";
 import { stopAllSfx } from "@/services/soundEffects";
@@ -18,15 +20,16 @@ import { useWhalePet } from "@/store/useWhalePet";
 import { useWhaleVoice } from "@/store/useWhaleVoice";
 
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
-import { AssistantFloatingOrb } from "@/components/assistant/AssistantFloatingOrb";
 import { CourseReminderSync } from "@/components/CourseReminderSync";
 import { CourseWidgetSync } from "@/components/CourseWidgetSync";
 import { ImportTaskOverlay } from "@/components/ImportTaskOverlay";
+import { prismAlert, PrismAlertHost } from "@/components/prism/PrismAlertHost";
 import { WebdavAutoSync } from "@/components/WebdavAutoSync";
 import { WhalePet } from "@/components/WhalePet";
 import type { WhaleWaveRequest } from "@/components/WhaleSummonFX";
 import { useSettings } from "@/store/useSettings";
-import { PrismThemeProvider, ThemeCrossFade } from "@/theme/PrismThemeProvider";
+import { PrismThemeProvider, ThemeCrossFade, usePrismTheme } from "@/theme/PrismThemeProvider";
+import { resolveSurfaceColor } from "@/theme/prismTokens";
 import { LazyBoundary, lazyNamed } from "@/utils/lazyModule";
 import "@/global.css";
 
@@ -119,7 +122,7 @@ function WhaleWaveCoordinator() {
       settingsReady = true;
     });
     const unsubSettings = useSettings.subscribe((next, prev) => {
-      if (!settingsReady) return;
+      if (!settingsReady || (pathname !== "/" && pathname !== "/assistant")) return;
       if (
         next.backgroundTint !== prev.backgroundTint ||
         next.appearance !== prev.appearance ||
@@ -148,7 +151,7 @@ function WhaleWaveCoordinator() {
       unsubMemory();
       unsubPet();
     };
-  }, [fireWave]);
+  }, [fireWave, pathname]);
 
   if (!waveMounted && !whaleOn) return null;
 
@@ -163,10 +166,93 @@ function WhaleWaveCoordinator() {
   );
 }
 
+function StorageHealthMonitor() {
+  const failedSaves = useSyncExternalStore(
+    storageHealth.subscribe,
+    storageHealth.getSnapshot,
+    storageHealth.getSnapshot,
+  );
+  const alertedKeysRef = useRef<Set<string>>(new Set());
+  const alertOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (failedSaves.length === 0) {
+      alertedKeysRef.current.clear();
+      return;
+    }
+    const hasNewFailure = failedSaves.some((key) => !alertedKeysRef.current.has(key));
+    if (!hasNewFailure || alertOpenRef.current) return;
+
+    failedSaves.forEach((key) => alertedKeysRef.current.add(key));
+    alertOpenRef.current = true;
+    prismAlert(
+      "本地数据保存失败",
+      `${failedSaves.length} 项数据暂时未能写入本地，当前修改仍保留在内存中。`,
+      [
+        {
+          text: "稍后再说",
+          style: "cancel",
+          onPress: () => {
+            alertOpenRef.current = false;
+          },
+        },
+        {
+          text: "重试保存",
+          onPress: () => {
+            alertOpenRef.current = false;
+            void flushPendingWrites()
+              .catch(() => {})
+              .finally(() => {
+                if (storageHealth.getSnapshot().length > 0) {
+                  prismAlert("重试仍未成功", "请检查设备剩余存储空间后重试。");
+                }
+              });
+          },
+        },
+      ],
+      {
+        cancelable: true,
+        onDismiss: () => {
+          alertOpenRef.current = false;
+        },
+      },
+    );
+  }, [failedSaves]);
+
+  return null;
+}
+
+function AppNavigationTheme({ children }: PropsWithChildren) {
+  const { backgroundMode, colorScheme, isDark, primaryColor } = usePrismTheme();
+  const navTheme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    const background = backgroundMode === "solid"
+      ? resolveSurfaceColor(colorScheme, "page")
+      : isDark
+      ? "#0F1014"
+      : "#EFEFF4";
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: primaryColor,
+        background,
+        card: backgroundMode === "solid"
+          ? resolveSurfaceColor(colorScheme, "card")
+          : isDark ? "#222328" : "#FAFAFA",
+      },
+    };
+  }, [backgroundMode, colorScheme, isDark, primaryColor]);
+  return <ThemeProvider value={navTheme}>{children}</ThemeProvider>;
+}
+
 export default function RootLayout() {
+  const tabAnimation = useSettings((s) => s.tabAnimation);
+  const reducedMotion = useReducedMotion();
+  const settingsAnimation = reducedMotion ? "none" : tabAnimation === "slide" ? "slide_from_right" : "fade";
+  const settingsAnimationDuration = tabAnimation === "slide" ? 220 : 190;
   const { colorScheme } = useColorScheme();
   const appearance = useSettings((s) => s.appearance);
-  const pureBlack = useSettings((s) => s.pureBlack);
   const primaryColor = useSettings((s) => s.primaryColor);
   const isDark = colorScheme !== "light";
   const dataRevision = useDataSession(s => s.revision);
@@ -175,23 +261,6 @@ export default function RootLayout() {
   const [bootError, setBootError] = useState('');
   const [retry, setRetry] = useState(0);
 
-  const navTheme = useMemo(() => {
-    const base = isDark ? DarkTheme : DefaultTheme;
-    const background = isDark
-      ? pureBlack
-        ? "#000000"
-        : "#0F1014"
-      : "#EFEFF4";
-    return {
-      ...base,
-      colors: {
-        ...base.colors,
-        primary: primaryColor,
-        background,
-        card: isDark ? (pureBlack ? "#121214" : "#222328") : "#FAFAFA",
-      },
-    };
-  }, [isDark, pureBlack, primaryColor]);
   useEffect(() => {
     let mounted = true;
     void withPendingWritesSuspended(async () => {
@@ -230,14 +299,14 @@ export default function RootLayout() {
     appColorScheme.set(appearance);
   }, [appearance]);
 
-  if (!bootReady) return <GestureHandlerRootView style={{ flex: 1 }}><View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: isDark ? (pureBlack ? '#000000' : '#0F1014') : '#EFEFF4', gap: 16 }}>
+  if (!bootReady) return <GestureHandlerRootView style={{ flex: 1 }}><View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: isDark ? '#0F1014' : '#EFEFF4', gap: 16 }}>
     {bootError ? <><Text style={{ color: isDark ? '#F5F5F7' : '#1C1C1E' }}>{bootError}</Text><Pressable onPress={() => { setBootError(''); setRetry(value => value + 1); }}><Text style={{ color: primaryColor }}>重试恢复原数据</Text></Pressable></> : <ActivityIndicator color={primaryColor} />}
   </View></GestureHandlerRootView>;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
-      <ThemeProvider value={navTheme}>
-        <PrismThemeProvider>
+      <PrismThemeProvider>
+        <AppNavigationTheme>
           <AppErrorBoundary isDark={isDark} onGoHome={() => router.replace("/")}>
             <Stack
               key={`navigation-${dataRevision}`}
@@ -247,7 +316,7 @@ export default function RootLayout() {
                 contentStyle: { backgroundColor: "transparent" },
               }}
             >
-              <Stack.Screen name="(tabs)" options={{ animation: "none" }} />
+              <Stack.Screen name="(tabs)" options={{ animation: "none", unstable_nativeProps: { freezeOnBlur: true } }} />
               <Stack.Screen
                 name="assistant"
                 options={{
@@ -257,8 +326,8 @@ export default function RootLayout() {
                 }}
               />
               <Stack.Screen name="import" options={{ presentation: "modal" }} />
-              <Stack.Screen name="settings/[category]" options={{ animation: "slide_from_right" }} />
-              <Stack.Screen name="whale-settings" options={{ presentation: "modal" }} />
+              <Stack.Screen name="settings/[category]" options={{ animation: settingsAnimation, animationDuration: settingsAnimationDuration }} />
+              <Stack.Screen name="whale-settings" options={{ presentation: "modal", animation: settingsAnimation, animationDuration: settingsAnimationDuration }} />
               <Stack.Screen
                 name="farm"
                 options={{
@@ -274,19 +343,19 @@ export default function RootLayout() {
           <CourseWidgetSync />
           <WebdavAutoSync />
           <ImportTaskOverlay />
+          <StorageHealthMonitor />
           {/* 大肥鱼进退场与主题切换径向扩散波纹层（精确锚定触发球/桌宠坐标） */}
           <WhaleWaveCoordinator />
-          {/* 全局可拖动助手悬浮球（桌宠可见时自动隐藏并让位） */}
-          <AssistantFloatingOrb />
           {/* 大肥鱼桌宠：从对话里叫出来后常驻在所有页面之上 */}
           <WhalePet key={`pet-${dataRevision}`} />
           <ThemeCrossFade />
-          {restoring ? <View style={{ position: 'absolute', inset: 0, backgroundColor: isDark ? (pureBlack ? '#000000EE' : '#0F1014EE') : '#EFEFF4EE', justifyContent: 'center', alignItems: 'center', gap: 14 }}>
+          {restoring ? <View style={{ position: 'absolute', inset: 0, backgroundColor: isDark ? '#0F1014EE' : '#EFEFF4EE', justifyContent: 'center', alignItems: 'center', gap: 14 }}>
             <ActivityIndicator color={primaryColor} /><Text style={{ color: isDark ? '#F5F5F7' : '#1C1C1E' }}>正在恢复数据…</Text>
           </View> : null}
+          <PrismAlertHost />
           <StatusBar style={isDark ? "light" : "dark"} />
-        </PrismThemeProvider>
-      </ThemeProvider>
+        </AppNavigationTheme>
+      </PrismThemeProvider>
     </GestureHandlerRootView>
   );
 }

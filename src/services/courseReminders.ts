@@ -33,12 +33,23 @@ export async function ensureReminderPermission(): Promise<boolean> {
   return perm.granted;
 }
 
-export function buildCourseReminders(schedule: Schedule, minutes: number, count: number, now = new Date()) {
+interface CourseReminderItem {
+  date: Date;
+  title: string;
+  body: string;
+}
+
+function planCourseReminders(schedule: Schedule, minutes: number, count: number, now: Date, limit: number) {
   minutes = Number.isFinite(minutes) ? Math.max(1, Math.min(60, Math.round(minutes))) : 15;
   count = Number.isFinite(count) ? Math.max(1, Math.min(3, minutes, Math.round(count))) : 1;
-  const result: { date: Date; title: string; body: string }[] = [];
+  const items: CourseReminderItem[] = [];
+  let total = 0;
   const firstMonday = mondayOf(parseIsoDate(schedule.startDate));
-  if (!Number.isFinite(firstMonday.getTime())) return result;
+  if (!Number.isFinite(firstMonday.getTime())) return { items, total };
+  const offsets = Array.from({ length: count }, (_, i) => Math.max(1, Math.round(minutes * (count - i) / count)));
+  const nowMs = now.getTime();
+  const byDate = (a: CourseReminderItem, b: CourseReminderItem) => a.date.getTime() - b.date.getTime();
+  let cutoff: number | undefined;
   for (const course of schedule.courses) {
     const time = course.startTime ?? schedule.periods.find((p) => p.index === course.startPeriod)?.startTime;
     const match = time?.match(/^(\d{1,2}):(\d{2})$/);
@@ -49,15 +60,29 @@ export function buildCourseReminders(schedule: Schedule, minutes: number, count:
       const day = toIsoDate(start);
       if (day < schedule.startDate || day > schedule.endDate) continue;
       start.setHours(+match[1], +match[2], 0, 0);
-      for (let i = 0; i < count; i++) {
-        const offset = Math.max(1, Math.round(minutes * (count - i) / count));
-        const date = new Date(start.getTime() - offset * 60000);
-        if (date <= now) continue;
-        result.push({ date, title: `${course.name} 即将上课`, body: `${offset} 分钟后 · ${time}${course.classroom ? ` · ${course.classroom}` : ""}` });
+      const startMs = start.getTime();
+      for (const offset of offsets) {
+        const at = startMs - offset * 60000;
+        if (at <= nowMs) continue;
+        total++;
+        if (limit === 0 || (cutoff !== undefined && at >= cutoff)) continue;
+        items.push({ date: new Date(at), title: `${course.name} 即将上课`, body: `${offset} 分钟后 · ${time}${course.classroom ? ` · ${course.classroom}` : ""}` });
+        // Keep a bounded buffer. Stable sorting preserves course order for equal times.
+        if (items.length === 2 * limit) {
+          items.sort(byDate);
+          items.length = limit;
+          cutoff = items[limit - 1].date.getTime();
+        }
       }
     }
   }
-  return result.sort((a, b) => a.date.getTime() - b.date.getTime());
+  items.sort(byDate);
+  if (items.length > limit) items.length = limit;
+  return { items, total };
+}
+
+export function buildCourseReminders(schedule: Schedule, minutes: number, count: number, now = new Date()) {
+  return planCourseReminders(schedule, minutes, count, now, Infinity).items;
 }
 
 export interface CourseTaskReminderItem {
@@ -131,7 +156,7 @@ export async function getCourseReminderSummary(
   minutes: number,
   count: number,
 ): Promise<CourseReminderSummary> {
-  const totalPlanned = schedule ? buildCourseReminders(schedule, minutes, count).length : 0;
+  const totalPlanned = schedule ? planCourseReminders(schedule, minutes, count, new Date(), 0).total : 0;
   if (Platform.OS === "web") {
     return { scheduledCount: 0, totalPlanned, lastDate: null, capped: false };
   }
@@ -253,16 +278,16 @@ export function syncCourseReminders(
     const existing = await Notifications.getAllScheduledNotificationsAsync();
     const allowed = (await Notifications.getPermissionsAsync()).granted;
     const limit = Platform.OS === "ios" ? 60 : 450;
-    const courseReminders = allowed && enabled && schedule ? buildCourseReminders(schedule, minutes, count) : [];
+    const coursePlan = allowed && enabled && schedule ? planCourseReminders(schedule, minutes, count, new Date(), limit) : null;
     const taskReminders = allowed && tasks.length ? buildCourseTaskReminders(tasks) : [];
 
     // 为作业/考试倒计时保留合理配额，避免大量未来课表提醒在 iOS 60 条上限下挤掉考试提醒
     const taskQuota = Math.min(
       taskReminders.length,
-      Math.max(limit - courseReminders.length, Math.floor(limit / 3)),
+      Math.max(limit - (coursePlan?.total ?? 0), Math.floor(limit / 3)),
     );
     const chosenTasks = taskReminders.slice(0, taskQuota);
-    const chosenCourses = courseReminders.slice(0, Math.max(0, limit - chosenTasks.length));
+    const chosenCourses = coursePlan?.items.slice(0, limit - chosenTasks.length) ?? [];
 
     const desired = new Map<string, PlannedNotification>();
     for (const item of chosenCourses) {

@@ -5,12 +5,29 @@ const ts = require("typescript");
 
 let response;
 const mocks = {
+  "react-native": { Platform: { OS: "android" } },
+  "@react-native-async-storage/async-storage": {
+    getItem: async () => null,
+    setItem: async () => {},
+    removeItem: async () => {},
+  },
+  "expo-secure-store": {
+    getItemAsync: async () => null,
+    setItemAsync: async () => {},
+    deleteItemAsync: async () => {},
+  },
   "@/services/deepseek": { chatJson: async () => response },
   "@/services/offlineImport": {},
+  "@/services/whaleAgent": { runWhaleAgent: async () => null },
   "@/services/whaleContext": { formatTimeContext: () => "" },
   "@/services/whaleReflection": { maybeScheduleWhaleReflection: () => {} },
   "@/utils/whaleMemory": {},
-  "@/utils/whalePersona": {},
+  "@/utils/whalePersona": {
+    DEFAULT_WHALE_AGENT_CONFIG: { skills: { schedule: true, grades: true, tasks: true, focus: true, theme: false } },
+    getWhaleAgentConfig: () => ({ skills: { schedule: true, grades: true, tasks: true, focus: true, theme: false } }),
+    normalizeWhalePersona: p => p,
+  },
+  "@/utils/whaleThemeControl": { describeCurrentAppearanceSettings: () => "", sanitizeWhaleThemePatch: p => p },
   "@/store/useWhalePersona": {},
 };
 const cache = new Map();

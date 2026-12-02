@@ -161,13 +161,13 @@ export function FarmVisitorSheet({
         }}
       >
         {/* 顶栏 */}
-        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingTop: 12, paddingBottom: 8, gap: 10 }}>
-          <FarmPortraitFrame size={54} tone={isHorror ? 'horror' : 'warm'}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, gap: 12 }}>
+          <FarmPortraitFrame size={64} tone={isHorror ? 'horror' : 'warm'}>
             <FarmVisitorSprite
               who={currentId}
               activity={isHorror ? 'talk' : 'idle'}
               emotionPose={isHorror ? 'neutral' : emotionPose}
-              size={34}
+              size={50}
               active
               centered
             />

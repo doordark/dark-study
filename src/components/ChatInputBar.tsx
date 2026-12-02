@@ -13,6 +13,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlassContainer } from "@/components/GlassContainer";
+import { usePrismGlassMode } from "@/components/prism/PrismLiquidGlass";
 import { rgba, shiftColorTone } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
@@ -53,6 +54,7 @@ export function ChatInputBar({
   onFocusChange,
 }: ChatInputBarProps) {
   const { isDark, colorScheme } = usePrismTheme();
+  const glassMode = usePrismGlassMode();
   const inputFontSize = useScaledFont(compact ? 12.5 : 14);
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
@@ -262,6 +264,7 @@ export function ChatInputBar({
         <GlassContainer
           radius={AppCorner.xxl}
           variant="floating"
+          glassMode={glassMode}
           borderOpacity={focused ? 0.34 : 0}
           highlight
           style={{
@@ -276,14 +279,16 @@ export function ChatInputBar({
               : rgba(colorScheme.outlineVariant, 0.4),
           }}
         >
-          <View
-            pointerEvents="none"
-            style={{
-              position: "absolute",
-              inset: 0,
-              backgroundColor: cardSurface,
-            }}
-          />
+          {glassMode === "none" ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: "absolute",
+                inset: 0,
+                backgroundColor: cardSurface,
+              }}
+            />
+          ) : null}
           {whaleTheme ? (
             <View
               style={{

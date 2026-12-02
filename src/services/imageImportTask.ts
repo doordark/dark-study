@@ -37,7 +37,12 @@ type ImageImport = {
       scale?: GpaScaleId;
       types?: readonly GradeType[];
     }
-  | { type: "periods"; scheduleId?: string }
+  | {
+      type: "periods";
+      scheduleId?: string;
+      periodScope?: "all" | string;
+      periodPresetId?: string;
+    }
 );
 
 type ImageResult = Extract<
@@ -204,6 +209,8 @@ export async function runImageImportTask(request: ImageImport) {
           type: "periods",
           periods: res.periods,
           scheduleId: config.scheduleId,
+          periodScope: config.periodScope,
+          periodPresetId: config.periodPresetId,
         });
       } else {
         const res = await recognizeGradesBatch(

@@ -30,6 +30,7 @@ import { bumpHaptic, successHaptic, tapHaptic, thumpHaptic } from "@/utils/hapti
 import { nowTs, uid } from "@/utils/id";
 import { getDateInfo } from "@/utils/time";
 import { renderPersonaText } from "@/utils/whalePersona";
+import { applyWhaleThemePatch } from "@/utils/whaleThemeControl";
 
 import {
   DISMISS_ALIASES,
@@ -83,8 +84,7 @@ export function useAssistantChat({
   const apiKey = useSettings((s) => s.apiKey);
   const whalePhrase = useSettings((s) => s.whalePhrase);
   const setWhalePhrase = useSettings((s) => s.setWhalePhrase);
-  const setBackgroundTint = useSettings((s) => s.setBackgroundTint);
-  const setBackgroundEffect = useSettings((s) => s.setBackgroundEffect);
+  const applyGradientBackground = useSettings((s) => s.applyGradientBackground);
   const schedule = useActiveSchedule();
   const schedules = useStore((s) => s.schedules);
 
@@ -369,12 +369,20 @@ export function useAssistantChat({
           ...prev,
           localMsg(`（尾巴晃了晃）记住啦：以后喊「${phrase}」，我就游出来。`),
         ]);
+      } else if (action.type === "set_theme") {
+        const changes = applyWhaleThemePatch(action.patch);
+        if (changes.length > 0) {
+          setMessages((prev) => [
+            ...prev,
+            localMsg(
+              `（唰地一下调好啦：${changes.join("、")}）{{user}}看看，喜不喜欢？`,
+            ),
+          ]);
+        }
       } else if (action.type === "set_background") {
         const tint = resolveTint(action.tint);
-        setBackgroundTint(tint);
-        if (action.effect === "aurora" || action.effect === "plain") {
-          setBackgroundEffect(action.effect);
-        }
+        const effect = action.effect === "aurora" || action.effect === "plain" ? action.effect : undefined;
+        applyGradientBackground(tint, effect);
         setMessages((prev) => [
           ...prev,
           localMsg(

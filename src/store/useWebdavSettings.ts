@@ -12,7 +12,7 @@ import {
   getWebdavPreset,
   isWebdavPresetId,
   type WebdavPresetId,
-} from "@/services/webdavSync";
+} from "@/constants/webdavPresets";
 import { coordinatedJSONStorage } from "@/utils/storage";
 
 export const WEBDAV_SETTINGS_STORAGE_KEY = "dark-study-webdav-settings";

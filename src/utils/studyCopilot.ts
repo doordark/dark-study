@@ -17,7 +17,7 @@ import {
   formatCourseGpa,
   formatGpa,
   formatWeightedScore,
-  getGpaScaleMeta,
+  resolveRuleGpaScale,
   isGradeIncluded,
 } from "@/utils/grades";
 import { getCourseTime, timeToMinutes } from "@/utils/time";
@@ -190,8 +190,8 @@ export function summarizeGradesForCopilot(
   const included = grades.filter((g) => isGradeIncluded(rule, g));
   if (!included.length) return "";
 
-  const stats = calcGradeStats(rule, [...grades]);
-  const meta = getGpaScaleMeta(scale);
+  const stats = calcGradeStats(rule, [...grades], gradeYears, scale);
+  const meta = resolveRuleGpaScale(rule, scale);
   const typeNameById = new Map(gradeTypes.map((t) => [t.id, t.name]));
 
   const overviewParts: string[] = [];

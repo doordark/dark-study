@@ -1,7 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React from "react";
 import {
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,13 +10,15 @@ import {
 import {
   PrismButton,
   PrismCard,
+  PrismChip,
   PrismListGroup,
   PrismRow,
+  PrismSegmentedControl,
   PrismSheet,
 } from "@/components/prism";
 import type { ImportFrom } from "@/services/importRunner";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
 import type { GpaScaleId, GradeYear, SemesterKind } from "@/types";
 import { GPA_SCALES, GRADE_SEMESTERS } from "@/utils/grades";
 
@@ -88,7 +89,6 @@ export function GradeImportSheetModal({
   const { colorScheme } = usePrismTheme();
   const subtitleSize = useScaledFont(12);
   const labelSize = useScaledFont(11.5);
-  const cardSurface = resolveSurfaceColor(colorScheme, "card");
 
   return (
     <PrismSheet visible onClose={onClose} title="导入成绩">
@@ -122,36 +122,15 @@ export function GradeImportSheetModal({
               contentContainerStyle={styles.yearChips}
               style={styles.flexOne}
             >
-              {gradeYears.map((y) => {
-                const on = y.id === importYearId;
-                return (
-                  <Pressable
-                    key={y.id}
-                    onPress={() => onSelectYear(y.id)}
-                    style={[
-                      styles.yearPill,
-                      {
-                        backgroundColor: on
-                          ? colorScheme.primary
-                          : cardSurface,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {
-                          color: on
-                            ? colorScheme.onPrimary
-                            : colorScheme.onSurfaceVariant,
-                        },
-                      ]}
-                    >
-                      {y.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+              {gradeYears.map((y) => (
+                <PrismChip
+                  key={y.id}
+                  label={y.name}
+                  size="sm"
+                  selected={y.id === importYearId}
+                  onPress={() => onSelectYear(y.id)}
+                />
+              ))}
             </ScrollView>
           </View>
 
@@ -164,38 +143,16 @@ export function GradeImportSheetModal({
             >
               默认学期
             </Text>
-            <View style={styles.semRow}>
-              {GRADE_SEMESTERS.map((s) => {
-                const on = s.kind === importSemester;
-                return (
-                  <Pressable
-                    key={s.kind}
-                    onPress={() => onSelectSemester(s.kind)}
-                    style={[
-                      styles.semBtn,
-                      {
-                        backgroundColor: on
-                          ? colorScheme.primary
-                          : cardSurface,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        {
-                          color: on
-                            ? colorScheme.onPrimary
-                            : colorScheme.onSurfaceVariant,
-                        },
-                      ]}
-                    >
-                      {s.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <PrismSegmentedControl
+              size="sm"
+              value={importSemester}
+              onChange={onSelectSemester}
+              style={styles.flexOne}
+              options={GRADE_SEMESTERS.map((s) => ({
+                key: s.kind,
+                label: s.label,
+              }))}
+            />
           </View>
         </View>
 

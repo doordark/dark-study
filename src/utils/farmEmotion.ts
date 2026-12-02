@@ -284,10 +284,10 @@ export function applyFarmEmotionDelta(
 }
 
 /** 将 4 维数值映射为主导情绪、动画动作档位、配色及兼容标签 */
-export function describeFarmEmotion(state: FarmEmotionState): FarmEmotionDescriptor {
+export function describeFarmEmotion(state: FarmEmotionState, now = Date.now()): FarmEmotionDescriptor {
   const { joy, energy, calm, social } = state;
 
-  if (typeof state.refusingUntil === 'number' && state.refusingUntil > state.updatedAt) {
+  if (typeof state.refusingUntil === 'number' && state.refusingUntil > now) {
     return {
       id: 'refusing',
       label: '拒绝沟通',

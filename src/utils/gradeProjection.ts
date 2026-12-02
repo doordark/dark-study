@@ -3,8 +3,8 @@ import {
   calcGradeStats,
   deriveGpa,
   detectScoreType,
-  getGpaScaleMeta,
   numericScoreToGpa,
+  resolveRuleGpaScale,
 } from "@/utils/grades";
 
 export interface ProjectionCourse {
@@ -21,9 +21,10 @@ export function projectGrades(
   courses: ProjectionCourse[],
   goal: number | undefined,
   solveFor: number | null,
-  scale: GpaScaleId = "five",
+  fallbackScale: GpaScaleId = "five",
 ) {
-  const maxGpa = getGpaScaleMeta(scale).maxGpa;
+  const resolvedScale = resolveRuleGpaScale(rule, fallbackScale);
+  const { scale, custom, maxGpa } = resolvedScale;
   const used = new Set([
     ...grades.map((row) => row.id),
     ...(rule?.excludedCourseIds ?? []),
@@ -38,7 +39,7 @@ export function projectGrades(
     const gpa =
       scoreType === "numeric" && (Number(score) < 0 || Number(score) > 100)
         ? null
-        : deriveGpa(scoreType, score, scale);
+        : deriveGpa(scoreType, score, scale, custom);
     const validCredit = Number.isFinite(credit) && credit > 0 && credit <= 100;
     const excluded = rule?.excludedTypes.includes(course.type) ?? false;
     const row: GradeRecord = {
@@ -57,10 +58,15 @@ export function projectGrades(
   const included = prepared.filter((entry) => !entry.excluded);
   const valid = (entry: (typeof prepared)[number]) =>
     entry.validCredit && entry.row.gpa !== null;
-  const actual = calcGradeStats(rule, grades);
+  const actual = calcGradeStats(rule, grades, undefined, fallbackScale);
   const projection =
     included.length && included.every(valid)
-      ? calcGradeStats(rule, [...grades, ...included.map((entry) => entry.row)])
+      ? calcGradeStats(
+          rule,
+          [...grades, ...included.map((entry) => entry.row)],
+          undefined,
+          fallbackScale,
+        )
       : undefined;
   const selected = included.find((entry) => entry.key === solveFor);
   const fixed = included.filter((entry) => entry !== selected);
@@ -75,23 +81,30 @@ export function projectGrades(
   ) {
     const base = [...grades, ...fixed.map((entry) => entry.row)];
     const reaches = (score: number) => {
-      const result = calcGradeStats(rule, [
-        ...base,
-        { ...selected.row, gpa: numericScoreToGpa(score, scale) },
-      ]).value;
+      const result = calcGradeStats(
+        rule,
+        [
+          ...base,
+          {
+            ...selected.row,
+            scoreType: "numeric",
+            score: String(score),
+            gpa: numericScoreToGpa(score, scale, custom),
+          },
+        ],
+        undefined,
+        fallbackScale,
+      ).value;
       return result !== null && result + 1e-10 >= goal;
     };
-    if (!reaches(100)) requiredScore = null;
-    else {
-      let min = 0;
-      let max = 100;
-      while (min < max) {
-        const mid = Math.floor((min + max) / 2);
-        if (reaches(mid)) max = mid;
-        else min = mid + 1;
+    let found: number | null = null;
+    for (let s = 0; s <= 100; s++) {
+      if (reaches(s)) {
+        found = s;
+        break;
       }
-      requiredScore = min;
     }
+    requiredScore = found;
   }
-  return { actual, projection, prepared, requiredScore, maxGpa };
+  return { actual, projection, prepared, requiredScore, maxGpa, resolvedScale };
 }

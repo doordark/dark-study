@@ -1,34 +1,39 @@
-import { Ionicons } from "@expo/vector-icons";
-import * as Haptics from "expo-haptics";
+import { rgba } from "@/theme/hct";
+import { PrismButton, PrismCard, PrismChip, PrismListGroup } from "@/components/prism";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useColorScheme } from "nativewind";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ActivityIndicator,
-  Alert,
   AppState,
   Platform,
-  Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   View,
 } from "react-native";
 
-import { GlassContainer } from "@/components/GlassContainer";
+import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
+import { PrismSegmentedControl } from "@/components/prism/PrismSegmentedControl";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
 import { coursePalette } from "@/constants/palette";
 import { WIDGET_ACCENTS, widgetAccent } from "@/constants/widgetPalette";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
+import { selectHaptic } from "@/utils/haptics";
 import {
   courseWidgetsAvailable,
   getCourseWidgetStatus,
-  openWidgetPermissions,
   pinCourseWidget,
   syncCourseWidgets,
   type WidgetStatus,
 } from "@/services/courseWidget";
 import { useActiveSchedule } from "@/store/useStore";
+import { useSettings } from "@/store/useSettings";
 import { useWidgetSettings } from "@/store/useWidgetSettings";
 import {
+  buildWidgetThemeColors,
+  resolveWidgetSurfaceStyle,
   todayWidgetCourses,
   upcomingWidgetCourses,
   weekWidgetDays,
@@ -61,11 +66,6 @@ const LIGHT_BADGE_TEXT: Record<string, string> = {
   rose: "#E11D48",
   cyan: "#0891B2",
 };
-
-function hapticTap() {
-  if (Platform.OS === "web") return;
-  void Haptics.selectionAsync().catch(() => {});
-}
 
 function buildDemoCourses(now: Date): WidgetCourse[] {
   const base = now.getTime();
@@ -166,27 +166,16 @@ function buildDemoWeekDays(now: Date): WeekWidgetDay[] {
 function ShapeMiniDiagram({
   shapeKey,
   active,
-  accentHex,
-  uiDark,
 }: {
   shapeKey: WidgetShape;
   active: boolean;
-  accentHex: string;
-  uiDark: boolean;
 }) {
-  const frameBg = active
-    ? uiDark
-      ? "rgba(56,189,248,0.16)"
-      : "rgba(14,165,233,0.11)"
-    : uiDark
-      ? "rgba(255,255,255,0.06)"
-      : "rgba(15,23,42,0.05)";
-  const frameBorder = active
-    ? accentHex
-    : uiDark
-      ? "rgba(148,163,184,0.3)"
-      : "rgba(100,116,139,0.28)";
-  const pillMuted = uiDark ? "rgba(226,232,240,0.24)" : "rgba(71,85,105,0.22)";
+  const { colorScheme } = usePrismTheme();
+  const blockFill = usePrismNestedFill("block");
+  const accentHex = active ? colorScheme.onPrimary : colorScheme.primary;
+  const frameBg = active ? rgba(colorScheme.onPrimary, 0.16) : blockFill;
+  const frameBorder = active ? rgba(colorScheme.onPrimary, 0.85) : colorScheme.outlineVariant;
+  const pillMuted = active ? rgba(colorScheme.onPrimary, 0.36) : rgba(colorScheme.onSurfaceVariant, 0.24);
   const width = shapeKey === "square" ? 30 : 48;
   const height = shapeKey === "rectangle" ? 24 : 30;
   const bars = shapeKey === "large" ? 3 : 2;
@@ -234,9 +223,7 @@ function ShapeMiniDiagram({
                   ? active
                     ? `${accentHex}55`
                     : pillMuted
-                  : uiDark
-                    ? "rgba(255,255,255,0.10)"
-                    : "rgba(15,23,42,0.08)",
+                  : colorScheme.divider,
               flexDirection: "row",
               alignItems: "center",
               paddingHorizontal: 2,
@@ -258,13 +245,18 @@ function ShapeMiniDiagram({
 }
 
 export function CourseWidgetSettings() {
-  const { colorScheme } = useColorScheme();
-  const systemDark = colorScheme !== "light";
+  const { colorScheme } = usePrismTheme();
+  const segBg = usePrismNestedFill("block");
+  const { colorScheme: systemScheme } = useColorScheme();
+  const systemDark = systemScheme !== "light";
   const schedule = useActiveSchedule();
+  const primaryColor = useSettings((s) => s.primaryColor);
+  const { effectiveColorStyle } = usePrismTheme();
   const shape = useWidgetSettings((s) => s.shape);
   const theme = useWidgetSettings((s) => s.theme);
   const accent = useWidgetSettings((s) => s.accent);
-  const style = useWidgetSettings((s) => s.style ?? "frosted");
+  const rawStyle = useWidgetSettings((s) => s.style);
+  const style = resolveWidgetSurfaceStyle(rawStyle);
   const mode = useWidgetSettings((s) => s.mode ?? "upcoming");
   const count = useWidgetSettings((s) => s.count);
   const setShape = useWidgetSettings((s) => s.setShape);
@@ -274,10 +266,14 @@ export function CourseWidgetSettings() {
   const setMode = useWidgetSettings((s) => s.setMode);
   const setCount = useWidgetSettings((s) => s.setCount);
 
+  const themeColors = useMemo(
+    () => buildWidgetThemeColors(primaryColor, effectiveColorStyle),
+    [primaryColor, effectiveColorStyle],
+  );
+
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<WidgetStatus | null>(null);
   const [message, setMessage] = useState<{ tone: "info" | "success" | "warn"; text: string } | null>(null);
-  const [guideOpen, setGuideOpen] = useState(false);
   const [previewLens, setPreviewLens] = useState<PreviewLens>("live");
   const mountedRef = useRef(true);
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -320,20 +316,20 @@ export function CourseWidgetSettings() {
       void syncCourseWidgets(schedule, count, theme, accent, {
         style: nextStyle,
         mode: nextMode,
+        themeColors,
       }).catch(() => {});
     },
-    [schedule, count, theme, accent],
+    [schedule, count, theme, accent, themeColors],
   );
 
   const now = useForegroundClock();
   const selectedShape = WIDGET_SHAPES.find((s) => s.key === shape) ?? WIDGET_SHAPES[1];
   const selectedStyleMeta =
     WIDGET_SURFACE_STYLES.find((s) => s.key === style) ?? WIDGET_SURFACE_STYLES[0];
-  const selectedModeMeta =
-    WIDGET_DISPLAY_MODES.find((m) => m.key === mode) ?? WIDGET_DISPLAY_MODES[0];
-  const selectedAccentMeta = widgetAccent(accent);
+  const selectedAccentColor =
+    accent === "theme" ? colorScheme.primary : widgetAccent(accent).color;
   const widgetDark = theme === "dark" || (theme === "system" && systemDark);
-  const colors = widgetAccentColors(accent, theme, systemDark, style);
+  const colors = widgetAccentColors(accent, theme, systemDark, style, themeColors);
 
   const upcoming = useMemo(() => upcomingWidgetCourses(schedule, now), [schedule, now]);
   const todayList = useMemo(() => todayWidgetCourses(upcoming, now), [upcoming, now]);
@@ -389,15 +385,8 @@ export function CourseWidgetSettings() {
     return `${hh}:${mm}`;
   }, [now]);
 
-  const handleOpenPermissions = () => {
-    hapticTap();
-    void openWidgetPermissions().catch(() =>
-      Alert.alert("无法打开", "请从系统设置 → 应用管理 → Dark Study 手动打开权限设置。"),
-    );
-  };
-
   const handleAdd = async () => {
-    hapticTap();
+    selectHaptic();
     setBusy(true);
     setMessage({ tone: "info", text: "正在同步课表并唤起系统添加弹窗…" });
     try {
@@ -407,7 +396,6 @@ export function CourseWidgetSettings() {
           tone: "warn",
           text: `系统当前仅识别 ${before.registered}/3 种组件，请安装最新完整 APK 后重试。`,
         });
-        setGuideOpen(true);
         return;
       }
       await syncCourseWidgets(schedule, count, theme, accent, { style, mode });
@@ -415,9 +403,8 @@ export function CourseWidgetSettings() {
       if (!pinned) {
         setMessage({
           tone: "warn",
-          text: "当前桌面未响应应用内一键添加，请展开下方指引在桌面「安卓小部件」中添加。",
+          text: "当前桌面未响应应用内一键添加，请长按桌面空白处在「小部件 / 小组件」中添加。",
         });
-        setGuideOpen(true);
         return;
       }
       if (!mountedRef.current) return;
@@ -446,7 +433,7 @@ export function CourseWidgetSettings() {
       if (!mountedRef.current) return;
       setMessage({
         tone: "info",
-        text: "若未弹出系统确认框，可在下方指引中打开「桌面快捷方式」权限，或直接长按桌面添加。",
+        text: "若未弹出系统确认框，请检查系统「桌面快捷方式」权限，或长按桌面手动添加。",
       });
     } catch (error) {
       if (!mountedRef.current) return;
@@ -454,57 +441,28 @@ export function CourseWidgetSettings() {
         tone: "warn",
         text: `添加未完成：${error instanceof Error ? error.message : "请检查系统权限后重试"}`,
       });
-      setGuideOpen(true);
     } finally {
       if (mountedRef.current) setBusy(false);
     }
   };
 
-  const statusBadge = useMemo(() => {
-    if (Platform.OS !== "android") {
-      return { text: "仅限预览", bg: "rgba(148,163,184,0.16)", dot: "#94A3B8", ink: systemDark ? "#CBD5E1" : "#475569" };
-    }
-    if (!courseWidgetsAvailable) {
-      return { text: "需安装 APK", bg: "rgba(245,158,11,0.16)", dot: "#F59E0B", ink: systemDark ? "#FCD34D" : "#B45309" };
-    }
-    if (!status) {
-      return { text: "检测中", bg: "rgba(148,163,184,0.16)", dot: "#94A3B8", ink: systemDark ? "#CBD5E1" : "#475569" };
-    }
-    if (status.registered < 3) {
-      return {
-        text: `已识别 ${status.registered}/3`,
-        bg: "rgba(245,158,11,0.16)",
-        dot: "#F59E0B",
-        ink: systemDark ? "#FCD34D" : "#B45309",
-      };
-    }
-    if (status.installed > 0) {
-      return {
-        text: `桌面已放 ${status.installed} 个`,
-        bg: "rgba(16,185,129,0.16)",
-        dot: "#10B981",
-        ink: systemDark ? "#6EE7B7" : "#047857",
-      };
-    }
-    return {
-      text: "3 款组件就绪",
-      bg: "rgba(56,189,248,0.16)",
-      dot: "#38BDF8",
-      ink: systemDark ? "#7DD3FC" : "#0369A1",
-    };
-  }, [status, systemDark]);
+  const statusLabel = Platform.OS !== "android" ? "仅限预览"
+    : !courseWidgetsAvailable ? "需安装 APK"
+    : !status ? "检测中"
+    : status.registered < 3 ? `已识别 ${status.registered}/3`
+    : status.installed > 0 ? `桌面已放 ${status.installed} 个`
+    : "3 款组件就绪";
+
+  const messageColor = message?.tone === "success" ? colorScheme.success
+    : message?.tone === "warn" ? colorScheme.warning : colorScheme.primary;
 
   const stageGradient: readonly [string, string, string] = widgetDark
     ? ["#0D1829", "#182843", "#121C30"]
     : ["#9FB9C9", "#B9C6B8", "#9DB0BD"];
 
-  const segBg = systemDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.055)";
-  const segActiveBg = systemDark ? "rgba(56,189,248,0.22)" : "#FFFFFF";
-  const segActiveBorder = systemDark ? "rgba(125,211,252,0.45)" : "rgba(14,165,233,0.32)";
-
   return (
     <View style={{ marginBottom: 16 }}>
-      <GlassContainer radius={26} intensity={42} borderOpacity={0.22}>
+      <PrismListGroup>
         <View className="px-4 py-4">
           {/* 顶部标题 + 状态胶囊 */}
           <View className="flex-row items-center justify-between gap-2">
@@ -516,56 +474,31 @@ export function CourseWidgetSettings() {
                   borderRadius: 11,
                   alignItems: "center",
                   justifyContent: "center",
-                  backgroundColor: `${selectedAccentMeta.color}22`,
+                  backgroundColor: colorScheme.primaryContainer,
                   borderWidth: 1,
-                  borderColor: `${selectedAccentMeta.color}44`,
+                  borderColor: colorScheme.divider,
                 }}
               >
                 <Ionicons
                   name="grid-outline"
                   size={17}
-                  color={systemDark ? selectedAccentMeta.brandDark : selectedAccentMeta.brandLight}
+                  color={colorScheme.onPrimaryContainer}
                 />
               </View>
               <View className="flex-1">
-                <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
+                <Text className="text-[15px] font-bold" style={{ color: colorScheme.onSurface }}>
                   桌面课表小组件
-                </Text>
-                <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  适配澎湃 OS 桌面与负一屏 · 自动随调课更新
                 </Text>
               </View>
             </View>
 
-            <Pressable
-              onPress={() => {
-                hapticTap();
-                void refreshStatus();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="刷新小组件状态"
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 5,
-                paddingHorizontal: 9,
-                paddingVertical: 5,
-                borderRadius: 999,
-                backgroundColor: statusBadge.bg,
-              }}
-            >
-              <View
-                style={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: 3,
-                  backgroundColor: statusBadge.dot,
-                }}
-              />
-              <Text style={{ fontSize: 10.5, fontWeight: "700", color: statusBadge.ink }}>
-                {statusBadge.text}
-              </Text>
-            </Pressable>
+            <PrismChip
+              label={statusLabel}
+              icon="refresh-outline"
+              size="sm"
+              tone="neutral"
+              onPress={() => { void refreshStatus(); }}
+            />
           </View>
 
           {/* 顶部实时预览舞台（模拟真实澎湃 OS 桌面/负一屏壁纸光影） */}
@@ -594,7 +527,7 @@ export function CourseWidgetSettings() {
                   width: 120,
                   height: 120,
                   borderRadius: 60,
-                  backgroundColor: `${selectedAccentMeta.color}30`,
+                  backgroundColor: `${selectedAccentColor}30`,
                 }}
               />
               <View
@@ -633,50 +566,16 @@ export function CourseWidgetSettings() {
                   </Text>
                 </View>
 
-                <View
-                  style={{
-                    flexDirection: "row",
-                    backgroundColor: "rgba(15,23,42,0.26)",
-                    borderRadius: 999,
-                    padding: 2,
-                    gap: 2,
-                  }}
-                >
-                  {(
-                    [
-                      { key: "live", label: "实时" },
-                      { key: "demo", label: "样例" },
-                      { key: "empty", label: "无课" },
-                    ] as const
-                  ).map((lens) => {
-                    const active = previewLens === lens.key;
-                    return (
-                      <Pressable
-                        key={lens.key}
-                        onPress={() => {
-                          hapticTap();
-                          setPreviewLens(lens.key);
-                        }}
-                        style={{
-                          paddingHorizontal: 8,
-                          paddingVertical: 3,
-                          borderRadius: 999,
-                          backgroundColor: active ? "rgba(255,255,255,0.92)" : "transparent",
-                        }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 9.5,
-                            fontWeight: "700",
-                            color: active ? "#0F172A" : "rgba(255,255,255,0.82)",
-                          }}
-                        >
-                          {lens.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </View>
+                <PrismSegmentedControl
+                  style={{ width: 119 }}
+                  value={previewLens}
+                  onChange={setPreviewLens}
+                  options={[
+                    { key: "live", label: "实时" },
+                    { key: "demo", label: "样例" },
+                    { key: "empty", label: "无课" },
+                  ]}
+                />
               </View>
 
               {/* 真实比例卡片预览 */}
@@ -705,6 +604,19 @@ export function CourseWidgetSettings() {
                     paddingVertical: compactCard ? 11 : 12,
                   }}
                 >
+                  {style === "glass" ? (
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={
+                        widgetDark
+                          ? ["rgba(255,255,255,0.16)", "rgba(255,255,255,0.02)", "rgba(255,255,255,0.08)"]
+                          : ["rgba(255,255,255,0.52)", "rgba(255,255,255,0.06)", "rgba(255,255,255,0.22)"]
+                      }
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                  ) : null}
                   {/* 单行清爽顶栏（与澎湃 OS 负一屏卡片同级排版） */}
                   <View
                     style={{
@@ -1167,291 +1079,116 @@ export function CourseWidgetSettings() {
           {/* 尺寸选择（带缩略布局示意） */}
           <View className="mt-4">
             <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
                 卡片尺寸
               </Text>
-              <Text className="text-[10.5px] text-slate-400 dark:text-slate-500">
-                {selectedShape.desc}
-              </Text>
             </View>
-            <View className="mt-2 flex-row gap-2">
+            <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}>
               {WIDGET_SHAPES.map((item) => {
-                const active = shape === item.key;
+                const selected = shape === item.key;
                 return (
-                  <Pressable
+                  <PrismCard
                     key={item.key}
-                    onPress={() => {
-                      hapticTap();
-                      setShape(item.key);
-                    }}
+                    isSelected={selected}
+                    fillsSelection
+                    fill={selected ? undefined : segBg}
                     accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    style={{
-                      flex: 1,
-                      alignItems: "center",
-                      borderRadius: 16,
-                      paddingVertical: 10,
-                      paddingHorizontal: 6,
-                      borderWidth: 1.2,
-                      borderColor: active
-                        ? segActiveBorder
-                        : systemDark
-                          ? "rgba(255,255,255,0.06)"
-                          : "rgba(15,23,42,0.06)",
-                      backgroundColor: active ? segActiveBg : segBg,
-                    }}
+                    accessibilityState={{ checked: selected }}
+                    accessibilityLabel={`${item.label} ${item.size}`}
+                    onPress={() => setShape(item.key)}
+                    haptic
+                    style={{ flex: 1 }}
+                    contentStyle={{ alignItems: "center", gap: 3, padding: 8 }}
                   >
-                    <ShapeMiniDiagram
-                      shapeKey={item.key}
-                      active={active}
-                      accentHex={systemDark ? selectedAccentMeta.brandDark : selectedAccentMeta.brandLight}
-                      uiDark={systemDark}
-                    />
+                    <ShapeMiniDiagram shapeKey={item.key} active={selected} />
                     <Text
-                      className={`mt-2 text-[12px] font-bold ${
-                        active
-                          ? "text-sky-700 dark:text-sky-200"
-                          : "text-slate-700 dark:text-slate-200"
-                      }`}
+                      style={{
+                        fontSize: 12,
+                        fontWeight: "700",
+                        color: selected ? colorScheme.onPrimary : colorScheme.onSurface,
+                      }}
                     >
                       {item.label}
                     </Text>
-                    <Text className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                    <Text
+                      style={{
+                        fontSize: 10,
+                        color: selected
+                          ? rgba(colorScheme.onPrimary, 0.84)
+                          : colorScheme.onSurfaceVariant,
+                      }}
+                    >
                       {item.size}
                     </Text>
-                  </Pressable>
+                  </PrismCard>
                 );
               })}
             </View>
           </View>
 
-          {/* 外观材质（清透玻璃 / 澎湃瓷卡 / 主题彩卡） */}
+          {/* 卡片质感（与课程卡片 4 种样式完全统一：玻璃 / 气泡 / 柔雾 / 扁平） */}
           <View className="mt-4">
             <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
                 卡片质感
               </Text>
-              <Text className="text-[10.5px] text-slate-400 dark:text-slate-500">
-                {selectedStyleMeta.desc}
-              </Text>
             </View>
-            <View
-              style={{
-                marginTop: 8,
-                flexDirection: "row",
-                padding: 3,
-                borderRadius: 14,
-                backgroundColor: segBg,
-                gap: 3,
+            <PrismSegmentedControl
+              style={{ marginTop: 8 }}
+              options={WIDGET_SURFACE_STYLES}
+              value={style}
+              onChange={(next) => {
+                setStyle(next);
+                syncExtraNow(next, mode);
               }}
-            >
-              {WIDGET_SURFACE_STYLES.map((opt) => {
-                const active = style === opt.key;
-                return (
-                  <Pressable
-                    key={opt.key}
-                    onPress={() => {
-                      hapticTap();
-                      setStyle(opt.key);
-                      syncExtraNow(opt.key, mode);
-                    }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    style={{
-                      flex: 1,
-                      alignItems: "center",
-                      paddingVertical: 7.5,
-                      borderRadius: 11,
-                      backgroundColor: active ? segActiveBg : "transparent",
-                      borderWidth: active ? 1 : 0,
-                      borderColor: segActiveBorder,
-                    }}
-                  >
-                    <Text
-                      className={`text-[12px] font-semibold ${
-                        active
-                          ? "text-sky-700 dark:text-sky-200"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            />
           </View>
 
           {/* 深浅外观 */}
           <View className="mt-4">
             <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
                 深浅外观
               </Text>
-              <Text className="text-[10.5px] text-slate-400 dark:text-slate-500">
+              <Text className="text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
                 可独立于应用主题设置小组件明暗
               </Text>
             </View>
-            <View
-              style={{
-                marginTop: 8,
-                flexDirection: "row",
-                padding: 3,
-                borderRadius: 14,
-                backgroundColor: segBg,
-                gap: 3,
-              }}
-            >
-              {THEME_OPTIONS.map((opt) => {
-                const active = theme === opt.key;
-                return (
-                  <Pressable
-                    key={opt.key}
-                    onPress={() => {
-                      hapticTap();
-                      setTheme(opt.key);
-                    }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    style={{
-                      flex: 1,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      gap: 4,
-                      paddingVertical: 7.5,
-                      borderRadius: 11,
-                      backgroundColor: active ? segActiveBg : "transparent",
-                      borderWidth: active ? 1 : 0,
-                      borderColor: segActiveBorder,
-                    }}
-                  >
-                    <Ionicons
-                      name={opt.icon}
-                      size={12.5}
-                      color={
-                        active
-                          ? systemDark
-                            ? "#BAE6FD"
-                            : "#0369A1"
-                          : systemDark
-                            ? "#94A3B8"
-                            : "#64748B"
-                      }
-                    />
-                    <Text
-                      className={`text-[12px] font-semibold ${
-                        active
-                          ? "text-sky-700 dark:text-sky-200"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <PrismSegmentedControl
+              style={{ marginTop: 8 }}
+              options={THEME_OPTIONS}
+              value={theme}
+              onChange={setTheme}
+            />
           </View>
 
           {/* 展示策略（智能预告 / 仅看今日 / 本周一览） */}
           <View className="mt-4">
             <View className="flex-row items-center justify-between gap-2">
-              <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
                 展示模式
               </Text>
-              <Text
-                numberOfLines={1}
-                className="flex-1 text-right text-[10.5px] text-slate-400 dark:text-slate-500"
-              >
-                {selectedModeMeta.desc}
-              </Text>
             </View>
-            <View
-              style={{
-                marginTop: 8,
-                flexDirection: "row",
-                padding: 3,
-                borderRadius: 14,
-                backgroundColor: segBg,
-                gap: 3,
+            <PrismSegmentedControl
+              style={{ marginTop: 8 }}
+              options={WIDGET_DISPLAY_MODES}
+              value={mode}
+              onChange={(next) => {
+                setMode(next);
+                syncExtraNow(style, next);
               }}
-            >
-              {WIDGET_DISPLAY_MODES.map((opt) => {
-                const active = mode === opt.key;
-                return (
-                  <Pressable
-                    key={opt.key}
-                    onPress={() => {
-                      hapticTap();
-                      setMode(opt.key);
-                      syncExtraNow(style, opt.key);
-                    }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    style={{
-                      flex: 1,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      paddingVertical: 7.5,
-                      borderRadius: 11,
-                      backgroundColor: active ? segActiveBg : "transparent",
-                      borderWidth: active ? 1 : 0,
-                      borderColor: segActiveBorder,
-                    }}
-                  >
-                    <Text
-                      className={`text-[12px] font-semibold ${
-                        active
-                          ? "text-sky-700 dark:text-sky-200"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      {opt.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            />
           </View>
 
-          {/* 主题色板（精致圆形玻璃珠横向滚动条） */}
+          {/* 主题色板（首位「跟随应用主题」，其后为预设色调） */}
           <View className="mt-4">
             <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
                 主题色调
               </Text>
-              <View
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  gap: 5,
-                  paddingHorizontal: 8,
-                  paddingVertical: 2.5,
-                  borderRadius: 999,
-                  backgroundColor: `${selectedAccentMeta.color}20`,
-                }}
-              >
-                <View
-                  style={{
-                    width: 7,
-                    height: 7,
-                    borderRadius: 3.5,
-                    backgroundColor: selectedAccentMeta.color,
-                  }}
-                />
-                <Text
-                  style={{
-                    fontSize: 10.5,
-                    fontWeight: "700",
-                    color: systemDark
-                      ? selectedAccentMeta.brandDark
-                      : selectedAccentMeta.brandLight,
-                  }}
-                >
-                  {selectedAccentMeta.label}
-                </Text>
-              </View>
+              <Text className="text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
+                {accent === "theme" ? "实时跟随当前应用主题色" : widgetAccent(accent).label}
+              </Text>
             </View>
 
             <ScrollView
@@ -1459,66 +1196,47 @@ export function CourseWidgetSettings() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ gap: 10, paddingTop: 10, paddingBottom: 4, paddingHorizontal: 2 }}
             >
-              {WIDGET_ACCENTS.map((item) => {
-                const active = accent === item.key;
-                return (
-                  <Pressable
-                    key={item.key}
-                    onPress={() => {
-                      hapticTap();
-                      setAccent(item.key);
+              <PrismChip
+                key="theme"
+                label="跟随应用主题"
+                leading={
+                  <View
+                    style={{
+                      width: 12,
+                      height: 12,
+                      borderRadius: AppCorner.full,
+                      backgroundColor: colorScheme.primary,
+                      borderColor: accent === "theme" ? colorScheme.onPrimary : colorScheme.divider,
+                      borderWidth: accent === "theme" ? 1.5 : StyleSheet.hairlineWidth,
                     }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={item.label}
-                    style={{ alignItems: "center", width: 44 }}
-                  >
-                    <View
-                      style={{
-                        width: 38,
-                        height: 38,
-                        borderRadius: 19,
-                        padding: 2.5,
-                        borderWidth: active ? 2 : 1,
-                        borderColor: active
-                          ? systemDark
-                            ? "#FFFFFF"
-                            : "#0F172A"
-                          : "transparent",
-                        alignItems: "center",
-                        justifyContent: "center",
-                      }}
-                    >
-                      <LinearGradient
-                        colors={[item.color, item.brandLight]}
-                        start={{ x: 0.15, y: 0.1 }}
-                        end={{ x: 0.9, y: 0.95 }}
+                  />
+                }
+                selected={accent === "theme"}
+                accessibilityRole="radio"
+                onPress={() => setAccent("theme")}
+              />
+              {WIDGET_ACCENTS.map((item) => {
+                const isSelected = accent === item.key;
+                return (
+                  <PrismChip
+                    key={item.key}
+                    label={item.label}
+                    leading={
+                      <View
                         style={{
-                          width: "100%",
-                          height: "100%",
-                          borderRadius: 16,
-                          alignItems: "center",
-                          justifyContent: "center",
-                          borderWidth: item.key === "white" ? 1 : 0,
-                          borderColor: "rgba(148,163,184,0.45)",
+                          width: 12,
+                          height: 12,
+                          borderRadius: AppCorner.full,
+                          backgroundColor: item.color,
+                          borderColor: isSelected ? colorScheme.onPrimary : colorScheme.divider,
+                          borderWidth: isSelected ? 1.5 : StyleSheet.hairlineWidth,
                         }}
-                      >
-                        {active ? (
-                          <Ionicons name="checkmark" size={16} color={item.textDark} />
-                        ) : null}
-                      </LinearGradient>
-                    </View>
-                    <Text
-                      numberOfLines={1}
-                      className={`mt-1 text-[10px] ${
-                        active
-                          ? "font-bold text-slate-800 dark:text-white"
-                          : "text-slate-500 dark:text-slate-400"
-                      }`}
-                    >
-                      {item.label}
-                    </Text>
-                  </Pressable>
+                      />
+                    }
+                    selected={isSelected}
+                    accessibilityRole="radio"
+                    onPress={() => setAccent(item.key)}
+                  />
                 );
               })}
             </ScrollView>
@@ -1527,10 +1245,10 @@ export function CourseWidgetSettings() {
           {/* 最多显示课程数 */}
           <View className="mt-3.5">
             <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
+              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
                 最多显示课程
               </Text>
-              <Text className="text-[10.5px] text-slate-400 dark:text-slate-500">
+              <Text className="text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
                 {mode === "week"
                   ? "本周一览按卡片高度自动排布每日课程，点击单行直达对应课程"
                   : count > selectedShape.capacity
@@ -1538,51 +1256,14 @@ export function CourseWidgetSettings() {
                     : `最多显示 ${count} 门 · 点击单行可直达对应课程`}
               </Text>
             </View>
-            <View
-              style={{
-                marginTop: 8,
-                flexDirection: "row",
-                padding: 3,
-                borderRadius: 14,
-                backgroundColor: segBg,
-                gap: 3,
-              }}
-            >
-              {[1, 2, 3, 4, 5].map((n) => {
-                const active = count === n;
-                return (
-                  <Pressable
-                    key={n}
-                    onPress={() => {
-                      hapticTap();
-                      setCount(n);
-                    }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ selected: active }}
-                    accessibilityLabel={`${n} 门课`}
-                    style={{
-                      flex: 1,
-                      alignItems: "center",
-                      paddingVertical: 6.5,
-                      borderRadius: 11,
-                      backgroundColor: active ? segActiveBg : "transparent",
-                      borderWidth: active ? 1 : 0,
-                      borderColor: segActiveBorder,
-                    }}
-                  >
-                    <Text
-                      className={`text-[12px] font-bold ${
-                        active
-                          ? "text-sky-700 dark:text-sky-200"
-                          : "text-slate-600 dark:text-slate-300"
-                      }`}
-                    >
-                      {n}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <PrismSegmentedControl
+              style={{ marginTop: 8 }}
+              options={[1, 2, 3, 4, 5].map((n) => ({
+                key: n, label: String(n), accessibilityLabel: `${n} 门课`,
+              }))}
+              value={count}
+              onChange={setCount}
+            />
           </View>
 
           {/* 反馈提示条 */}
@@ -1597,12 +1278,7 @@ export function CourseWidgetSettings() {
                 borderRadius: 14,
                 paddingHorizontal: 12,
                 paddingVertical: 9,
-                backgroundColor:
-                  message.tone === "success"
-                    ? "rgba(16,185,129,0.14)"
-                    : message.tone === "warn"
-                      ? "rgba(245,158,11,0.14)"
-                      : "rgba(56,189,248,0.14)",
+                backgroundColor: segBg,
               }}
             >
               <Ionicons
@@ -1614,16 +1290,10 @@ export function CourseWidgetSettings() {
                       : "information-circle"
                 }
                 size={16}
-                color={
-                  message.tone === "success"
-                    ? "#10B981"
-                    : message.tone === "warn"
-                      ? "#F59E0B"
-                      : "#38BDF8"
-                }
+                color={messageColor}
               />
               <Text
-                className="flex-1 text-[11.5px] leading-4 text-slate-700 dark:text-slate-200"
+                className="flex-1 text-[11.5px] leading-4" style={{ color: colorScheme.onSurface }}
               >
                 {message.text}
               </Text>
@@ -1632,47 +1302,14 @@ export function CourseWidgetSettings() {
 
           {/* 主操作按钮 */}
           {Platform.OS === "android" && courseWidgetsAvailable ? (
-            <Pressable
-              disabled={busy}
-              onPress={() => {
-                void handleAdd();
-              }}
-              accessibilityRole="button"
-              style={{
-                marginTop: 14,
-                borderRadius: 16,
-                overflow: "hidden",
-                opacity: busy ? 0.72 : 1,
-              }}
-            >
-              <LinearGradient
-                colors={
-                  systemDark
-                    ? ["#0284C7", "#2563EB"]
-                    : ["#0EA5E9", "#2563EB"]
-                }
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0.8 }}
-                style={{
-                  flexDirection: "row",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 8,
-                  paddingVertical: 12.5,
-                }}
-              >
-                {busy ? (
-                  <ActivityIndicator size="small" color="#FFFFFF" />
-                ) : (
-                  <Ionicons name="add-circle-outline" size={18} color="#FFFFFF" />
-                )}
-                <Text style={{ fontSize: 13.5, fontWeight: "700", color: "#FFFFFF" }}>
-                  {busy
-                    ? "正在请求添加到桌面…"
-                    : `一键添加「${selectedShape.label} ${selectedShape.size}」到桌面`}
-                </Text>
-              </LinearGradient>
-            </Pressable>
+            <PrismButton
+              label={`添加「${selectedShape.label} ${selectedShape.size}」到桌面`}
+              icon="add-circle-outline"
+              loading={busy}
+              fullWidth
+              style={{ marginTop: 14 }}
+              onPress={() => { void handleAdd(); }}
+            />
           ) : (
             <View
               style={{
@@ -1683,190 +1320,15 @@ export function CourseWidgetSettings() {
                 backgroundColor: segBg,
               }}
             >
-              <Text className="text-[11.5px] leading-4 text-slate-500 dark:text-slate-400">
+              <Text className="text-[11.5px] leading-4" style={{ color: colorScheme.onSurfaceVariant }}>
                 {Platform.OS === "android"
                   ? "请安装包含原生组件的完整新版 APK 以添加桌面小组件；Expo Go 仅支持样式预览。"
                   : "桌面课表小组件目前支持 Android，上方可实时预览全部尺寸与配色。"}
               </Text>
             </View>
           )}
-
-          {/* 可展开：澎湃 OS 桌面与负一屏添加指引 */}
-          <View
-            style={{
-              marginTop: 12,
-              borderRadius: 16,
-              backgroundColor: segBg,
-              borderWidth: 1,
-              borderColor: systemDark ? "rgba(255,255,255,0.06)" : "rgba(15,23,42,0.06)",
-              overflow: "hidden",
-            }}
-          >
-            <Pressable
-              onPress={() => {
-                hapticTap();
-                setGuideOpen((prev) => !prev);
-              }}
-              accessibilityRole="button"
-              accessibilityState={{ expanded: guideOpen }}
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                justifyContent: "space-between",
-                paddingHorizontal: 12,
-                paddingVertical: 10.5,
-              }}
-            >
-              <View className="flex-1 flex-row items-center gap-2">
-                <Ionicons
-                  name="compass-outline"
-                  size={15}
-                  color={systemDark ? "#7DD3FC" : "#0284C7"}
-                />
-                <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-                  {status?.isHyperOs
-                    ? `澎湃 OS${status.hyperOsVersion ? ` (${status.hyperOsVersion})` : ""} 桌面与负一屏添加指引`
-                    : "桌面长按 & 澎湃 OS 负一屏添加指引"}
-                </Text>
-              </View>
-              <Ionicons
-                name={guideOpen ? "chevron-up" : "chevron-down"}
-                size={15}
-                color={systemDark ? "#94A3B8" : "#64748B"}
-              />
-            </Pressable>
-
-            {guideOpen ? (
-              <View
-                style={{
-                  paddingHorizontal: 12,
-                  paddingBottom: 12,
-                  paddingTop: 2,
-                  gap: 9,
-                }}
-              >
-                {[
-                  {
-                    step: "1",
-                    title: "桌面直接添加（与其它第三方应用一致）",
-                    body: "在桌面双指捏合或长按空白处 → 点击「添加小部件」→ 点击顶部搜索或下滑至底部「安卓小部件」→ 找到 Dark Study，即可预览并拖拽 2×2 / 4×2 / 4×4 卡片。",
-                  },
-                  {
-                    step: "2",
-                    title: "添加到澎湃 OS 负一屏（智能助理）",
-                    body: "在负一屏点右上角「+」→ 搜索或进入「安卓小部件」查找 Dark Study；也可先放到桌面，再长按拖入负一屏。注：未上架小米应用商店的独立安装包不会出现在负一屏官方首屏推荐池，属系统分发机制限制。",
-                  },
-                  {
-                    step: "3",
-                    title: "更新后找不到或自动刷新受限",
-                    body: "覆盖安装新版后若桌面缓存尚未刷新，请重启手机或卸载重装一次；如一键添加无弹窗或卡片不随时间刷新，请打开权限设置允许「桌面快捷方式」并将省电策略设为「无限制」。",
-                  },
-                ].map((item) => (
-                  <View key={item.step} className="flex-row items-start gap-2.5">
-                    <View
-                      style={{
-                        width: 18,
-                        height: 18,
-                        borderRadius: 9,
-                        marginTop: 1,
-                        alignItems: "center",
-                        justifyContent: "center",
-                        backgroundColor: systemDark
-                          ? "rgba(56,189,248,0.22)"
-                          : "rgba(14,165,233,0.16)",
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 10,
-                          fontWeight: "800",
-                          color: systemDark ? "#7DD3FC" : "#0284C7",
-                        }}
-                      >
-                        {item.step}
-                      </Text>
-                    </View>
-                    <View className="flex-1">
-                      <Text className="text-[11.5px] font-bold text-slate-700 dark:text-slate-200">
-                        {item.title}
-                      </Text>
-                      <Text className="mt-0.5 text-[10.5px] leading-4 text-slate-500 dark:text-slate-400">
-                        {item.body}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
-
-                {Platform.OS === "android" ? (
-                  <View className="mt-1 flex-row gap-2">
-                    <Pressable
-                      onPress={() => {
-                        hapticTap();
-                        void refreshStatus().then((val) => {
-                          if (val) {
-                            setMessage({
-                              tone: val.registered === 3 ? "success" : "warn",
-                              text: `检测完成：系统已识别 ${val.registered}/3 种组件，当前已添加 ${val.installed} 个。`,
-                            });
-                          }
-                        });
-                      }}
-                      accessibilityRole="button"
-                      style={{
-                        flex: 1,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        gap: 5,
-                        borderRadius: 11,
-                        paddingVertical: 8,
-                        backgroundColor: systemDark
-                          ? "rgba(255,255,255,0.08)"
-                          : "rgba(255,255,255,0.85)",
-                      }}
-                    >
-                      <Ionicons
-                        name="refresh-outline"
-                        size={13}
-                        color={systemDark ? "#E2E8F0" : "#334155"}
-                      />
-                      <Text className="text-[11.5px] font-semibold text-slate-700 dark:text-slate-200">
-                        重新检测状态
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={handleOpenPermissions}
-                      accessibilityRole="button"
-                      style={{
-                        flex: 1,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        gap: 5,
-                        borderRadius: 11,
-                        paddingVertical: 8,
-                        backgroundColor: systemDark
-                          ? "rgba(56,189,248,0.20)"
-                          : "rgba(14,165,233,0.14)",
-                      }}
-                    >
-                      <Ionicons
-                        name="shield-checkmark-outline"
-                        size={13}
-                        color={systemDark ? "#7DD3FC" : "#0284C7"}
-                      />
-                      <Text className="text-[11.5px] font-semibold text-sky-700 dark:text-sky-200">
-                        打开权限设置
-                      </Text>
-                    </Pressable>
-                  </View>
-                ) : null}
-              </View>
-            ) : null}
-          </View>
         </View>
-      </GlassContainer>
+      </PrismListGroup>
     </View>
   );
 }

@@ -170,7 +170,7 @@ import {
 } from "@/utils/nightSkyData";
 import {
   getAttendanceRiskCourses,
-  getTodayFocusMinutes,
+  getTodayFocusSummary,
 } from "@/utils/studyProgress";
 
 export interface UseFarmPersistenceOptions {
@@ -432,7 +432,8 @@ export function useFarmPersistence({
     season,
   };
 
-  const todayFocusMinutes = getTodayFocusMinutes(studyFocusLogs, now);
+  const todayFocusSummary = getTodayFocusSummary(studyFocusLogs, now);
+  const todayFocusMinutes = todayFocusSummary.minutes;
   const attendanceDangerCourses = getAttendanceRiskCourses(
     activeSchedule,
     studyAttendanceByCourse,
@@ -445,6 +446,7 @@ export function useFarmPersistence({
     town.studyLinkEnabled !== false,
     {
       todayFocusMinutes,
+      todayFocusCoins: todayFocusSummary.coins,
       attendanceDangerCourses,
       pendingRewardCount: pendingStudyRewardCount,
     },
@@ -2285,6 +2287,7 @@ export function useFarmPersistence({
     dryPlots,
     farmNeeds,
     studyContext,
+    todayFocusSummary,
     dailyWishes,
     focusStats,
     postcards,

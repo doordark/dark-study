@@ -20,8 +20,10 @@ import Animated, {
 import { AmbientCraftModal } from "@/components/AmbientCraft";
 import { GlassContainer } from "@/components/GlassContainer";
 import { PrismCard } from "@/components/prism";
+import { PrismLiquidGlass, resolvePrismCardFallbackStyle, usePrismGlassMode } from "@/components/prism/PrismLiquidGlass";
 import { coursePalette } from "@/constants/palette";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
+import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { playSfx } from "@/services/soundEffects";
 import { useSettings } from "@/store/useSettings";
 import { getColorTone, hctToHex, hexToHct, rgba } from "@/theme/hct";
@@ -33,7 +35,7 @@ import {
 import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { Course, Period } from "@/types";
 import { thumpHaptic } from "@/utils/haptics";
-import { renderQuality } from "@/utils/renderQuality";
+import { appRenderQuality } from "@/utils/renderQuality";
 import { formatWeeksCompact, getCourseTime } from "@/utils/time";
 
 export interface CourseCardProps {
@@ -51,6 +53,8 @@ export interface CourseCardProps {
   conflictWith?: string[];
   /** 本卡片在列表中的序号，用于交错弹入 */
   index?: number;
+  skipEntering?: boolean;
+  refreshToken?: number;
   /** 关联到该课程的未完成作业/考试数量（缺省或 0 时不显示） */
   taskBadgeCount?: number;
   onPress?: (course: Course) => void;
@@ -62,7 +66,7 @@ const PRESS_SPRING = { damping: 18, stiffness: 220, mass: 0.65 };
 
 function resolveSolidCourseFill(hex: string): string {
   const tone = getColorTone(hex);
-  if (tone <= 56) return hex;
+  if (tone <= 46) return hex;
   const hct = hexToHct(hex);
   return hctToHex(hct.hue, hct.chroma, 46);
 }
@@ -76,16 +80,23 @@ export const CourseCard = React.memo(function CourseCard({
   conflict = false,
   conflictWith,
   index = 0,
+  skipEntering = false,
+  refreshToken,
   taskBadgeCount,
   onPress,
   onLongPress,
 }: CourseCardProps) {
   const palette = coursePalette[course.color] ?? coursePalette.sky;
-  const { isDark, colorScheme } = usePrismTheme();
+  const { isDark, colorScheme, liquidGlassMode } = usePrismTheme();
   const material = useSettings((s) => s.material);
-  const translucent = material === "glass" || material === "clear";
-  const useGlassSurface = material !== "flat";
-  const quality = useSettings((s) => s.renderQuality);
+  const prismMode = usePrismGlassMode(liquidGlassMode === "ultra" ? "ultra" : "standard");
+  const prismGlass = material === "prism" && prismMode !== "none";
+  const ultraPrism = prismGlass && prismMode === "ultra";
+  const reduceTransparency = useReducedTransparency();
+  const translucent = prismGlass || (!reduceTransparency && (
+    material === "frosted" || (material === "glass" && appRenderQuality(liquidGlassMode).blur)
+  ));
+  const useGlassSurface = material === "glass" || material === "frosted";
   const reducedMotion = useReducedMotion();
   const animActive = useAnimationActive(active);
   const solidActive = active && !translucent;
@@ -165,7 +176,7 @@ export const CourseCard = React.memo(function CourseCard({
     active &&
     animActive &&
     !reducedMotion &&
-    renderQuality(quality).idleAnimation;
+    appRenderQuality(liquidGlassMode).idleAnimation;
   useEffect(() => {
     if (allowPulse) {
       glow.value = 0.32;
@@ -203,7 +214,8 @@ export const CourseCard = React.memo(function CourseCard({
       ? "已结束"
       : countdownLabel || "";
 
-  const entering = reducedMotion
+  const containsGlass = liquidGlassMode !== "none" || material !== "flat";
+  const entering = reducedMotion || containsGlass || skipEntering
     ? undefined
     : FadeInDown.delay(Math.min(index, 6) * 42)
         .duration(240)
@@ -212,7 +224,7 @@ export const CourseCard = React.memo(function CourseCard({
   const blockSurface = resolveSurfaceColor(colorScheme, "block");
   const primaryTextColor = solidActive ? "#FFFFFF" : colorScheme.onSurface;
   const secondaryTextColor = solidActive
-    ? "rgba(255,255,255,0.86)"
+    ? "rgba(255,255,255,0.95)"
     : colorScheme.onSurfaceVariant;
 
   const cardInner = (
@@ -221,8 +233,8 @@ export const CourseCard = React.memo(function CourseCard({
         <LinearGradient
           pointerEvents="none"
           colors={[
-            `${palette.solid}${active ? "22" : "0A"}`,
-            `${palette.solid}00`,
+            rgba(palette.solid, active ? (isDark ? 0.20 : 0.14) : 0.04),
+            rgba(palette.solid, active ? (isDark ? 0.04 : 0.02) : 0),
           ]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 0.85 }}
@@ -265,7 +277,11 @@ export const CourseCard = React.memo(function CourseCard({
                 styles.statusPill,
                 active
                   ? translucent
-                    ? styles.statusPillGlassActive
+                    ? {
+                        backgroundColor: rgba(palette.solid, isDark ? 0.20 : 0.12),
+                        borderWidth: 1,
+                        borderColor: rgba(palette.solid, isDark ? 0.38 : 0.22),
+                      }
                     : {
                         backgroundColor: "rgba(255,255,255,0.2)",
                         borderWidth: 1,
@@ -306,7 +322,7 @@ export const CourseCard = React.memo(function CourseCard({
                     color: solidActive
                       ? "#FFFFFF"
                       : active
-                        ? "#0F172A"
+                        ? colorScheme.onSurface
                         : dimmed
                           ? colorScheme.onSurfaceVariant
                           : colorScheme.primary,
@@ -512,30 +528,35 @@ export const CourseCard = React.memo(function CourseCard({
   );
 
   return (
-    /* 入场动画、按压缩放与完成弱化透明度分层，避免 FadeInDown 覆写 opacity 或 transform */
+    /* 玻璃卡片通过文字和色条弱化已结束课程，避免整卡透明合成。 */
     <Animated.View entering={entering}>
-      <View style={dimmed ? { opacity: 0.72 } : undefined}>
+      <View style={dimmed && !containsGlass ? { opacity: 0.72 } : undefined}>
         <Animated.View style={pressStyle}>
           <GestureDetector gesture={gesture}>
             <View>
-              {useGlassSurface ? (
+              {prismGlass ? (
+                <View style={[
+                  styles.prismMaterial,
+                  !ultraPrism && resolvePrismCardFallbackStyle(colorScheme, "standard"),
+                ]}>
+                  {ultraPrism ? (
+                    <PrismLiquidGlass preset="card" mode="ultra" radius={AppCorner.xl}
+                      pointerEvents="none" refreshToken={refreshToken} style={StyleSheet.absoluteFill} />
+                  ) : null}
+                  <SurfaceScope level="card">{cardInner}</SurfaceScope>
+                </View>
+              ) : useGlassSurface && !solidActive ? (
                 <GlassContainer
                   material={material}
                   radius={AppCorner.xl}
-                  borderOpacity={active ? (translucent ? 0.28 : 0) : 0.2}
-                  style={
-                    solidActive
-                      ? {
-                          backgroundColor: solidFill,
-                          borderColor: "transparent",
-                        }
-                      : undefined
-                  }
+                  borderOpacity={active ? 0.28 : 0.2}
+                  refreshToken={refreshToken}
                 >
                   <SurfaceScope level="card">{cardInner}</SurfaceScope>
                 </GlassContainer>
               ) : (
                 <PrismCard
+                  glass={false}
                   radius={AppCorner.xl}
                   fill={solidActive ? solidFill : undefined}
                 >
@@ -573,40 +594,39 @@ export const EmptySlotCard = React.memo(function EmptySlotCard({
   label: string;
 }) {
   const { colorScheme } = usePrismTheme();
-  const material = useSettings((s) => s.material);
+  const useGlass = usePrismGlassMode() !== "none";
   const labelSize = useScaledFont(11.5);
   const [ambientOpen, setAmbientOpen] = useState(false);
 
-  const flatMode = material === "flat";
-
   return (
     <>
-      <Pressable
-        delayLongPress={720}
-        onLongPress={() => {
-          thumpHaptic();
-          playSfx("owl_hoot", { volume: 0.52 });
-          setAmbientOpen(true);
-        }}
-        style={[
-          styles.emptySlot,
-          {
-            borderColor: rgba(colorScheme.outlineVariant, 0.6),
-            backgroundColor: flatMode
-              ? resolveSurfaceColor(colorScheme, "card")
-              : rgba(colorScheme.surfaceBright, 0.25),
-          },
-        ]}
+      <PrismCard
+        radius={22}
+        style={
+          useGlass
+            ? undefined
+            : [styles.emptySlotOutline, { borderColor: rgba(colorScheme.outlineVariant, 0.6) }]
+        }
       >
-        <Text
-          style={[
-            styles.emptySlotText,
-            { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
-          ]}
+        <Pressable
+          delayLongPress={720}
+          onLongPress={() => {
+            thumpHaptic();
+            playSfx("owl_hoot", { volume: 0.52 });
+            setAmbientOpen(true);
+          }}
+          style={styles.emptySlot}
         >
-          {label}
-        </Text>
-      </Pressable>
+          <Text
+            style={[
+              styles.emptySlotText,
+              { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+            ]}
+          >
+            {label}
+          </Text>
+        </Pressable>
+      </PrismCard>
       {ambientOpen ? (
         <AmbientCraftModal
           visible
@@ -619,6 +639,7 @@ export const EmptySlotCard = React.memo(function EmptySlotCard({
 });
 
 const styles = StyleSheet.create({
+  prismMaterial: { borderRadius: AppCorner.xl, borderCurve: "continuous", overflow: "hidden" },
   accentBar: {
     position: "absolute",
     left: 6,
@@ -651,11 +672,6 @@ const styles = StyleSheet.create({
     borderRadius: AppCorner.full,
     paddingHorizontal: 10,
     paddingVertical: 3,
-  },
-  statusPillGlassActive: {
-    backgroundColor: "rgba(255,255,255,0.88)",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.95)",
   },
   statusDot: {
     width: 6,
@@ -768,12 +784,12 @@ const styles = StyleSheet.create({
   emptySlot: {
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: 22,
-    borderCurve: "continuous",
-    borderWidth: 1,
-    borderStyle: "dashed",
     paddingHorizontal: 14,
     paddingVertical: 16,
+  },
+  emptySlotOutline: {
+    borderWidth: 1,
+    borderStyle: "dashed",
   },
   emptySlotText: {
     fontWeight: "500",

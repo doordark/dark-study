@@ -2,7 +2,7 @@ import * as Notifications from "expo-notifications";
 import { Platform } from "react-native";
 
 import type { Schedule } from "@/types";
-import { addDays, mondayOf, parseIsoDate, toIsoDate } from "@/utils/time";
+import { addDays, getDateInfo, mondayOf, parseIsoDate, toIsoDate } from "@/utils/time";
 
 export const LIVE_CLASS_CHANNEL_ID = "course-live-status";
 export const LIVE_CLASS_NOTIFICATION_ID = "dark-study-live-class";
@@ -71,13 +71,20 @@ export function buildLiveClassBanner(
     ? Math.max(1, Math.min(120, Math.round(preMinutes)))
     : 15;
   const leadMs = leadMinutes * 60_000;
+  const deadline = new Date(nowMs + leadMs);
+  const relevantDays = [getDateInfo(schedule.startDate, now)];
+  if (toIsoDate(now) !== toIsoDate(deadline)) {
+    relevantDays.push(getDateInfo(schedule.startDate, deadline));
+  }
 
   const candidates: CourseOccurrence[] = [];
   for (const course of schedule.courses) {
+    const dateInfo = relevantDays.find(({ weekday }) => course.weekday === weekday);
     if (
-      !Number.isInteger(course.weekday) ||
-      course.weekday < 1 ||
-      course.weekday > 7
+      !dateInfo ||
+      dateInfo.weekIndex < 1 ||
+      dateInfo.weekIndex > schedule.totalWeeks ||
+      !course.weeks.includes(dateInfo.weekIndex)
     ) {
       continue;
     }
@@ -87,33 +94,23 @@ export function buildLiveClassBanner(
     const to = parseClockMinutes(course.endTime?.trim() || last?.endTime?.trim());
     if (from === null || to === null || to <= from) continue;
 
-    for (const week of new Set(course.weeks)) {
-      if (!Number.isInteger(week) || week < 1 || week > schedule.totalWeeks) {
-        continue;
-      }
-      const day = addDays(monday, (week - 1) * 7 + course.weekday - 1);
-      const iso = toIsoDate(day);
-      if (iso < schedule.startDate || iso > schedule.endDate) continue;
+    const week = dateInfo.weekIndex;
+    const day = addDays(monday, (week - 1) * 7 + course.weekday - 1);
+    const iso = toIsoDate(day);
+    if (iso < schedule.startDate || iso > schedule.endDate) continue;
 
-      const start = new Date(day);
-      const end = new Date(day);
-      start.setHours(Math.floor(from / 60), from % 60, 0, 0);
-      end.setHours(Math.floor(to / 60), to % 60, 0, 0);
-      const startMs = start.getTime();
-      const endMs = end.getTime();
+    const startMs = new Date(day).setHours(Math.floor(from / 60), from % 60, 0, 0);
+    const endMs = day.setHours(Math.floor(to / 60), to % 60, 0, 0);
+    if (endMs <= nowMs || startMs > nowMs + leadMs) continue;
 
-      if (endMs <= nowMs) continue;
-      if (startMs > nowMs + leadMs) continue;
-
-      candidates.push({
-        courseId: course.id,
-        week,
-        name: course.name,
-        classroom: (course.classroom ?? "").trim(),
-        start: startMs,
-        end: endMs,
-      });
-    }
+    candidates.push({
+      courseId: course.id,
+      week,
+      name: course.name,
+      classroom: (course.classroom ?? "").trim(),
+      start: startMs,
+      end: endMs,
+    });
   }
 
   if (candidates.length === 0) return idleBanner();

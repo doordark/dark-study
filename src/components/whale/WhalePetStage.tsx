@@ -1,6 +1,6 @@
 import { createRequestSession, type RequestTicket } from "@/utils/requestSession";
 import { foregroundStore } from "@/utils/foreground";
-import { Ionicons } from "@expo/vector-icons";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -72,6 +72,7 @@ import {
   pickPersonaLine,
 } from "@/utils/whaleBehavior";
 import { renderPersonaText } from "@/utils/whalePersona";
+import { applyWhaleThemePatch } from "@/utils/whaleThemeControl";
 
 import { WhalePetPopover } from "./WhalePetPopover";
 import {
@@ -128,10 +129,9 @@ export function WhalePetStage() {
   const refreshDesktop = useDesktopPet((s) => s.refresh);
   const apiKey = useSettings((s) => s.apiKey);
   const setWhalePhrase = useSettings((s) => s.setWhalePhrase);
-  const setBackgroundTint = useSettings((s) => s.setBackgroundTint);
-  const setBackgroundEffect = useSettings((s) => s.setBackgroundEffect);
+  const applyGradientBackground = useSettings((s) => s.applyGradientBackground);
   const backgroundTint = useSettings((s) => s.backgroundTint);
-  const hasWallpaper = useSettings((s) => !!s.backgroundImage);
+  const hasWallpaper = useSettings((s) => s.backgroundMode === "image" && !!s.backgroundImage);
   const hydrateVoice = useWhaleVoice((s) => s.hydrate);
   const schedule = useActiveSchedule();
   const schedules = useStore((s) => s.schedules);
@@ -1320,12 +1320,17 @@ export function WhalePetStage() {
         const line = `（尾巴晃了晃）记住啦：以后喊「${phrase}」，我就游出来。`;
         setChatMsgs((prev) => [...prev, petMsg("assistant", line)].slice(-200));
         showBubble(line, 2600);
+      } else if (action.type === "set_theme") {
+        const changes = applyWhaleThemePatch(action.patch);
+        if (changes.length > 0) {
+          const line = `（唰地一下调好啦：${changes.join("、")}）{{user}}看看，喜不喜欢？`;
+          setChatMsgs((prev) => [...prev, petMsg("assistant", line)].slice(-200));
+          showBubble(line, 2800);
+        }
       } else if (action.type === "set_background") {
         const tint = resolveTint(action.tint);
-        setBackgroundTint(tint);
-        if (action.effect === "aurora" || action.effect === "plain") {
-          setBackgroundEffect(action.effect);
-        }
+        const effect = action.effect === "aurora" || action.effect === "plain" ? action.effect : undefined;
+        applyGradientBackground(tint, effect);
         const line = `（把背景调成了「${BACKGROUND_PRESETS[tint].label}」）{{user}}看看，喜不喜欢？`;
         setChatMsgs((prev) => [...prev, petMsg("assistant", line)].slice(-200));
         showBubble(line, 2600);

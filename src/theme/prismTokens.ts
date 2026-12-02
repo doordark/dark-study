@@ -12,6 +12,7 @@ export const DEFAULT_PRIMARY_COLORS = [
   "#FF8D28",
   "#FFCC00",
   "#34C759",
+  "#00C7BE",
   "#8E8E93",
 ] as const;
 
@@ -47,7 +48,11 @@ export const PrismSpacing = {
 
 export type SurfaceLevel = "page" | "card" | "block" | "inset";
 export type LiquidGlassMode = "none" | "standard" | "ultra";
-export type TabAnimationMode = "slide" | "fade" | "none";
+export type TabAnimationMode = "slide" | "fade";
+
+export function resolveTabAnimation(value: unknown): TabAnimationMode {
+  return value === "slide" ? "slide" : "fade";
+}
 
 export function nextSurfaceLevel(level: SurfaceLevel): SurfaceLevel {
   switch (level) {

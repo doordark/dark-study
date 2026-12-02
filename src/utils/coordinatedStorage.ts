@@ -28,10 +28,7 @@ function enqueue(key: string, operation: Operation): Promise<void> {
   const writer = writerFor(key);
   writer.schedule(operation);
   // Coalesce synchronous updates and updates arriving during an active write.
-  const saved = Promise.resolve().then(() => writer.flush());
-  // Zustand actions do not await persistence; expose errors without unhandled rejections.
-  void saved.catch(() => {});
-  return saved;
+  return writer.flush();
 }
 export const setStoredJSON = (key: string, value: unknown) => enqueue(key, { type: 'json', value });
 export const setStoredText = (key: string, value: string) => enqueue(key, { type: 'text', value });

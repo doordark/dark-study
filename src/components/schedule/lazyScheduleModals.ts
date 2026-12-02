@@ -2,8 +2,13 @@ import React, { type ComponentType } from "react";
 
 function lazyNamed<TProps extends object>(
   loader: () => Promise<ComponentType<TProps>>,
-): React.LazyExoticComponent<ComponentType<TProps>> {
-  return React.lazy(async () => ({ default: await loader() }));
+) {
+  let pending: Promise<{ default: ComponentType<TProps> }> | undefined;
+  const preload = () => pending ??= loader().then((component) => ({ default: component })).catch((error) => {
+    pending = undefined;
+    throw error;
+  });
+  return Object.assign(React.lazy(preload), { preload });
 }
 
 export const LazyCourseEditorPanel = lazyNamed(() =>

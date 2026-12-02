@@ -1,5 +1,6 @@
+import { rgba } from "@/theme/hct";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router, usePathname } from "expo-router";
+import { usePathname, useRouter } from "expo-router";
 import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
@@ -23,21 +24,19 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WhaleAvatar } from "@/components/WhaleAvatar";
 import { reportWhaleDockOrigin } from "@/components/WhaleSummonFX";
 import { PrismLiquidGlass, getDockBottomClearance } from "@/components/prism";
+import { useMainTabChromeVisible } from "@/hooks/useMainTabChrome";
 import { useAssistantUi, type OrbEdge } from "@/store/useAssistantUi";
 import { useDesktopPet } from "@/store/useDesktopPet";
 import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePet } from "@/store/useWhalePet";
-import { rgba } from "@/theme/hct";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
-import { AppCorner, PrismShadows } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
 import { tapHaptic } from "@/utils/haptics";
 
 const ORB_SIZE = 54;
 const EDGE_MARGIN = 14;
 const SNAP_SPRING = { damping: 22, stiffness: 280, mass: 0.85 } as const;
 const PRESS_SPRING = { damping: 18, stiffness: 320, mass: 0.7 } as const;
-
-const MAIN_TAB_PATHS = new Set(["/", "/grades", "/more", "/settings"]);
 
 function clamp(value: number, min: number, max: number): number {
   "worklet";
@@ -50,11 +49,13 @@ function clamp(value: number, min: number, max: number): number {
  * - 当应用内桌宠（WhalePet）可见时自动让位隐藏，由桌宠直接接管助手入口。
  */
 export function AssistantFloatingOrb() {
+  const router = useRouter();
   const pathname = usePathname();
+  const showChrome = useMainTabChromeVisible();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
-  const { brightness, isDark, colorScheme, floatingNavBar } = usePrismTheme();
+  const { colorScheme, floatingNavBar, isDark, liquidGlassMode } = usePrismTheme();
 
   const whaleActive = useWhaleMemory((s) => s.active);
   const petVisible = useWhalePet((s) => s.visible);
@@ -248,7 +249,7 @@ export function AssistantFloatingOrb() {
     setLaunchOrigin({ x: fallbackX, y: fallbackY, size: ORB_SIZE, seq: Date.now() });
     reportWhaleDockOrigin({ x: fallbackX, y: fallbackY });
     router.push("/assistant");
-  }, [isDraggingSV, orbX, orbY, setLaunchOrigin]);
+  }, [isDraggingSV, orbX, orbY, router, setLaunchOrigin]);
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [
@@ -260,7 +261,7 @@ export function AssistantFloatingOrb() {
 
   // 桌宠可见/激活时严格让位隐藏；非主 Tab 页或键盘弹起时隐藏
   const whalePetTakingOver = petVisible && !desktopPetVisible;
-  if (!MAIN_TAB_PATHS.has(pathname) || whalePetTakingOver || keyboardVisible) {
+  if (!showChrome || whalePetTakingOver || keyboardVisible) {
     return null;
   }
 
@@ -268,8 +269,27 @@ export function AssistantFloatingOrb() {
     <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <GestureDetector gesture={panGesture}>
         <Animated.View
-          style={[styles.orbWrap, PrismShadows.dock(brightness), animStyle]}
+          style={[styles.orbWrap, animStyle]}
         >
+          <PrismLiquidGlass
+            pointerEvents="none"
+            preset="pill"
+            radius={AppCorner.full}
+            shadow="dock"
+            style={StyleSheet.absoluteFill}
+          />
+          {whaleActive && liquidGlassMode !== "none" ? (
+            <View pointerEvents="none" style={[
+              StyleSheet.absoluteFill,
+              { borderRadius: AppCorner.full, borderWidth: 1,
+                borderColor: rgba("#FFFFFF", isDark ? 0.22 : 0.86),
+                boxShadow: [{
+                  inset: true, offsetX: 0, offsetY: 0, blurRadius: 4,
+                  color: rgba(colorScheme.primary, isDark ? 0.14 : 0.08),
+                }],
+              },
+            ]} />
+          ) : null}
           <View ref={orbRef} collapsable={false} style={StyleSheet.absoluteFill}>
             <Pressable
               onPress={handlePress}
@@ -285,27 +305,13 @@ export function AssistantFloatingOrb() {
               }}
               accessibilityRole="button"
               accessibilityLabel={whaleActive ? "打开大肥鱼助手" : "打开课程表助手"}
-              style={[
-                styles.orbBtn,
-                {
-                  borderColor: rgba(
-                    colorScheme.primary,
-                    isDark ? 0.42 : 0.34,
-                  ),
-                },
-              ]}
+              style={styles.orbBtn}
             >
-              <PrismLiquidGlass
-                preset="regular"
-                radius={AppCorner.full}
-                tintColor={rgba(colorScheme.primary, isDark ? 0.24 : 0.16)}
-                style={StyleSheet.absoluteFill}
-              />
               {whaleActive ? (
-                <WhaleAvatar size={38} variant="dock" />
+                <WhaleAvatar size={48} variant="orb" active={pathname === "/"} />
               ) : (
                 <Ionicons
-                  name="sparkles"
+                  name="chatbubble-ellipses-outline"
                   size={23}
                   color={colorScheme.primary}
                 />
@@ -332,8 +338,6 @@ const styles = StyleSheet.create({
     width: ORB_SIZE,
     height: ORB_SIZE,
     borderRadius: AppCorner.full,
-    borderWidth: 1,
-    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
   },

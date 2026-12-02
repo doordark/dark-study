@@ -8,6 +8,7 @@ const checks = [
   'check-app-performance',
   'check-app-backup',
   'check-liquid-glass',
+  'check-theme-background-and-sheets',
   'check-farm-rendering',
   'check-farm-chat',
   'check-life-chat-client',

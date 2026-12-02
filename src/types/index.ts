@@ -40,6 +40,13 @@ export interface Period {
   endTime: string;
 }
 
+/** 命名作息时间表方案 */
+export interface PeriodPreset {
+  id: string;
+  name: string;
+  periods: Period[];
+}
+
 /** 学期类型：上学期（秋季）/ 下学期（春季）/ 短学期（小学期） */
 export type SemesterKind = "fall" | "spring" | "summer";
 
@@ -56,6 +63,8 @@ export interface Schedule {
   endDate: string;
   /** 学期总周数：由开学/放假日期推导 */
   totalWeeks: number;
+  /** 绑定的作息方案 id（可选） */
+  periodPresetId?: string;
   periods: Period[];
   courses: Course[];
 }
@@ -63,13 +72,37 @@ export interface Schedule {
 /** 分数录入方式：百分制数字 / 字母等级 / 文字等级 */
 export type GradeScoreType = "numeric" | "letter" | "text";
 
-/** 绩点换算制式 */
-export type GpaScaleId =
+/** 内置绩点换算制式 */
+export type BuiltinGpaScaleId =
   | "five"
   | "four_std"
   | "four_pku"
   | "four_three"
   | "four_linear";
+
+/** 绩点换算制式（含自定义） */
+export type GpaScaleId = BuiltinGpaScaleId | "custom";
+
+/** 自定义分段绩点条目（按最低分数降序匹配） */
+export interface CustomGpaSegment {
+  minScore: number;
+  gpa: number;
+}
+
+/** 自定义绩点制式配置 */
+export interface CustomGpaScaleConfig {
+  mode: "linear" | "segments";
+  /** 满绩上限（linear 模式使用；segments 模式取分段最高绩点或此值） */
+  maxGpa: number;
+  /** 线性公式：及格起算分（默认 60） */
+  passScore: number;
+  /** 线性公式：起算绩点（默认 1.0） */
+  baseGpa: number;
+  /** 线性公式：每高 1 分增量（默认 0.1） */
+  stepPerPoint: number;
+  /** 分段对照表 */
+  segments: CustomGpaSegment[];
+}
 
 /** 学年分组（可自由命名，如「大一」「2024-2025学年」），内部再分上 / 下 / 短学期 */
 export interface GradeYear {
@@ -119,6 +152,10 @@ export interface GradeRule {
   excludedCourseIds: string[];
   /** 重修计分策略（未设置时默认 "all"，保持与存量规则兼容） */
   retakePolicy?: GradeRetakePolicy;
+  /** 规则绑定的绩点制式（未设置时回退到全局设置） */
+  gpaScale?: GpaScaleId;
+  /** 自定义绩点制式详情（当 gpaScale === "custom" 时生效） */
+  customGpaScale?: CustomGpaScaleConfig;
 }
 
 /** 联网检索来源 */
@@ -127,10 +164,30 @@ export interface ChatSource {
   url: string;
 }
 
+/** 新版外观与主题补丁（大肥鱼「调整主题与背景」技能全量控制） */
+export interface WhaleThemePatch {
+  appearance?: "system" | "light" | "dark";
+  primaryColor?: string;
+  resetThemeColors?: boolean;
+  backgroundMode?: "gradient" | "solid" | "image";
+  colorStyle?: "vivid" | "tinted" | "soft" | "monochrome";
+  backgroundTint?: "sky" | "rose" | "mint" | "amber" | "violet" | "noir";
+  backgroundEffect?: "aurora" | "plain";
+  backgroundDim?: number;
+  clearBackgroundImage?: boolean;
+  material?: "flat" | "prism" | "frosted" | "glass";
+  liquidGlassMode?: "none" | "standard" | "ultra";
+  floatingNavBar?: boolean;
+  tabAnimation?: "slide" | "fade";
+  textScale?: number;
+}
+
 /** 大爹专属：大肥鱼除改课表外的权限 */
 export type WhaleAction =
   /** 修改召唤口令 */
   | { type: "set_summon_phrase"; phrase: string }
+  /** 修改新版外观与主题设置 */
+  | { type: "set_theme"; patch: WhaleThemePatch }
   /** 修改软件背景色调 / 光效 */
   | { type: "set_background"; tint: string; effect?: string }
   /** 联网找资料（随后会二次生成回答） */

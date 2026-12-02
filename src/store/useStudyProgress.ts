@@ -5,6 +5,7 @@ import type { Course } from "@/types";
 import type { CourseTaskType } from "@/utils/courseTasks";
 import { coordinatedJSONStorage } from "@/utils/storage";
 import {
+  DEFAULT_DAILY_FOCUS_GOAL_MINUTES,
   SHORT_BREAK_MINUTES,
   buildFarmRewardForFocus,
   buildFarmRewardForTask,
@@ -54,6 +55,8 @@ export interface FocusSessionCompletion {
 
 export interface StudyProgressState extends StudyProgressSnapshot {
   activeFocusSession: ActiveFocusSession | null;
+  dailyFocusGoalMinutes: number;
+  setDailyFocusGoalMinutes: (minutes: number) => void;
   recordAttendance: (
     course: CourseTarget,
     status: AttendanceStatus,
@@ -131,6 +134,7 @@ function pickPersistedProgress(s: StudyProgressState): StudyProgressSnapshot {
     customAbsenceLimits: s.customAbsenceLimits,
     focusLogs: s.focusLogs,
     pendingFarmRewards: s.pendingFarmRewards,
+    dailyFocusGoalMinutes: s.dailyFocusGoalMinutes,
     ...(s.activeFocusSession ? { activeFocusSession: s.activeFocusSession } : {}),
   };
 }
@@ -143,6 +147,14 @@ export const useStudyProgress = create<StudyProgressState>()(
       focusLogs: [],
       pendingFarmRewards: [],
       activeFocusSession: null,
+      dailyFocusGoalMinutes: DEFAULT_DAILY_FOCUS_GOAL_MINUTES,
+
+      setDailyFocusGoalMinutes: (minutes) => {
+        const clamped = Number.isFinite(minutes)
+          ? Math.max(10, Math.min(600, Math.round(minutes)))
+          : DEFAULT_DAILY_FOCUS_GOAL_MINUTES;
+        set({ dailyFocusGoalMinutes: clamped });
+      },
 
       recordAttendance: (course, status, options) => {
         const at =
@@ -483,6 +495,8 @@ export const useStudyProgress = create<StudyProgressState>()(
           ...current,
           ...normalized,
           activeFocusSession: normalized.activeFocusSession ?? null,
+          dailyFocusGoalMinutes:
+            normalized.dailyFocusGoalMinutes ?? DEFAULT_DAILY_FOCUS_GOAL_MINUTES,
         };
       },
     },

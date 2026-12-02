@@ -6,7 +6,7 @@ import React, {
   useRef,
   type PropsWithChildren,
 } from "react";
-import { StyleSheet } from "react-native";
+import { AccessibilityInfo, StyleSheet } from "react-native";
 import { useColorScheme } from "nativewind";
 import Animated, {
   cancelAnimation,
@@ -17,10 +17,17 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
+import {
+  captureNativeThemeCrossFade,
+  revealNativeThemeCrossFade,
+  supportsNativeThemeCrossFade,
+} from "@/components/LiquidGlassNative";
+import type { BackgroundMode } from "@/constants/backgrounds";
 import { useSettings } from "@/store/useSettings";
 import {
   createElevatedColorScheme,
   generatePrismColorScheme,
+  resolveEffectiveColorStyle,
   type ColorStyle,
   type PrismColorScheme,
   type ThemeBrightness,
@@ -34,14 +41,15 @@ import {
   type SurfaceLevel,
   type TabAnimationMode,
 } from "@/theme/prismTokens";
-import { renderQuality } from "@/utils/renderQuality";
+import { appRenderQuality } from "@/utils/renderQuality";
 
 export interface PrismThemeValue {
   brightness: ThemeBrightness;
   isDark: boolean;
   primaryColor: string;
   colorStyle: ColorStyle;
-  pureBlack: boolean;
+  effectiveColorStyle: ColorStyle;
+  backgroundMode: BackgroundMode;
   floatingNavBar: boolean;
   tabAnimation: TabAnimationMode;
   liquidGlassMode: LiquidGlassMode;
@@ -55,7 +63,6 @@ const DEFAULT_LIGHT_SCHEME = generatePrismColorScheme({
   seedColor: DEFAULT_PRIMARY_COLOR,
   brightness: "light",
   style: "vivid",
-  pureBlack: false,
 });
 
 const PrismThemeContext = createContext<PrismThemeValue>({
@@ -63,7 +70,8 @@ const PrismThemeContext = createContext<PrismThemeValue>({
   isDark: false,
   primaryColor: DEFAULT_PRIMARY_COLOR,
   colorStyle: "vivid",
-  pureBlack: false,
+  effectiveColorStyle: "vivid",
+  backgroundMode: "gradient",
   floatingNavBar: true,
   tabAnimation: "slide",
   liquidGlassMode: "ultra",
@@ -72,6 +80,16 @@ const PrismThemeContext = createContext<PrismThemeValue>({
   colorScheme: DEFAULT_LIGHT_SCHEME,
   elevatedColorScheme: DEFAULT_LIGHT_SCHEME,
 });
+
+const SheetScopeContext = createContext(false);
+
+export function SheetScope({ inSheet = true, children }: PropsWithChildren<{ inSheet?: boolean }>) {
+  return <SheetScopeContext.Provider value={inSheet}>{children}</SheetScopeContext.Provider>;
+}
+
+export function useIsInSheet() {
+  return useContext(SheetScopeContext);
+}
 
 const SurfaceLevelContext = createContext<SurfaceLevel>("page");
 
@@ -88,7 +106,7 @@ export function SurfaceScope({
 
 /**
  * 深色模式下 Bottom Sheet / 模态浮层内容整体抬升一个明度阶梯，
- * 确保在默认深色及 Pure Black 背景上仍保持清晰的层次感。
+ * 确保在默认深色 背景上仍保持清晰的层次感。
  */
 export function ElevatedSurfaceTheme({ children }: PropsWithChildren) {
   const parent = useContext(PrismThemeContext);
@@ -112,7 +130,8 @@ export function PrismThemeProvider({ children }: PropsWithChildren) {
     nativewindScheme === "light" ? "light" : "dark";
   const primaryColor = useSettings((s) => s.primaryColor);
   const colorStyle = useSettings((s) => s.colorStyle);
-  const pureBlack = useSettings((s) => s.pureBlack);
+  const backgroundMode = useSettings((s) => s.backgroundMode);
+  const effectiveColorStyle = resolveEffectiveColorStyle(backgroundMode, colorStyle);
   const floatingNavBar = useSettings((s) => s.floatingNavBar);
   const tabAnimation = useSettings((s) => s.tabAnimation);
   const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
@@ -124,10 +143,9 @@ export function PrismThemeProvider({ children }: PropsWithChildren) {
       generatePrismColorScheme({
         seedColor: primaryColor,
         brightness,
-        style: colorStyle,
-        pureBlack,
+        style: effectiveColorStyle,
       }),
-    [primaryColor, brightness, colorStyle, pureBlack],
+    [primaryColor, brightness, effectiveColorStyle],
   );
 
   const elevatedColorScheme = useMemo(
@@ -141,7 +159,8 @@ export function PrismThemeProvider({ children }: PropsWithChildren) {
       isDark: brightness === "dark",
       primaryColor,
       colorStyle,
-      pureBlack,
+      effectiveColorStyle,
+      backgroundMode,
       floatingNavBar,
       tabAnimation,
       liquidGlassMode,
@@ -154,7 +173,8 @@ export function PrismThemeProvider({ children }: PropsWithChildren) {
       brightness,
       primaryColor,
       colorStyle,
-      pureBlack,
+      effectiveColorStyle,
+      backgroundMode,
       floatingNavBar,
       tabAnimation,
       liquidGlassMode,
@@ -195,17 +215,56 @@ export function useScaledFont(baseSize: number): number {
   return Math.round(baseSize * textScale * 10) / 10;
 }
 
+let lastNativeCrossFadeAt = 0;
+let crossFadeSeq = 0;
+let pendingChanges: (() => void)[] = [];
+let capturing = false;
+
+export function runThemeCrossFade(apply: () => void, durationMs = 220): void {
+  if (!supportsNativeThemeCrossFade()) {
+    apply();
+    return;
+  }
+  pendingChanges.push(apply);
+  crossFadeSeq += 1;
+  if (capturing) return;
+  capturing = true;
+  void (async () => {
+    const reduced = await AccessibilityInfo.isReduceMotionEnabled().catch(() => false);
+    const captured = !reduced && await captureNativeThemeCrossFade();
+    const changes = pendingChanges;
+    const revealSequence = crossFadeSeq;
+    pendingChanges = [];
+    capturing = false;
+    if (captured) lastNativeCrossFadeAt = Date.now();
+    try {
+      for (const change of changes) change();
+    } finally {
+      if (captured) {
+        // Let the updated React tree reach the native renderer before uncovering it.
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (revealSequence === crossFadeSeq) void revealNativeThemeCrossFade(durationMs);
+        }));
+      } else if (revealSequence === crossFadeSeq) {
+        void revealNativeThemeCrossFade(durationMs);
+      }
+    }
+  })();
+}
+
 /**
- * 主题/纯黑/主色切换时的轻量 UI 线程淡出遮罩，避免色调突变生硬。
+ * 主题/主色切换时的轻量 UI 线程淡出遮罩（原生快照不可用时的兜底）。
  */
 export function ThemeCrossFade() {
-  const { brightness, pureBlack, primaryColor, colorStyle, colorScheme } =
+  const { brightness, primaryColor, effectiveColorStyle, backgroundMode, colorScheme, liquidGlassMode } =
     usePrismTheme();
-  const quality = useSettings((s) => s.renderQuality);
+  const backgroundTint = useSettings((s) => s.backgroundTint);
+  const backgroundImage = useSettings((s) => s.backgroundImage);
   const reducedMotion = useReducedMotion();
-  const canAnimate = !reducedMotion && renderQuality(quality).idleAnimation;
+  const canAnimate = !reducedMotion && appRenderQuality(liquidGlassMode).idleAnimation;
 
-  const signature = `${brightness}:${pureBlack ? 1 : 0}:${primaryColor}:${colorStyle}`;
+  const backgroundKey = backgroundMode === "gradient" ? backgroundTint : backgroundMode === "image" ? backgroundImage : "";
+  const signature = `${brightness}:${primaryColor}:${effectiveColorStyle}:${backgroundMode}:${backgroundKey}:${liquidGlassMode}`;
   const pageSurface = resolveSurfaceColor(colorScheme, "page");
 
   const prevThemeRef = useRef<{
@@ -224,12 +283,12 @@ export function ThemeCrossFade() {
     if (prevThemeRef.current.signature === signature) return;
     const fromSurface = prevThemeRef.current.surface;
     prevThemeRef.current = { signature, surface: pageSurface };
-    if (!canAnimate) return;
+    if (!canAnimate || Date.now() - lastNativeCrossFadeAt < 400) return;
     veilColor.set(fromSurface);
-    veilOpacity.set(0.45);
+    veilOpacity.set(0.18);
     veilOpacity.set(
       withTiming(0, {
-        duration: 240,
+        duration: 180,
         easing: Easing.out(Easing.cubic),
       }),
     );

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AtlasSprite } from '@/components/AtlasSprite';
 import { AnimatedAtlas } from '@/components/AnimatedAtlas';
 import { vendorChat } from '@/services/farmVendorChat';
-import { isNpcRefusingChat, normalizeFarmEmotion } from '@/utils/farmEmotion';
+import { decayFarmEmotion, isNpcRefusingChat, normalizeFarmEmotion } from '@/utils/farmEmotion';
 import { recordFarmChatTurn, type ResidentMemory } from '@/utils/farmMemory';
 import { applyPlayerMemoryUpdates } from '@/utils/farmPersonaMemory';
 import { EXTRA_NAMES, QUALITY, qualityOf, vendorAvailable, VENDOR_NAMES, VENDORS, type BagStack, type Vendor, type VendorPriceDeal } from '@/utils/farmMarket';
@@ -249,7 +249,7 @@ export function FarmMarket({ visible, onClose, at, paused = false, initialOrders
     </ScrollView>
     <FarmNPCSheet visible={Boolean(vendor && memory)} onClose={back}>
       <FarmNPCHeader
-        portrait={vendor ? <AtlasSprite source={PEOPLE} columns={8} rows={4} column={0} row={VENDORS.indexOf(vendor)} width={28} height={37} /> : null}
+        portrait={vendor ? <AtlasSprite source={PEOPLE} columns={8} rows={4} column={0} row={VENDORS.indexOf(vendor)} width={38} height={50} /> : null}
         name={vendor ? VENDOR_NAMES[vendor] : ''}
         meta={`${memory?.mood ?? '平静'} · 好感 ${memory?.affinity ?? 0}/100`}
         badges={liveWeather === 'rain' ? [{ label: '雨中守摊', tone: 'rain' }] : liveRainbow ? [{ label: '摊前看彩虹', tone: 'rainbow' }] : []}
@@ -257,7 +257,7 @@ export function FarmMarket({ visible, onClose, at, paused = false, initialOrders
       />
       {vendor && memory ? <>
         <View style={{ paddingHorizontal: 14, paddingBottom: 6 }}>
-          <FarmEmotionMeter emotion={normalizeFarmEmotion(memory.emotion, vendor, memory.mood, at)} compact />
+          <FarmEmotionMeter emotion={decayFarmEmotion(normalizeFarmEmotion(memory.emotion, vendor, memory.mood, at), vendor, at)} compact />
         </View>
         <FarmSegmentTabs
           items={[['trade', vendor === 'smith' ? '升级维修' : '购买'], ['requests', '委托'], ...(vendor === 'farmer' ? [['sell', '出售'], ['craft', '工坊'], ['guide', '图鉴']] as const : []), ['chat', '对话']] as readonly (readonly [typeof section, string])[]}

@@ -2,7 +2,6 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
 import React, { Suspense, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -10,6 +9,7 @@ import {
   PrismButton,
   PrismListGroup,
   PrismRow,
+  TabEnterSection,
 } from "@/components/prism";
 import { playSfx, playStarScaleNote } from "@/services/soundEffects";
 import { currentVersion } from "@/services/updater";
@@ -27,7 +27,6 @@ import {
   SettingsOverview,
   SettingsPage,
   UpdateCard,
-  useCardEnter,
 } from "./settings/SettingsShared";
 
 const LazyScheduleSemesterSettings = React.lazy(
@@ -43,63 +42,47 @@ const LazyAiPetSettings = React.lazy(() => import("./settings/AiPetSettings"));
 const LazyBackupSyncSettings = React.lazy(
   () => import("./settings/BackupSyncSettings"),
 );
-const LazyPerformanceDiagSettings = React.lazy(
-  () => import("./settings/PerformanceDiagSettings"),
-);
 const LazyAmbientCraftModal = React.lazy(() =>
   import("@/components/AmbientCraft").then((m) => ({
     default: m.AmbientCraftModal,
   })),
 );
 
-/** 按高频使用顺序排列：核心课表与提醒置顶，低频备份与性能诊断靠后 */
+/** 按高频使用顺序排列：核心课表与提醒置顶，低频备份靠后 */
 const SETTINGS_GROUPS = [
   {
     id: "schedule",
     title: "课表与学期",
-    description: "显示偏好、作息时间、学期日期与多课表",
     icon: "calendar-outline",
     Content: LazyScheduleSemesterSettings,
   },
   {
     id: "reminders",
     title: "提醒与小组件",
-    description: "上课提醒、手机闹钟/日程与桌面小组件",
     icon: "notifications-outline",
     Content: LazyReminderWidgetSettings,
   },
   {
     id: "appearance",
     title: "外观与主题",
-    description: "主题色板、配色风格、液态玻璃与背景壁纸",
     icon: "color-palette-outline",
     Content: LazyAppearanceSettings,
   },
   {
     id: "ai",
-    title: "AI 与桌宠",
-    description: "多服务商连接测试、模型配置、人设与记忆",
+    title: "AI助手配置",
     icon: "sparkles-outline",
     Content: LazyAiPetSettings,
   },
   {
     id: "backup",
     title: "备份与恢复",
-    description: "导入导出备份、WebDAV 同步与重置数据",
     icon: "save-outline",
     Content: LazyBackupSyncSettings,
-  },
-  {
-    id: "performance",
-    title: "性能与诊断",
-    description: "画面表现、保存状态与请求耗时",
-    icon: "speedometer-outline",
-    Content: LazyPerformanceDiagSettings,
   },
 ] as const;
 
 export function SettingsScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) {
-  const enterList = useCardEnter(50);
   const { colorScheme } = usePrismTheme();
   const [ambientOpen, setAmbientOpen] = useState(false);
   const versionTapRef = useRef(INITIAL_TAP_SEQUENCE);
@@ -130,19 +113,21 @@ export function SettingsScreen({ inTabBar = false }: { inTabBar?: boolean } = {}
   return (
     <SettingsPage
       title="设置"
+      omitBackdrop={inTabBar}
       bottomClearance={bottomClearance}
       showBack={showBack}
       onBack={showBack ? () => router.back() : undefined}
     >
-      <SettingsOverview />
+      <TabEnterSection index={0}>
+        <SettingsOverview />
+      </TabEnterSection>
 
-      <Animated.View entering={enterList} style={styles.groupSection}>
+      <TabEnterSection index={1} style={styles.groupSection}>
         <PrismListGroup header="偏好与管理" separatorInset={66}>
           {SETTINGS_GROUPS.map((group) => (
             <PrismRow
               key={group.id}
               title={group.title}
-              subtitle={group.description}
               chevron
               leading={
                 <View
@@ -167,9 +152,11 @@ export function SettingsScreen({ inTabBar = false }: { inTabBar?: boolean } = {}
             />
           ))}
         </PrismListGroup>
-      </Animated.View>
+      </TabEnterSection>
 
-      <UpdateCard />
+      <TabEnterSection index={2}>
+        <UpdateCard />
+      </TabEnterSection>
 
       <Pressable
         onPress={handleVersionTap}

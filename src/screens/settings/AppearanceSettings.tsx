@@ -1,30 +1,25 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { colorScheme as nativewindColorScheme } from "nativewind";
 import React, { useState } from "react";
-import {
-  Alert,
-  Image,
-  Pressable,
-  StyleSheet,
-  Switch,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 
+import { ColorPickerSheet } from "@/components/ColorPickerSheet";
 import { GlassMaterialPreview } from "@/components/GlassMaterialPreview";
+import { PrismColorSwatch } from "@/components/prism/PrismColorSwatch";
 import {
+  prismAlert,
   PrismButton,
   PrismCard,
   PrismListGroup,
-  PrismRow,
-  PrismSheet,
+  PrismSegmentedControl,
+  PrismSwitch,
   SelectionBadge,
   ThemeLivePreview,
+  usePrismNestedFill,
 } from "@/components/prism";
 import {
   BACKGROUND_PRESETS,
+  type BackgroundMode,
   type BackgroundEffect,
   type BackgroundTint,
 } from "@/constants/backgrounds";
@@ -35,16 +30,20 @@ import {
   rgba,
   type ColorStyle,
 } from "@/theme/hct";
-import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import {
+  runThemeCrossFade,
+  usePrismTheme,
+  useScaledFont,
+} from "@/theme/PrismThemeProvider";
 import {
   AppCorner,
   DEFAULT_PRIMARY_COLORS,
   MAX_TEXT_SCALE,
   MIN_TEXT_SCALE,
-  resolveSurfaceColor,
   type LiquidGlassMode,
   type TabAnimationMode,
 } from "@/theme/prismTokens";
+import { selectHaptic } from "@/utils/haptics";
 
 import { useCardEnter } from "./SettingsShared";
 
@@ -65,23 +64,32 @@ const COLOR_STYLES: readonly {
   { key: "monochrome", label: "单色", hint: "极简灰阶" },
 ];
 
+const NAV_BAR_OPTIONS = [
+  { key: "floating", label: "悬浮胶囊" },
+  { key: "docked", label: "贴底栏" },
+] as const;
+
 const TAB_ANIMATIONS: readonly { key: TabAnimationMode; label: string }[] = [
   { key: "slide", label: "滑动" },
-  { key: "fade", label: "淡入淡出" },
-  { key: "none", label: "无动效" },
+  { key: "fade", label: "淡入" },
 ];
 
 const LIQUID_GLASS_MODES: readonly {
   key: LiquidGlassMode;
   label: string;
-  hint: string;
+  subtitle: string;
 }[] = [
-  { key: "ultra", label: "极致", hint: "双通道色散" },
-  { key: "standard", label: "标准", hint: "均衡清晰" },
-  { key: "none", label: "扁平", hint: "纯色省电" },
+  { key: "ultra", label: "极致", subtitle: "满血玻璃" },
+  { key: "standard", label: "标准", subtitle: "均衡清晰" },
+  { key: "none", label: "扁平", subtitle: "纯色省电" },
 ];
 
-const TEXT_SCALE_PRESETS = [0.85, 1.0, 1.15, 1.3] as const;
+const TEXT_SCALE_PRESETS = [
+  { key: 0.85, label: "0.85x" },
+  { key: 1.0, label: "标准 1.0x" },
+  { key: 1.15, label: "1.15x" },
+  { key: 1.3, label: "1.3x" },
+] as const;
 
 const EXTRA_COLOR_SUGGESTIONS = [
   "#5856D6",
@@ -93,16 +101,16 @@ const EXTRA_COLOR_SUGGESTIONS = [
 ] as const;
 
 const MATERIALS = [
-  { key: "glass", label: "液态玻璃", hint: "通透折射与镜面反光" },
-  { key: "frosted", label: "柔雾玻璃", hint: "奶润柔光磨砂质感" },
-  { key: "clear", label: "清透", hint: "零模糊纯净透色" },
-  { key: "flat", label: "扁平", hint: "简洁清晰" },
+  { key: "prism", label: "玻璃", hint: "随主题切换标准 / 极致玻璃" },
+  { key: "glass", label: "气泡", hint: "水滴折射与镜面反光" },
+  { key: "frosted", label: "柔雾", hint: "奶润柔光磨砂质感" },
+  { key: "flat", label: "扁平", hint: "纯色简洁清晰" },
 ] as const;
 
 const MATERIAL_LABELS: Record<CardMaterial, string> = {
-  glass: "液态玻璃",
-  frosted: "柔雾玻璃",
-  clear: "清透",
+  prism: "玻璃",
+  glass: "气泡",
+  frosted: "柔雾",
   flat: "扁平",
 };
 
@@ -111,16 +119,23 @@ const BG_TINTS = Object.entries(BACKGROUND_PRESETS) as [
   (typeof BACKGROUND_PRESETS)[BackgroundTint],
 ][];
 
-const BG_EFFECTS: { key: BackgroundEffect; label: string; hint: string }[] = [
-  { key: "aurora", label: "极光柔光", hint: "柔和径向光场" },
-  { key: "plain", label: "纯净渐变", hint: "安静极简底色" },
+const BG_MODES: { key: BackgroundMode; label: string }[] = [
+  { key: "gradient", label: "灵动光效" },
+  { key: "solid", label: "纯净纯色" },
+  { key: "image", label: "自选背景" },
 ];
 
+const BG_EFFECTS: { key: BackgroundEffect; label: string; subtitle: string }[] =
+  [
+    { key: "aurora", label: "极光柔光", subtitle: "柔和径向光场" },
+    { key: "plain", label: "纯净渐变", subtitle: "安静极简底色" },
+  ];
+
 const BG_DIM_LEVELS = [
-  { value: 0, label: "原图" },
-  { value: 0.18, label: "轻柔" },
-  { value: 0.35, label: "适中" },
-  { value: 0.52, label: "深邃" },
+  { key: 0, label: "原图" },
+  { key: 0.18, label: "轻柔" },
+  { key: 0.35, label: "适中" },
+  { key: 0.52, label: "深邃" },
 ] as const;
 
 export function AppearanceSettings() {
@@ -129,13 +144,11 @@ export function AppearanceSettings() {
   const enter2 = useCardEnter(80);
   const enter3 = useCardEnter(120);
 
-  const { colorScheme, isDark } = usePrismTheme();
-  const blockBg = resolveSurfaceColor(colorScheme, "block");
+  const { colorScheme, backgroundMode } = usePrismTheme();
+  const blockBg = usePrismNestedFill("block");
 
   const appearance = useSettings((s) => s.appearance);
   const setAppearance = useSettings((s) => s.setAppearance);
-  const pureBlack = useSettings((s) => s.pureBlack);
-  const setPureBlack = useSettings((s) => s.setPureBlack);
   const primaryColor = useSettings((s) => s.primaryColor);
   const setPrimaryColor = useSettings((s) => s.setPrimaryColor);
   const customColors = useSettings((s) => s.customColors);
@@ -148,6 +161,8 @@ export function AppearanceSettings() {
   const setFloatingNavBar = useSettings((s) => s.setFloatingNavBar);
   const tabAnimation = useSettings((s) => s.tabAnimation);
   const setTabAnimation = useSettings((s) => s.setTabAnimation);
+  const hapticsEnabled = useSettings((s) => s.hapticsEnabled);
+  const setHapticsEnabled = useSettings((s) => s.setHapticsEnabled);
   const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const setLiquidGlassMode = useSettings((s) => s.setLiquidGlassMode);
   const textScale = useSettings((s) => s.textScale);
@@ -155,6 +170,7 @@ export function AppearanceSettings() {
 
   const material = useSettings((s) => s.material);
   const setMaterial = useSettings((s) => s.setMaterial);
+  const setBackgroundMode = useSettings((s) => s.setBackgroundMode);
   const backgroundImage = useSettings((s) => s.backgroundImage);
   const setBackgroundImage = useSettings((s) => s.setBackgroundImage);
   const backgroundDim = useSettings((s) => s.backgroundDim);
@@ -166,42 +182,38 @@ export function AppearanceSettings() {
 
   const [editingColors, setEditingColors] = useState(false);
   const [addColorOpen, setAddColorOpen] = useState(false);
-  const [hexInput, setHexInput] = useState("#007AFF");
-  const [hexError, setHexError] = useState("");
 
   const sectionLabelSize = useScaledFont(13);
   const bodySize = useScaledFont(14);
   const hintSize = useScaledFont(12);
   const chipSize = useScaledFont(12);
 
-  const palette = customColors.length > 0 ? customColors : [...DEFAULT_PRIMARY_COLORS];
+  const palette =
+    customColors.length > 0 ? customColors : [...DEFAULT_PRIMARY_COLORS];
   const normalizedSelected = normalizeHexColor(primaryColor) ?? primaryColor;
-  const parsedHexPreview = normalizeHexColor(hexInput);
   const scaleProgress =
     (textScale - MIN_TEXT_SCALE) / (MAX_TEXT_SCALE - MIN_TEXT_SCALE);
 
-  const applyAppearance = (a: typeof appearance) => {
-    setAppearance(a);
-    nativewindColorScheme.set(a);
-  };
+  const closestScalePreset = TEXT_SCALE_PRESETS.reduce((best, item) =>
+    Math.abs(textScale - item.key) < Math.abs(textScale - best.key)
+      ? item
+      : best,
+  ).key;
+  const activeScalePreset =
+    Math.abs(textScale - closestScalePreset) < 0.025 ? closestScalePreset : -1;
 
-  const handleSubmitHex = () => {
-    const clean = normalizeHexColor(hexInput);
-    if (!clean) {
-      setHexError("请输入有效的十六进制颜色，例如 #34C759");
-      return;
-    }
-    addCustomColor(clean);
-    setHexError("");
-    setAddColorOpen(false);
-  };
+  const closestDimKey = BG_DIM_LEVELS.reduce((best, item) =>
+    Math.abs(backgroundDim - item.key) < Math.abs(backgroundDim - best.key)
+      ? item
+      : best,
+  ).key;
 
   const handleRemoveColor = (hex: string) => {
     if (palette.length <= 1) {
-      Alert.alert("至少保留一个主题色");
+      prismAlert("至少保留一个主题色");
       return;
     }
-    removeCustomColor(hex);
+    runThemeCrossFade(() => removeCustomColor(hex));
   };
 
   return (
@@ -211,73 +223,23 @@ export function AppearanceSettings() {
         <ThemeLivePreview />
       </Animated.View>
 
-      {/* 明暗外观与 OLED 纯黑 */}
+      {/* 明暗外观 */}
       <Animated.View entering={enter0}>
         <PrismListGroup header="明暗外观" atTop>
           <View style={styles.groupBlock}>
-            <View style={styles.rowGap}>
-              {APPEARANCES.map((a) => {
-                const on = appearance === a.key;
-                return (
-                  <PrismCard
-                    key={a.key}
-                    radius={AppCorner.md}
-                    padding={12}
-                    isSelected={on}
-                    fillsSelection
-                    fill={on ? undefined : blockBg}
-                    haptic
-                    onPress={() => applyAppearance(a.key)}
-                    style={styles.flexItem}
-                    contentStyle={styles.centerItem}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
-                  >
-                    <Ionicons
-                      name={a.icon}
-                      size={19}
-                      color={on ? colorScheme.onPrimary : colorScheme.onSurfaceVariant}
-                    />
-                    <Text
-                      style={{
-                        marginTop: 5,
-                        fontSize: chipSize,
-                        fontWeight: "600",
-                        color: on
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurface,
-                      }}
-                    >
-                      {a.label}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
-            </View>
+            <PrismSegmentedControl
+              options={APPEARANCES}
+              value={appearance}
+              onChange={(next) => runThemeCrossFade(() => setAppearance(next))}
+            />
           </View>
-          <PrismRow
-            title="纯黑模式（OLED）"
-            subtitle="深色模式下以纯黑替代深灰表面，提升对比度并更省电"
-            trailing={
-              <Switch
-                accessibilityLabel="纯黑模式（OLED）"
-                value={pureBlack}
-                onValueChange={setPureBlack}
-                trackColor={{
-                  true: colorScheme.primary,
-                  false: rgba(colorScheme.onSurface, isDark ? 0.24 : 0.18),
-                }}
-                thumbColor="#FFFFFF"
-              />
-            }
-          />
         </PrismListGroup>
       </Animated.View>
 
-      {/* 主题色板与 HCT 配色风格 */}
+      {/* 主题色板 */}
       <Animated.View entering={enter1}>
         <PrismListGroup
-          header="主题色板与配色风格"
+          header="主题色板"
           headerTrailing={
             <View style={styles.headerActions}>
               <PrismButton
@@ -291,8 +253,10 @@ export function AppearanceSettings() {
                 variant="text"
                 size="compact"
                 onPress={() => {
-                  resetThemeColors();
-                  setEditingColors(false);
+                  runThemeCrossFade(() => {
+                    resetThemeColors();
+                    setEditingColors(false);
+                  });
                 }}
               />
             </View>
@@ -312,139 +276,356 @@ export function AppearanceSettings() {
 
             <View style={styles.swatchGrid}>
               {palette.map((hex) => {
-                const isSelected = normalizeHexColor(hex) === normalizedSelected;
+                const isSelected =
+                  normalizeHexColor(hex) === normalizedSelected;
                 return (
-                  <Pressable
+                  <PrismColorSwatch
                     key={hex}
-                    accessibilityRole="radio"
-                    accessibilityLabel={`主题色 ${hex}`}
-                    accessibilityState={{ checked: isSelected }}
+                    hex={hex}
+                    selected={isSelected}
+                    label={`主题色 ${hex}`}
+                    hideCheck={editingColors}
+                    removeBadge={editingColors && palette.length > 1
+                      ? { background: colorScheme.destructive, foreground: colorScheme.onError }
+                      : undefined}
                     onPress={() => {
                       if (editingColors) {
                         handleRemoveColor(hex);
-                      } else {
-                        setPrimaryColor(hex);
+                      } else if (!isSelected) {
+                        runThemeCrossFade(() => setPrimaryColor(hex));
                       }
                     }}
                     onLongPress={() => handleRemoveColor(hex)}
-                    style={styles.swatchBtn}
-                  >
-                    <View
-                      style={[
-                        styles.swatchCircle,
-                        {
-                          backgroundColor: hex,
-                          borderColor: isSelected
-                            ? colorScheme.onSurface
-                            : rgba(colorScheme.onSurface, 0.12),
-                          borderWidth: isSelected ? 2.5 : 1,
-                        },
-                      ]}
-                    >
-                      {isSelected && !editingColors ? (
-                        <SelectionBadge size={20} />
-                      ) : null}
-                    </View>
-                    {editingColors && palette.length > 1 ? (
-                      <View
-                        style={[
-                          styles.removeBadge,
-                          { backgroundColor: colorScheme.destructive },
-                        ]}
-                      >
-                        <Ionicons name="remove" size={12} color="#FFFFFF" />
-                      </View>
-                    ) : null}
-                  </Pressable>
+                  />
                 );
               })}
 
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="添加自定义主题色"
-                onPress={() => {
-                  setHexInput(normalizedSelected);
-                  setHexError("");
-                  setAddColorOpen(true);
-                }}
-                style={[
-                  styles.swatchAdd,
-                  {
-                    backgroundColor: blockBg,
-                    borderColor: rgba(colorScheme.onSurface, 0.16),
-                  },
-                ]}
+                onPress={() => setAddColorOpen(true)}
+                style={styles.swatchHitArea}
               >
-                <Ionicons
-                  name="add"
-                  size={20}
-                  color={colorScheme.onSurfaceVariant}
-                />
+                <View
+                  style={[
+                    styles.swatchAdd,
+                    {
+                      backgroundColor: blockBg,
+                      borderColor: rgba(colorScheme.onSurface, 0.16),
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name="add"
+                    size={18}
+                    color={colorScheme.onSurfaceVariant}
+                  />
+                </View>
               </Pressable>
             </View>
+          </View>
+        </PrismListGroup>
+      </Animated.View>
 
-            <Text
-              style={{
-                marginTop: 16,
-                marginBottom: 8,
-                fontSize: sectionLabelSize,
-                fontWeight: "600",
-                color: colorScheme.onSurfaceVariant,
-              }}
-            >
-              HCT 配色风格
-            </Text>
-            <View style={styles.styleGrid}>
-              {COLOR_STYLES.map((opt) => {
-                const on = colorStyle === opt.key;
-                return (
-                  <PrismCard
-                    key={opt.key}
-                    radius={AppCorner.md}
-                    padding={10}
-                    isSelected={on}
-                    fillsSelection
-                    fill={on ? undefined : blockBg}
-                    haptic
-                    onPress={() => setColorStyle(opt.key)}
-                    style={styles.halfCard}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
-                  >
-                    <View style={styles.styleCardRow}>
-                      <View style={styles.styleCardText}>
+      <Animated.View entering={enter2}>
+        <PrismListGroup header="背景风格">
+          <View style={styles.groupBlock}>
+            <PrismSegmentedControl
+              options={BG_MODES}
+              value={backgroundMode}
+              onChange={(next) =>
+                runThemeCrossFade(() => setBackgroundMode(next))
+              }
+            />
+          </View>
+
+          {backgroundMode === "gradient" ? (
+            <View style={styles.groupBlock}>
+              <Text
+                style={{
+                  marginBottom: 8,
+                  fontSize: sectionLabelSize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                色调选择
+              </Text>
+              <View style={styles.tintGrid}>
+                {BG_TINTS.map(([key, preset]) => {
+                  const on = backgroundTint === key;
+                  return (
+                    <PrismCard
+                      key={key}
+                      radius={AppCorner.sm}
+                      padding={9}
+                      isSelected={on}
+                      fillsSelection
+                      fill={on ? undefined : blockBg}
+                      haptic
+                      onPress={() =>
+                        runThemeCrossFade(() => setBackgroundTint(key))
+                      }
+                      style={styles.tintItem}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: on }}
+                    >
+                      <View style={styles.tintInner}>
+                        <View
+                          style={[
+                            styles.tintDot,
+                            {
+                              backgroundColor: `rgb(${preset.glowRgb[0]})`,
+                              borderWidth: on ? 1.5 : 0,
+                              borderColor: on ? "#FFFFFF" : "transparent",
+                            },
+                          ]}
+                        />
                         <Text
+                          numberOfLines={1}
                           style={{
-                            fontSize: bodySize,
-                            fontWeight: "700",
+                            marginLeft: 6,
+                            flex: 1,
+                            fontSize: Math.max(11, chipSize - 0.5),
+                            fontWeight: "600",
                             color: on
                               ? colorScheme.onPrimary
                               : colorScheme.onSurface,
                           }}
                         >
-                          {opt.label}
-                        </Text>
-                        <Text
-                          style={{
-                            marginTop: 2,
-                            fontSize: hintSize,
-                            color: on
-                              ? rgba(colorScheme.onPrimary, 0.84)
-                              : colorScheme.onSurfaceVariant,
-                          }}
-                        >
-                          {opt.hint}
+                          {preset.label}
                         </Text>
                       </View>
-                      {on ? (
-                        <Ionicons
-                          name="checkmark-circle"
-                          size={18}
-                          color={colorScheme.onPrimary}
+                    </PrismCard>
+                  );
+                })}
+              </View>
+
+              <Text
+                style={{
+                  marginTop: 14,
+                  marginBottom: 8,
+                  fontSize: sectionLabelSize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                背景光效
+              </Text>
+              <PrismSegmentedControl
+                options={BG_EFFECTS}
+                value={backgroundEffect}
+                onChange={setBackgroundEffect}
+              />
+            </View>
+          ) : null}
+
+          {backgroundMode === "solid" ? (
+            <View style={styles.groupBlock}>
+              <Text
+                style={{
+                  marginBottom: 8,
+                  fontSize: sectionLabelSize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                配色风格
+              </Text>
+              <View style={styles.styleGrid}>
+                {COLOR_STYLES.map((opt) => {
+                  const on = colorStyle === opt.key;
+                  return (
+                    <PrismCard
+                      key={opt.key}
+                      radius={AppCorner.md}
+                      padding={10}
+                      isSelected={on}
+                      fillsSelection
+                      fill={on ? undefined : blockBg}
+                      haptic
+                      onPress={() => {
+                        if (!on)
+                          runThemeCrossFade(() => setColorStyle(opt.key));
+                      }}
+                      style={styles.halfCard}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: on }}
+                    >
+                      <View style={styles.styleCardRow}>
+                        <View style={styles.styleCardText}>
+                          <Text
+                            style={{
+                              fontSize: bodySize,
+                              fontWeight: "700",
+                              color: on
+                                ? colorScheme.onPrimary
+                                : colorScheme.onSurface,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                          <Text
+                            style={{
+                              marginTop: 2,
+                              fontSize: hintSize,
+                              color: on
+                                ? rgba(colorScheme.onPrimary, 0.84)
+                                : colorScheme.onSurfaceVariant,
+                            }}
+                          >
+                            {opt.hint}
+                          </Text>
+                        </View>
+                        {on ? (
+                          <Ionicons
+                            name="checkmark-circle"
+                            size={18}
+                            color={colorScheme.onPrimary}
+                          />
+                        ) : null}
+                      </View>
+                    </PrismCard>
+                  );
+                })}
+              </View>
+              <Text
+                style={{
+                  marginTop: 8,
+                  fontSize: hintSize,
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                根据主题色与明暗外观生成页面和卡片的底色。
+              </Text>
+            </View>
+          ) : null}
+
+          {backgroundMode === "image" ? (
+            <View style={styles.groupBlock}>
+              <View style={styles.wallpaperRow}>
+                <View
+                  style={[styles.wallpaperThumb, { backgroundColor: blockBg }]}
+                >
+                  {backgroundImage ? (
+                    <Image
+                      source={{ uri: backgroundImage }}
+                      style={StyleSheet.absoluteFill}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <Ionicons
+                      name="image-outline"
+                      size={20}
+                      color={colorScheme.onSurfaceVariant}
+                    />
+                  )}
+                </View>
+                <View style={styles.wallpaperActions}>
+                  <PrismButton
+                    label={backgroundImage ? "更换背景图" : "上传背景图"}
+                    size="section"
+                    fullWidth
+                    onPress={async () => {
+                      try {
+                        const img = await pickImageForBackground();
+                        if (img)
+                          runThemeCrossFade(() => setBackgroundImage(img.uri));
+                      } catch {
+                        prismAlert("无法读取图片", "请检查相册权限后重试。");
+                      }
+                    }}
+                  />
+                  {backgroundImage ? (
+                    <PrismButton
+                      label="移除背景图"
+                      variant="tonal"
+                      size="section"
+                      fullWidth
+                      onPress={() =>
+                        runThemeCrossFade(() => setBackgroundImage(null))
+                      }
+                    />
+                  ) : null}
+                </View>
+              </View>
+
+              {backgroundImage ? (
+                <View style={{ marginTop: 12 }}>
+                  <Text
+                    style={{
+                      marginBottom: 8,
+                      fontSize: hintSize,
+                      fontWeight: "600",
+                      color: colorScheme.onSurfaceVariant,
+                    }}
+                  >
+                    壁纸遮罩浓度（提升课表文字清晰度）
+                  </Text>
+                  <PrismSegmentedControl
+                    size="sm"
+                    options={BG_DIM_LEVELS}
+                    value={closestDimKey}
+                    onChange={setBackgroundDim}
+                  />
+                </View>
+              ) : null}
+            </View>
+          ) : null}
+        </PrismListGroup>
+      </Animated.View>
+
+      {/* 课程卡片材质 */}
+      <Animated.View entering={enter2}>
+        <PrismListGroup
+          header="课程卡片样式"
+          footer={`当前课程卡片为「${MATERIAL_LABELS[material] ?? "扁平"}」，仅作用于课表中的课程卡片。「玻璃」会随全局玻璃档位切换，全局扁平时使用标准轻玻璃。`}
+        >
+          <View style={styles.groupBlock}>
+            <View className="flex-row flex-wrap justify-between gap-y-3">
+              {MATERIALS.map((m) => {
+                const selected = material === m.key;
+                return (
+                  <Pressable
+                    key={m.key}
+                    onPress={() => setMaterial(m.key)}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`${m.label}，${m.hint}`}
+                    accessibilityState={{ checked: selected }}
+                    style={{ width: "48%" }}
+                  >
+                    <View
+                      style={[
+                        styles.materialFrame,
+                        {
+                          borderColor: selected
+                            ? colorScheme.primary
+                            : "transparent",
+                        },
+                      ]}
+                    >
+                      <GlassMaterialPreview material={m.key} />
+                      {selected ? (
+                        <SelectionBadge
+                          size={20}
+                          style={styles.materialBadge}
                         />
                       ) : null}
                     </View>
-                  </PrismCard>
+                    <Text
+                      style={{
+                        marginTop: 6,
+                        textAlign: "center",
+                        fontSize: chipSize,
+                        fontWeight: "600",
+                        color: selected
+                          ? colorScheme.primary
+                          : colorScheme.onSurface,
+                      }}
+                    >
+                      {m.label}
+                    </Text>
+                  </Pressable>
                 );
               })}
             </View>
@@ -453,7 +634,7 @@ export function AppearanceSettings() {
       </Animated.View>
 
       {/* 导航、动效、液态玻璃与字号 */}
-      <Animated.View entering={enter2}>
+      <Animated.View entering={enter3}>
         <PrismListGroup header="导航、动效与字体">
           <View style={styles.groupBlock}>
             <View style={styles.rowBetween}>
@@ -467,56 +648,14 @@ export function AppearanceSettings() {
                 >
                   导航栏样式
                 </Text>
-                <Text
-                  style={{
-                    marginTop: 2,
-                    fontSize: hintSize,
-                    color: colorScheme.onSurfaceVariant,
-                  }}
-                >
-                  {floatingNavBar
-                    ? "悬浮胶囊 · 液态玻璃浮岛"
-                    : "贴底栏 · 传统通栏停靠"}
-                </Text>
               </View>
             </View>
-            <View style={[styles.rowGap, { marginTop: 10 }]}>
-              {(
-                [
-                  { value: true, label: "悬浮胶囊" },
-                  { value: false, label: "贴底栏" },
-                ] as const
-              ).map((opt) => {
-                const on = floatingNavBar === opt.value;
-                return (
-                  <PrismCard
-                    key={opt.label}
-                    radius={AppCorner.md}
-                    padding={10}
-                    isSelected={on}
-                    fillsSelection
-                    fill={on ? undefined : blockBg}
-                    haptic
-                    onPress={() => setFloatingNavBar(opt.value)}
-                    style={styles.flexItem}
-                    contentStyle={styles.centerItem}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: chipSize,
-                        fontWeight: "600",
-                        color: on
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurface,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
+            <View style={{ marginTop: 10 }}>
+              <PrismSegmentedControl
+                options={NAV_BAR_OPTIONS}
+                value={floatingNavBar ? "floating" : "docked"}
+                onChange={(next) => setFloatingNavBar(next === "floating")}
+              />
             </View>
           </View>
 
@@ -529,40 +668,35 @@ export function AppearanceSettings() {
                 color: colorScheme.onSurface,
               }}
             >
-              Tab 切换动效
+              页面切换动画
             </Text>
-            <View style={styles.rowGap}>
-              {TAB_ANIMATIONS.map((opt) => {
-                const on = tabAnimation === opt.key;
-                return (
-                  <PrismCard
-                    key={opt.key}
-                    radius={AppCorner.md}
-                    padding={10}
-                    isSelected={on}
-                    fillsSelection
-                    fill={on ? undefined : blockBg}
-                    haptic
-                    onPress={() => setTabAnimation(opt.key)}
-                    style={styles.flexItem}
-                    contentStyle={styles.centerItem}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: chipSize,
-                        fontWeight: "600",
-                        color: on
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurface,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
+            <PrismSegmentedControl
+              options={TAB_ANIMATIONS}
+              value={tabAnimation}
+              onChange={setTabAnimation}
+            />
+          </View>
+
+          <View style={[styles.groupBlock, styles.switchBlock]}>
+            <View style={styles.rowBetween}>
+              <Text
+                style={{
+                  fontSize: bodySize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurface,
+                }}
+              >
+                触感反馈
+              </Text>
+              <PrismSwitch
+                accessibilityLabel="触感反馈"
+                value={hapticsEnabled}
+                haptic={false}
+                onValueChange={(next) => {
+                  setHapticsEnabled(next);
+                  if (next) selectHaptic();
+                }}
+              />
             </View>
           </View>
 
@@ -577,50 +711,23 @@ export function AppearanceSettings() {
             >
               液态玻璃渲染档位
             </Text>
-            <View style={styles.rowGap}>
-              {LIQUID_GLASS_MODES.map((opt) => {
-                const on = liquidGlassMode === opt.key;
-                return (
-                  <PrismCard
-                    key={opt.key}
-                    radius={AppCorner.md}
-                    padding={10}
-                    isSelected={on}
-                    fillsSelection
-                    fill={on ? undefined : blockBg}
-                    haptic
-                    onPress={() => setLiquidGlassMode(opt.key)}
-                    style={styles.flexItem}
-                    contentStyle={styles.centerItem}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: chipSize,
-                        fontWeight: "600",
-                        color: on
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurface,
-                      }}
-                    >
-                      {opt.label}
-                    </Text>
-                    <Text
-                      style={{
-                        marginTop: 2,
-                        fontSize: Math.max(10, hintSize - 1),
-                        color: on
-                          ? rgba(colorScheme.onPrimary, 0.84)
-                          : colorScheme.onSurfaceVariant,
-                      }}
-                    >
-                      {opt.hint}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
-            </View>
+            <PrismSegmentedControl
+              options={LIQUID_GLASS_MODES}
+              value={liquidGlassMode}
+              onChange={(next) =>
+                runThemeCrossFade(() => setLiquidGlassMode(next))
+              }
+            />
+            <Text
+              style={{
+                marginTop: 8,
+                fontSize: hintSize,
+                lineHeight: Math.round(hintSize * 1.4),
+                color: colorScheme.onSurfaceVariant,
+              }}
+            >
+              同步控制玻璃模糊、界面微动效与桌宠粒子；系统的减少动态效果设置继续优先生效。
+            </Text>
           </View>
 
           <View style={styles.groupBlock}>
@@ -680,36 +787,15 @@ export function AppearanceSettings() {
               />
             </View>
 
-            <View style={[styles.rowGap, { marginTop: 10 }]}>
-              {TEXT_SCALE_PRESETS.map((presetScale) => {
-                const on = Math.abs(textScale - presetScale) < 0.025;
-                return (
-                  <PrismCard
-                    key={presetScale}
-                    radius={AppCorner.sm}
-                    padding={7}
-                    isSelected={on}
-                    fillsSelection
-                    fill={on ? undefined : blockBg}
-                    haptic
-                    onPress={() => setTextScale(presetScale)}
-                    style={styles.flexItem}
-                    contentStyle={styles.centerItem}
-                  >
-                    <Text
-                      style={{
-                        fontSize: Math.max(11, chipSize - 0.5),
-                        fontWeight: "600",
-                        color: on
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurface,
-                      }}
-                    >
-                      {presetScale === 1 ? "标准 1.0x" : `${presetScale}x`}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
+            <View style={{ marginTop: 10 }}>
+              <PrismSegmentedControl
+                size="sm"
+                options={TEXT_SCALE_PRESETS}
+                value={activeScalePreset}
+                onChange={(next) => {
+                  if (next > 0) setTextScale(next);
+                }}
+              />
             </View>
             <Text
               style={{
@@ -724,390 +810,18 @@ export function AppearanceSettings() {
         </PrismListGroup>
       </Animated.View>
 
-      {/* 课程卡片样式（独立于全局液态玻璃） */}
-      <Animated.View entering={enter3}>
-        <PrismListGroup
-          header="课程卡片样式"
-          footer={`当前课程卡片为「${MATERIAL_LABELS[material] ?? "扁平"}」，仅作用于课表中的课程卡片，与全局液态玻璃、极光渐变和自定义壁纸互不混用。`}
-        >
-          <View style={styles.groupBlock}>
-            <Text
-              style={{
-                marginBottom: 4,
-                fontSize: bodySize,
-                fontWeight: "600",
-                color: colorScheme.onSurface,
-              }}
-            >
-              课程卡片四选一材质
-            </Text>
-            <Text
-              style={{
-                marginBottom: 12,
-                fontSize: hintSize,
-                lineHeight: Math.round(hintSize * 1.4),
-                color: colorScheme.onSurfaceVariant,
-              }}
-            >
-              液态玻璃带真实模糊与边缘微折射；柔雾玻璃呈现奶润柔光磨砂；清透无模糊更轻盈通透；扁平简洁清晰。
-            </Text>
-
-            <View className="flex-row flex-wrap justify-between gap-y-3">
-              {MATERIALS.map((m) => {
-                const selected = material === m.key;
-                return (
-                  <Pressable
-                    key={m.key}
-                    onPress={() => setMaterial(m.key)}
-                    accessibilityRole="radio"
-                    accessibilityLabel={`${m.label}，${m.hint}`}
-                    accessibilityState={{ checked: selected }}
-                    style={{ width: "48%" }}
-                  >
-                    <View
-                      style={[
-                        styles.materialFrame,
-                        {
-                          borderColor: selected
-                            ? colorScheme.primary
-                            : "transparent",
-                        },
-                      ]}
-                    >
-                      <GlassMaterialPreview material={m.key} />
-                      {selected ? (
-                        <SelectionBadge
-                          size={20}
-                          style={styles.materialBadge}
-                        />
-                      ) : null}
-                    </View>
-                    <Text
-                      style={{
-                        marginTop: 6,
-                        textAlign: "center",
-                        fontSize: chipSize,
-                        fontWeight: "600",
-                        color: selected
-                          ? colorScheme.primary
-                          : colorScheme.onSurface,
-                      }}
-                    >
-                      {m.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-
-          <View style={styles.groupBlock}>
-            <Text
-              style={{
-                marginBottom: 8,
-                fontSize: sectionLabelSize,
-                fontWeight: "600",
-                color: colorScheme.onSurfaceVariant,
-              }}
-            >
-              背景氛围色调（6 套预设）
-            </Text>
-            <View style={styles.tintGrid}>
-              {BG_TINTS.map(([key, preset]) => {
-                const on = backgroundTint === key;
-                return (
-                  <PrismCard
-                    key={key}
-                    radius={AppCorner.sm}
-                    padding={9}
-                    isSelected={on}
-                    fillsSelection
-                    fill={on ? undefined : blockBg}
-                    haptic
-                    onPress={() => setBackgroundTint(key)}
-                    style={styles.tintItem}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
-                  >
-                    <View style={styles.tintInner}>
-                      <View
-                        style={[
-                          styles.tintDot,
-                          { backgroundColor: `rgb(${preset.glowRgb[0]})` },
-                        ]}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          marginLeft: 6,
-                          flex: 1,
-                          fontSize: Math.max(11, chipSize - 0.5),
-                          fontWeight: "600",
-                          color: on
-                            ? colorScheme.onPrimary
-                            : colorScheme.onSurface,
-                        }}
-                      >
-                        {preset.label}
-                      </Text>
-                    </View>
-                  </PrismCard>
-                );
-              })}
-            </View>
-
-            <Text
-              style={{
-                marginTop: 14,
-                marginBottom: 8,
-                fontSize: sectionLabelSize,
-                fontWeight: "600",
-                color: colorScheme.onSurfaceVariant,
-              }}
-            >
-              背景光效
-            </Text>
-            <View style={styles.rowGap}>
-              {BG_EFFECTS.map((eff) => {
-                const on = backgroundEffect === eff.key;
-                return (
-                  <PrismCard
-                    key={eff.key}
-                    radius={AppCorner.md}
-                    padding={10}
-                    isSelected={on}
-                    fillsSelection
-                    fill={on ? undefined : blockBg}
-                    haptic
-                    onPress={() => setBackgroundEffect(eff.key)}
-                    style={styles.flexItem}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: on }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: chipSize,
-                        fontWeight: "600",
-                        color: on
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurface,
-                      }}
-                    >
-                      {eff.label}
-                    </Text>
-                    <Text
-                      style={{
-                        marginTop: 2,
-                        fontSize: Math.max(10, hintSize - 1),
-                        color: on
-                          ? rgba(colorScheme.onPrimary, 0.84)
-                          : colorScheme.onSurfaceVariant,
-                      }}
-                    >
-                      {eff.hint}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
-            </View>
-
-            <Text
-              style={{
-                marginTop: 14,
-                marginBottom: 8,
-                fontSize: sectionLabelSize,
-                fontWeight: "600",
-                color: colorScheme.onSurfaceVariant,
-              }}
-            >
-              自定义背景图
-            </Text>
-            <View style={styles.wallpaperRow}>
-              <View
-                style={[
-                  styles.wallpaperThumb,
-                  { backgroundColor: blockBg },
-                ]}
-              >
-                {backgroundImage ? (
-                  <Image
-                    source={{ uri: backgroundImage }}
-                    style={StyleSheet.absoluteFill}
-                    resizeMode="cover"
-                  />
-                ) : (
-                  <Ionicons
-                    name="image-outline"
-                    size={20}
-                    color={colorScheme.onSurfaceVariant}
-                  />
-                )}
-              </View>
-              <View style={styles.wallpaperActions}>
-                <PrismButton
-                  label={backgroundImage ? "更换背景图" : "上传背景图"}
-                  size="section"
-                  fullWidth
-                  onPress={async () => {
-                    try {
-                      const img = await pickImageForBackground();
-                      if (img) setBackgroundImage(img.uri);
-                    } catch {
-                      Alert.alert("无法读取图片", "请检查相册权限后重试。");
-                    }
-                  }}
-                />
-                {backgroundImage ? (
-                  <PrismButton
-                    label="恢复默认渐变"
-                    variant="tonal"
-                    size="section"
-                    fullWidth
-                    onPress={() => setBackgroundImage(null)}
-                  />
-                ) : null}
-              </View>
-            </View>
-
-            {backgroundImage ? (
-              <View style={{ marginTop: 12 }}>
-                <Text
-                  style={{
-                    marginBottom: 8,
-                    fontSize: hintSize,
-                    fontWeight: "600",
-                    color: colorScheme.onSurfaceVariant,
-                  }}
-                >
-                  壁纸遮罩浓度（提升课表文字清晰度）
-                </Text>
-                <View style={styles.rowGap}>
-                  {BG_DIM_LEVELS.map((lvl) => {
-                    const on = Math.abs(backgroundDim - lvl.value) < 0.05;
-                    return (
-                      <PrismCard
-                        key={lvl.label}
-                        radius={AppCorner.sm}
-                        padding={8}
-                        isSelected={on}
-                        fillsSelection
-                        fill={on ? undefined : blockBg}
-                        haptic
-                        onPress={() => setBackgroundDim(lvl.value)}
-                        style={styles.flexItem}
-                        contentStyle={styles.centerItem}
-                        accessibilityRole="radio"
-                        accessibilityState={{ checked: on }}
-                      >
-                        <Text
-                          style={{
-                            fontSize: Math.max(11, chipSize - 0.5),
-                            fontWeight: "600",
-                            color: on
-                              ? colorScheme.onPrimary
-                              : colorScheme.onSurface,
-                          }}
-                        >
-                          {lvl.label}
-                        </Text>
-                      </PrismCard>
-                    );
-                  })}
-                </View>
-              </View>
-            ) : null}
-          </View>
-        </PrismListGroup>
-      </Animated.View>
-
-      {/* 添加自定义主题色面板 */}
-      <PrismSheet
+      <ColorPickerSheet
         visible={addColorOpen}
-        onClose={() => setAddColorOpen(false)}
         title="添加自定义主题色"
-      >
-        <View style={styles.sheetBody}>
-          <View style={styles.hexPreviewRow}>
-            <View
-              style={[
-                styles.hexPreviewDot,
-                {
-                  backgroundColor:
-                    parsedHexPreview ?? colorScheme.surfaceContainerHighest,
-                  borderColor: colorScheme.outlineVariant,
-                },
-              ]}
-            />
-            <TextInput
-              accessibilityLabel="十六进制主题色"
-              value={hexInput}
-              onChangeText={(text) => {
-                setHexInput(text);
-                setHexError("");
-              }}
-              placeholder="#007AFF"
-              placeholderTextColor={colorScheme.onSurfaceVariant}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              maxLength={7}
-              style={[
-                styles.hexInput,
-                {
-                  backgroundColor: resolveSurfaceColor(colorScheme, "block"),
-                  color: colorScheme.onSurface,
-                  fontSize: bodySize,
-                },
-              ]}
-            />
-          </View>
-
-          {hexError ? (
-            <Text
-              style={{
-                fontSize: hintSize,
-                color: colorScheme.error,
-              }}
-            >
-              {hexError}
-            </Text>
-          ) : null}
-
-          <Text
-            style={{
-              fontSize: hintSize,
-              fontWeight: "600",
-              color: colorScheme.onSurfaceVariant,
-            }}
-          >
-            推荐色值
-          </Text>
-          <View style={styles.suggestionRow}>
-            {EXTRA_COLOR_SUGGESTIONS.map((hex) => (
-              <Pressable
-                key={hex}
-                onPress={() => {
-                  setHexInput(hex);
-                  setHexError("");
-                }}
-                accessibilityRole="button"
-                accessibilityLabel={`选择推荐色 ${hex}`}
-                style={[
-                  styles.suggestionDot,
-                  {
-                    backgroundColor: hex,
-                    borderColor:
-                      parsedHexPreview === hex
-                        ? colorScheme.onSurface
-                        : "transparent",
-                  },
-                ]}
-              />
-            ))}
-          </View>
-
-          <PrismButton label="添加并应用" onPress={handleSubmitHex} fullWidth />
-        </View>
-      </PrismSheet>
+        initialColor={normalizedSelected}
+        suggestions={EXTRA_COLOR_SUGGESTIONS}
+        applyLabel="添加并应用"
+        onClose={() => setAddColorOpen(false)}
+        onApply={(hex) => {
+          setAddColorOpen(false);
+          runThemeCrossFade(() => addCustomColor(hex));
+        }}
+      />
     </View>
   );
 }
@@ -1121,14 +835,15 @@ const styles = StyleSheet.create({
   groupBlock: {
     padding: 16,
   },
+  switchBlock: {
+    paddingVertical: 11,
+    minHeight: 52,
+    justifyContent: "center",
+  },
   headerActions: {
     flexDirection: "row",
     alignItems: "center",
     gap: 2,
-  },
-  rowGap: {
-    flexDirection: "row",
-    gap: 8,
   },
   rowBetween: {
     flexDirection: "row",
@@ -1139,38 +854,20 @@ const styles = StyleSheet.create({
   flexItem: {
     flex: 1,
   },
-  centerItem: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
   swatchGrid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 12,
+    gap: 10,
   },
-  swatchBtn: {
-    position: "relative",
-  },
-  swatchCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: AppCorner.full,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  removeBadge: {
-    position: "absolute",
-    top: -3,
-    right: -3,
-    width: 18,
-    height: 18,
-    borderRadius: AppCorner.full,
+  swatchHitArea: {
+    width: 44,
+    height: 44,
     alignItems: "center",
     justifyContent: "center",
   },
   swatchAdd: {
-    width: 40,
-    height: 40,
+    width: 32,
+    height: 32,
     borderRadius: AppCorner.full,
     borderWidth: 1,
     borderStyle: "dashed",
@@ -1256,41 +953,5 @@ const styles = StyleSheet.create({
   wallpaperActions: {
     flex: 1,
     gap: 8,
-  },
-  sheetBody: {
-    paddingHorizontal: 20,
-    paddingBottom: 20,
-    paddingTop: 6,
-    gap: 14,
-  },
-  hexPreviewRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-  },
-  hexPreviewDot: {
-    width: 44,
-    height: 44,
-    borderRadius: AppCorner.full,
-    borderWidth: 1,
-  },
-  hexInput: {
-    flex: 1,
-    height: 46,
-    borderRadius: AppCorner.md,
-    borderCurve: "continuous",
-    paddingHorizontal: 14,
-    fontWeight: "600",
-  },
-  suggestionRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
-  },
-  suggestionDot: {
-    width: 34,
-    height: 34,
-    borderRadius: AppCorner.full,
-    borderWidth: 2,
   },
 });

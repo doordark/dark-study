@@ -622,17 +622,120 @@ async function run() {
   assert.equal(invalidPreview.hasChanges, false);
   assert.match(invalidPreview.changes[0].result, /失败/);
 
-  /* 6. UI wiring checks */
-  const aiPetSettingsSrc = fs.readFileSync(path.join(root, "src/screens/settings/AiPetSettings.tsx"), "utf8");
+  /* 6. Simplified skill controls: schedule privacy, theme control, web search routing */
+  const { useWhalePersona } = appEnv.load("src/store/useWhalePersona.ts");
+  await useWhalePersona.persist.rehydrate();
+  const basePersona = useWhalePersona.getState().persona;
+
+  // 6a. Disabling skills.schedule omits all schedule/task/freeSlots/grades/attendance live blocks
+  useWhalePersona.getState().updateAgent({
+    skills: { ...basePersona.agent.skills, schedule: false },
+  });
+  const snapNoSchedule = aiMod.buildLiveSnapshotFromCtx(ctx, sundayNow);
+  assert.equal(snapNoSchedule.todayCourses, undefined, "todayCourses must be omitted when skills.schedule=false");
+  assert.equal(snapNoSchedule.freeSlots, undefined, "freeSlots must be omitted when skills.schedule=false");
+  assert.equal(snapNoSchedule.gradesSummary, undefined, "gradesSummary must be omitted when skills.schedule=false");
+  assert.equal(snapNoSchedule.pendingTasks, undefined, "pendingTasks must be omitted when skills.schedule=false");
+  assert.equal(snapNoSchedule.attendanceAlerts, undefined, "attendanceAlerts must be omitted when skills.schedule=false");
+  useWhalePersona.getState().updateAgent({
+    skills: { ...basePersona.agent.skills, schedule: true },
+  });
+  const snapScheduleRestored = aiMod.buildLiveSnapshotFromCtx(ctx, sundayNow);
+  assert.equal(snapScheduleRestored.todayCourses, "今天没有排课");
+  assert.ok(snapScheduleRestored.gradesSummary && snapScheduleRestored.gradesSummary.includes("总GPA"));
+
+  // 6b. Full appearance settings backend control via whaleThemeControl
+  const themeCtrl = appEnv.load("src/utils/whaleThemeControl.ts");
+  assert.equal(themeCtrl.sanitizeWhaleThemePatch(null), null);
+  assert.equal(themeCtrl.sanitizeWhaleThemePatch({ primaryColor: "not-a-color", textScale: "bad" }), null);
+
+  const sanitized = themeCtrl.sanitizeWhaleThemePatch({
+    appearance: "dark",
+    primaryColor: "#10b981",
+    colorStyle: "soft",
+    material: "glass",
+    liquidGlassMode: "standard",
+    floatingNavBar: false,
+    tabAnimation: "slide",
+    textScale: 1.9, // clamped to 1.4
+  });
+  assert.deepEqual(sanitized, {
+    appearance: "dark",
+    primaryColor: "#10B981",
+    colorStyle: "soft",
+    material: "glass",
+    liquidGlassMode: "standard",
+    floatingNavBar: false,
+    tabAnimation: "slide",
+    textScale: 1.4,
+  });
+
+  const themeChanges = themeCtrl.applyWhaleThemePatch(sanitized);
+  assert.ok(themeChanges.length >= 6);
+  const updatedSettings = useSettings.getState();
+  assert.equal(updatedSettings.appearance, "dark");
+  assert.equal(updatedSettings.primaryColor, "#10B981");
+  assert.ok(updatedSettings.customColors.includes("#10B981"));
+  assert.equal(updatedSettings.backgroundMode, "solid", "colorStyle patch without backgroundMode switches to solid");
+  assert.equal(updatedSettings.colorStyle, "soft");
+  assert.equal(updatedSettings.material, "glass");
+  assert.equal(updatedSettings.liquidGlassMode, "standard");
+  assert.equal(updatedSettings.floatingNavBar, false);
+  assert.equal(updatedSettings.tabAnimation, "slide");
+  assert.equal(updatedSettings.textScale, 1.4);
+
+  const gradientChanges = themeCtrl.applyWhaleThemePatch({
+    backgroundTint: "mint",
+    backgroundEffect: "plain",
+    resetThemeColors: true,
+  });
+  assert.ok(gradientChanges.some((c) => c.includes("薄荷绿")));
+  assert.equal(useSettings.getState().backgroundMode, "gradient");
+  assert.equal(useSettings.getState().backgroundTint, "mint");
+  assert.equal(useSettings.getState().backgroundEffect, "plain");
+  const appearanceDesc = themeCtrl.describeCurrentAppearanceSettings();
+  assert.match(appearanceDesc, /明暗外观=深色/);
+  assert.match(appearanceDesc, /渐变色调=薄荷绿/);
+
+  // 6c. Web search routing: DeepSeek official respects toggle; non-DeepSeek uses fallback web tools
+  const { useWhalePersona: agentPersonaStore } = agentEnv.load("src/store/useWhalePersona.ts");
+  const { useSettings: agentSettingsStore } = agentEnv.load("src/store/useSettings.ts");
+  await Promise.all([agentPersonaStore.persist.rehydrate(), agentSettingsStore.persist.rehydrate()]);
+
+  agentSettingsStore.getState().setAiProvider("deepseek");
+  agentPersonaStore.getState().updateAgent({ webSearchEnabled: false });
+  const dsOffPrompt = whaleAgent.buildWhaleAgentPromptPreview(agentPersonaStore.getState().persona);
+  assert.match(dsOffPrompt, /设置 → AI 设置/);
+  assert.doesNotMatch(dsOffPrompt, /deepseek_web_search/);
+
+  agentSettingsStore.getState().setAiProvider("siliconflow");
+  const sfPrompt = whaleAgent.buildWhaleAgentPromptPreview(agentPersonaStore.getState().persona);
+  assert.match(sfPrompt, /fallback_web_search/);
+
+  agentSettingsStore.getState().setAiProvider("deepseek");
+  agentPersonaStore.getState().updateAgent({ webSearchEnabled: true });
+
+  /* 7. UI wiring checks */
+  const assistantScreenSrc = fs.readFileSync(path.join(root, "src/screens/AssistantScreen.tsx"), "utf8");
   const reminderSettingsSrc = fs.readFileSync(path.join(root, "src/screens/settings/ReminderWidgetSettings.tsx"), "utf8");
+  const courseReminderSettingsSrc = fs.readFileSync(path.join(root, "src/components/CourseReminderSettings.tsx"), "utf8");
   const whaleSettingsSrc = fs.readFileSync(path.join(root, "src/screens/WhaleSettingsScreen.tsx"), "utf8");
-  assert.ok(aiPetSettingsSrc.includes("成绩感知"), "AiPetSettings AI entry subtitle must mention 成绩感知");
-  assert.ok(whaleSettingsSrc.includes("允许大肥鱼参考成绩与空课"), "WhaleSettingsScreen must expose whaleShareGrades toggle");
-  assert.ok(whaleSettingsSrc.includes("whaleShareGrades"), "WhaleSettingsScreen must bind whaleShareGrades");
-  assert.ok(reminderSettingsSrc.includes("常驻上课进度通知"), "ReminderWidgetSettings must expose liveClassNotification toggle");
-  assert.ok(reminderSettingsSrc.includes("liveClassNotification"), "ReminderWidgetSettings must bind liveClassNotification");
-  assert.ok(reminderSettingsSrc.includes("ensureReminderPermission"), "ReminderWidgetSettings must request notification permission when enabling liveClassNotification");
-  assert.ok(reminderSettingsSrc.includes("Linking.openSettings"), "ReminderWidgetSettings must offer Linking.openSettings fallback on permission denial");
+  const aiPetSettingsSrc = fs.readFileSync(path.join(root, "src/screens/settings/AiPetSettings.tsx"), "utf8");
+  assert.ok(assistantScreenSrc.includes('router.push("/whale-settings")'), "The assistant links to its settings");
+  assert.ok(whaleSettingsSrc.includes("读取与操作课表"), "WhaleSettingsScreen must expose integrated schedule skill");
+  assert.ok(whaleSettingsSrc.includes("调整主题与背景"), "WhaleSettingsScreen must expose theme/background skill");
+  assert.ok(whaleSettingsSrc.includes("setWhaleShareGrades"), "WhaleSettingsScreen must sync whaleShareGrades with schedule skill");
+  assert.ok(
+    aiPetSettingsSrc.includes('aiProvider === "deepseek"') &&
+      aiPetSettingsSrc.includes('title="联网搜索"') &&
+      aiPetSettingsSrc.includes("webSearchEnabled"),
+    "AiPetSettings must host DeepSeek web search switch",
+  );
+  assert.ok(reminderSettingsSrc.includes("<CourseReminderSettings />"), "ReminderWidgetSettings must render CourseReminderSettings");
+  assert.ok(courseReminderSettingsSrc.includes("常驻上课进度通知"), "CourseReminderSettings must expose liveClassNotification toggle");
+  assert.ok(courseReminderSettingsSrc.includes("liveClassNotification"), "CourseReminderSettings must bind liveClassNotification");
+  assert.ok(courseReminderSettingsSrc.includes("ensureReminderPermission"), "CourseReminderSettings must request notification permission when enabling liveClassNotification");
+  assert.ok(courseReminderSettingsSrc.includes("Linking.openSettings"), "CourseReminderSettings must offer Linking.openSettings fallback on permission denial");
 
   const assistantChatSrc = fs.readFileSync(path.join(root, "src/components/assistant/useAssistantChat.ts"), "utf8");
   const assistantWidgetsSrc = fs.readFileSync(path.join(root, "src/components/assistant/AssistantChatWidgets.tsx"), "utf8");

@@ -1,7 +1,8 @@
 import palette from "./widgetPalette.json";
 
-/** 桌面小组件主题色（与 plugins/withCourseWidgets.js 共用同一份 JSON） */
+/** 桌面小组件主题色（"theme" 跟随应用主题色，其余预设与 plugins/withCourseWidgets.js 共用同一份 JSON） */
 export type WidgetAccent =
+  | "theme"
   | "default"
   | "black"
   | "white"
@@ -20,7 +21,7 @@ export type WidgetAccent =
   | "gray";
 
 export interface WidgetAccentPalette {
-  key: WidgetAccent;
+  key: Exclude<WidgetAccent, "theme">;
   label: string;
   /** 色板主色，用于设置页色块与预览 */
   color: string;

@@ -16,6 +16,20 @@ export interface ScheduleIcsBuild {
   eventCount: number;
 }
 
+export interface ScheduleIcsOptions {
+  /** 指定教学周；不传表示整学期 */
+  week?: number;
+  /** 是否包含周六、周日；默认 true */
+  includeWeekend?: boolean;
+}
+
+export type ScheduleTextFormat = "agenda" | "markdown";
+
+export interface ScheduleTextOptions {
+  format?: ScheduleTextFormat;
+  includeWeekend?: boolean;
+}
+
 export interface ScheduleStats {
   /** 去重后的课程门数（按课程名 + 教师） */
   uniqueCourseCount: number;
@@ -82,10 +96,24 @@ function sanitizeUidToken(value: string): string {
   return value.replace(/[^A-Za-z0-9._-]/g, "_") || "item";
 }
 
-function buildScheduleIcs(schedule: Schedule, now = new Date()): ScheduleIcsBuild {
+function buildScheduleIcs(
+  schedule: Schedule,
+  options?: ScheduleIcsOptions,
+  now = new Date(),
+): ScheduleIcsBuild {
   const totalWeeks = resolveTotalWeeks(schedule);
   const dtStamp = formatIcsUtcStamp(now);
-  const calName = escapeIcsText(schedule.name?.trim() || "Dark Study 课表");
+  const includeWeekend = options?.includeWeekend !== false;
+  const maxWeekday = includeWeekend ? 7 : 5;
+  const targetWeek =
+    options?.week != null && Number.isInteger(options.week)
+      ? Math.min(totalWeeks, Math.max(1, options.week))
+      : undefined;
+  const calTitle =
+    targetWeek != null
+      ? `${schedule.name?.trim() || "Dark Study 课表"} · 第 ${targetWeek} 周`
+      : schedule.name?.trim() || "Dark Study 课表";
+  const calName = escapeIcsText(calTitle);
 
   const lines: string[] = [
     "BEGIN:VCALENDAR",
@@ -123,7 +151,7 @@ function buildScheduleIcs(schedule: Schedule, now = new Date()): ScheduleIcsBuil
     if (
       !Number.isInteger(course.weekday) ||
       course.weekday < 1 ||
-      course.weekday > 7
+      course.weekday > maxWeekday
     ) {
       continue;
     }
@@ -139,7 +167,13 @@ function buildScheduleIcs(schedule: Schedule, now = new Date()): ScheduleIcsBuil
     }
 
     const uniqueWeeks = [...new Set(course.weeks)]
-      .filter((w) => Number.isInteger(w) && w >= 1 && w <= totalWeeks)
+      .filter(
+        (w) =>
+          Number.isInteger(w) &&
+          w >= 1 &&
+          w <= totalWeeks &&
+          (targetWeek === undefined || w === targetWeek),
+      )
       .sort((a, b) => a - b);
 
     const periodText =
@@ -201,23 +235,39 @@ function buildScheduleIcs(schedule: Schedule, now = new Date()): ScheduleIcsBuil
   };
 }
 
+/** 统计指定范围下可导出的 .ics 日程条数 */
+export function countScheduleIcsEvents(
+  schedule: Schedule,
+  options?: ScheduleIcsOptions,
+): number {
+  return buildScheduleIcs(schedule, options).eventCount;
+}
+
 /** 导出标准 RFC 5545 `.ics` 日历文本（使用 CRLF 与 Asia/Shanghai 时区） */
-export function exportScheduleToIcs(schedule: Schedule): string {
-  return buildScheduleIcs(schedule).ics;
+export function exportScheduleToIcs(
+  schedule: Schedule,
+  options?: ScheduleIcsOptions,
+): string {
+  return buildScheduleIcs(schedule, options).ics;
 }
 
 /** 将课表写入缓存 `.ics` 文件并唤起系统分享面板（Web 端走下载或文本分享回退） */
 export async function shareScheduleIcsFile(
   schedule: Schedule,
+  options?: ScheduleIcsOptions,
 ): Promise<{ uri: string; eventCount: number }> {
-  const { ics, eventCount } = buildScheduleIcs(schedule);
+  const { ics, eventCount } = buildScheduleIcs(schedule, options);
   const safeBase =
     (schedule.name || "schedule")
       .trim()
       .replace(/[\\/:*?"<>|\s]+/g, "_")
       .slice(0, 48) || "schedule";
-  const fileName = `DarkStudy-${safeBase}.ics`;
-  const title = `${schedule.name || "Dark Study"} 课表 (.ics)`;
+  const weekTag = options?.week != null ? `-w${options.week}` : "";
+  const fileName = `DarkStudy-${safeBase}${weekTag}.ics`;
+  const title =
+    options?.week != null
+      ? `${schedule.name || "Dark Study"} 第${options.week}周课表 (.ics)`
+      : `${schedule.name || "Dark Study"} 课表 (.ics)`;
 
   if (Platform.OS === "web") {
     if (
@@ -254,12 +304,78 @@ export async function shareScheduleIcsFile(
   return { uri: file.uri, eventCount };
 }
 
-/** 生成适合复制/分享的纯文本课表摘要（传入 week 时仅输出指定教学周） */
+function escapeMdCell(value: string): string {
+  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ").trim() || "—";
+}
+
+/** 生成适合复制/分享的课表文本（支持「简洁日程」与「Markdown 表格」两种特化格式） */
 export function formatScheduleTextSummary(
   schedule: Schedule,
   week?: number,
+  options?: ScheduleTextOptions,
 ): string {
   const totalWeeks = resolveTotalWeeks(schedule);
+  const format = options?.format ?? "agenda";
+  const maxWeekday = options?.includeWeekend === false ? 5 : 7;
+
+  if (format === "markdown") {
+    const title =
+      week != null
+        ? `# ${schedule.name} · 第 ${week} 周课表`
+        : `# ${schedule.name} · 整学期课表`;
+    const sub = `> ${schedule.startDate} ~ ${schedule.endDate}（共 ${totalWeeks} 周）`;
+    const lines: string[] = [title, "", sub, ""];
+
+    const headerCols =
+      week != null
+        ? ["星期", "节次", "时间", "课程", "教室", "教师"]
+        : ["星期", "节次", "时间", "课程", "教室", "教师", "周次"];
+    lines.push(`| ${headerCols.join(" | ")} |`);
+    lines.push(`| ${headerCols.map(() => "---").join(" | ")} |`);
+
+    let count = 0;
+    for (let day = 1; day <= maxWeekday; day++) {
+      const dayCourses = schedule.courses
+        .filter(
+          (c) => c.weekday === day && (week == null || c.weeks.includes(week)),
+        )
+        .sort(
+          (a, b) =>
+            a.startPeriod - b.startPeriod ||
+            a.endPeriod - b.endPeriod ||
+            a.name.localeCompare(b.name),
+        );
+      for (const c of dayCourses) {
+        count += 1;
+        const t = getCourseTime(schedule.periods, c.startPeriod, c.endPeriod, c);
+        const periodText =
+          c.startPeriod === c.endPeriod
+            ? `第${c.startPeriod}节`
+            : `第${c.startPeriod}-${c.endPeriod}节`;
+        const row = [
+          WEEKDAY_LABELS[day - 1] ?? `周${day}`,
+          periodText,
+          `${t.startTime}-${t.endTime}`,
+          escapeMdCell(c.name),
+          escapeMdCell(c.classroom ?? ""),
+          escapeMdCell(c.teacher ?? ""),
+        ];
+        if (week == null) {
+          row.push(escapeMdCell(formatWeeksCompact(c.weeks)));
+        }
+        lines.push(`| ${row.join(" | ")} |`);
+      }
+    }
+
+    if (count === 0) {
+      lines.push(
+        "",
+        week != null ? `> 第 ${week} 周暂无课程安排` : "> 当前课表暂无课程安排",
+      );
+    }
+    return lines.join("\n");
+  }
+
   const header =
     week != null
       ? `【${schedule.name} · 第 ${week} 周课表】`
@@ -268,7 +384,7 @@ export function formatScheduleTextSummary(
   const lines: string[] = [header, sub];
 
   let count = 0;
-  for (let day = 1; day <= 7; day++) {
+  for (let day = 1; day <= maxWeekday; day++) {
     const dayCourses = schedule.courses
       .filter(
         (c) =>

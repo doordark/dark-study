@@ -1,17 +1,20 @@
 import { coursePalette } from "@/constants/palette";
 import type { WidgetAccent } from "@/constants/widgetPalette";
 import type { Schedule } from "@/types";
-import type {
-  WidgetDisplayMode,
-  WidgetShape,
-  WidgetSurfaceStyle,
-  WidgetTheme,
+import {
+  resolveWidgetSurfaceStyle,
+  type WidgetDisplayMode,
+  type WidgetShape,
+  type WidgetSurfaceStyle,
+  type WidgetTheme,
+  type WidgetThemeColors,
 } from "@/utils/courseWidget";
 import { NativeModules, Platform } from "react-native";
 
 export interface WidgetSyncExtras {
   style?: WidgetSurfaceStyle;
   mode?: WidgetDisplayMode;
+  themeColors?: WidgetThemeColors;
 }
 
 interface CourseWidgetModule {
@@ -80,8 +83,9 @@ export async function syncCourseWidgets(
     accent,
     colorPalette: courseColors,
   };
-  if (cachedExtras.style) payload.style = cachedExtras.style;
+  if (cachedExtras.style) payload.style = resolveWidgetSurfaceStyle(cachedExtras.style);
   if (cachedExtras.mode) payload.mode = cachedExtras.mode;
+  if (cachedExtras.themeColors) payload.themeColors = cachedExtras.themeColors;
   await native.sync(JSON.stringify(payload));
 }
 

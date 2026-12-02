@@ -47,7 +47,7 @@ const shapes = [
 // 主题色与 src/constants/widgetPalette.json 共用同一份数据，保证原生组件和设置页预览一致
 const accents = require("../src/constants/widgetPalette.json");
 const themes = ["dark", "light"];
-const styles = ["frosted", "porcelain", "tinted"];
+const styles = ["prism", "glass", "frosted", "flat"];
 
 // 课程色板与 src/constants/palette.ts 保持一致，纯 XML shape 无位图开销
 const courseColors = [
@@ -84,21 +84,53 @@ function solidShapeXml(fillColor, radiusDp, strokeColor = null) {
 </shape>`;
 }
 
+function bubbleCardLayerXml(startColor, endColor, sheenStart, sheenEnd, strokeColor, radiusDp = 24) {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+  <item>
+    <shape android:shape="rectangle">
+      <gradient android:angle="270" android:startColor="${startColor}" android:endColor="${endColor}" android:type="linear" />
+      <corners android:radius="${radiusDp}dp" />
+    </shape>
+  </item>
+  <item>
+    <shape android:shape="rectangle">
+      <gradient android:angle="315" android:startColor="${sheenStart}" android:endColor="${sheenEnd}" android:type="linear" />
+      <corners android:radius="${radiusDp}dp" />
+      <stroke android:width="1dp" android:color="${strokeColor}" />
+    </shape>
+  </item>
+</layer-list>`;
+}
+
 /**
  * 根容器采用 @android:id/background，配合 Android 12+ 系统自动圆角裁剪与启动过渡动画。
- * 布局只使用 RemoteViews 原生白名单组件（LinearLayout / TextView），杜绝自定义 View 与 View 占位标签。
+ * 内置 widget_dynamic_bg 用于「跟随应用主题」实时 HCT 配色，其余预设使用静态 XML Drawable。
+ * 布局只使用 RemoteViews 原生白名单组件（FrameLayout / ImageView / LinearLayout / TextView），杜绝自定义 View 与 View 占位标签。
  */
 const widgetLayout = `<?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:paddingLeft="14dp"
-    android:paddingRight="14dp"
-    android:paddingTop="10dp"
-    android:paddingBottom="6dp"
-    android:background="@drawable/course_widget_bg_default_frosted_light">
+    android:background="@drawable/course_widget_bg_default_prism_light">
+
+  <ImageView
+      android:id="@+id/widget_dynamic_bg"
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:scaleType="fitXY"
+      android:visibility="gone"
+      android:contentDescription="@null" />
+
+  <LinearLayout
+      android:layout_width="match_parent"
+      android:layout_height="match_parent"
+      android:orientation="vertical"
+      android:paddingLeft="14dp"
+      android:paddingRight="14dp"
+      android:paddingTop="10dp"
+      android:paddingBottom="6dp">
 
   <LinearLayout
       android:id="@+id/widget_header"
@@ -215,7 +247,8 @@ const widgetLayout = `<?xml version="1.0" encoding="utf-8"?>
         android:textColor="#64748B"
         android:visibility="gone" />
   </LinearLayout>
-</LinearLayout>`;
+  </LinearLayout>
+</FrameLayout>`;
 
 /** 标准/宽卡课程项：圆角柔和底卡 + 左侧圆润彩条 + 右上状态胶囊 + 时间教室一行呈现（2 行紧凑不裁切） */
 const rowLayout = `<?xml version="1.0" encoding="utf-8"?>
@@ -440,7 +473,7 @@ const previewSquareLayout = `<?xml version="1.0" encoding="utf-8"?>
     android:paddingRight="10dp"
     android:paddingTop="8dp"
     android:paddingBottom="4dp"
-    android:background="@drawable/course_widget_bg_default_porcelain_light">
+    android:background="@drawable/course_widget_bg_default_prism_light">
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="5dp">
     <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="我的课表" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textSize="11.5sp" android:textStyle="bold" android:textColor="#172033" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="周三" android:includeFontPadding="false" android:textSize="10sp" android:textStyle="bold" android:textColor="#0284C7" />
@@ -457,7 +490,7 @@ const previewRectangleLayout = `<?xml version="1.0" encoding="utf-8"?>
     android:paddingRight="15dp"
     android:paddingTop="12dp"
     android:paddingBottom="7dp"
-    android:background="@drawable/course_widget_bg_default_porcelain_light">
+    android:background="@drawable/course_widget_bg_default_prism_light">
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
     <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Dark Study 课表" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textSize="13sp" android:textStyle="bold" android:textColor="#172033" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="11.25 第11周" android:includeFontPadding="false" android:textSize="11sp" android:textColor="#64748B" />
@@ -475,7 +508,7 @@ const previewLargeLayout = `<?xml version="1.0" encoding="utf-8"?>
     android:paddingRight="15dp"
     android:paddingTop="13dp"
     android:paddingBottom="8dp"
-    android:background="@drawable/course_widget_bg_default_porcelain_light">
+    android:background="@drawable/course_widget_bg_default_prism_light">
   <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="9dp">
     <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:text="Dark Study 课表" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textSize="13.5sp" android:textStyle="bold" android:textColor="#172033" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="11.25 第11周" android:includeFontPadding="false" android:textSize="11sp" android:textColor="#64748B" />
@@ -654,26 +687,39 @@ ${shapes.map((s) => `  <string name="course_widget_description_${s.name.toLowerC
         );
       }
 
-      // 每种主题色 × 表面质感（清透玻璃 / 澎湃瓷卡 / 主题彩卡）× 深浅模式生成圆角渐变卡片
+      // 每种主题色 × 4 种表面质感（玻璃 / 气泡 / 柔雾 / 扁平）× 深浅模式生成圆角渐变卡片
       for (const accent of accents) {
         for (const theme of themes) {
           const isDark = theme === "dark";
           for (const style of styles) {
+            if (style === "glass") {
+              const startHex = androidColor(isDark ? accent.bgDark : accent.bgLight, isDark ? "AD" : "C2");
+              const endHex = androidColor(isDark ? accent.bgDarkEnd : accent.bgLightEnd, isDark ? "C7" : "D1");
+              const sheenStart = isDark ? "#29FFFFFF" : "#85FFFFFF";
+              const sheenEnd = isDark ? "#0AFFFFFF" : "#22FFFFFF";
+              const strokeHex = isDark ? androidColor(accent.borderDark, "B8") : "#EBFFFFFF";
+              write(
+                `res/drawable/course_widget_bg_${accent.key}_${style}_${theme}.xml`,
+                bubbleCardLayerXml(startHex, endHex, sheenStart, sheenEnd, strokeHex, 24),
+              );
+              continue;
+            }
             let startHex;
             let endHex;
             let strokeHex;
-            if (style === "porcelain") {
-              startHex = androidColor(isDark ? accent.porcelainDark : accent.porcelainLight, "F5");
-              endHex = androidColor(isDark ? accent.porcelainDarkEnd : accent.porcelainLightEnd, "F5");
-              strokeHex = androidColor(isDark ? accent.borderDark : accent.borderLight, isDark ? "5C" : "8C");
+            if (style === "prism") {
+              startHex = androidColor(isDark ? accent.porcelainDark : "#FFFFFF", isDark ? "B8" : "AD");
+              endHex = androidColor(isDark ? accent.bgDark : accent.porcelainLight, isDark ? "C7" : "BD");
+              strokeHex = isDark ? "#3DFFFFFF" : "#E0FFFFFF";
             } else if (style === "frosted") {
-              startHex = androidColor(isDark ? accent.bgDark : accent.porcelainLight, isDark ? "D6" : "DB");
-              endHex = androidColor(isDark ? accent.bgDarkEnd : accent.bgLight, isDark ? "E0" : "E0");
-              strokeHex = androidColor(isDark ? accent.borderDark : accent.borderLight, isDark ? "9E" : "B8");
+              startHex = androidColor(isDark ? accent.porcelainDark : accent.porcelainLight, "EB");
+              endHex = androidColor(isDark ? accent.bgDark : accent.porcelainLightEnd, "F0");
+              strokeHex = androidColor(isDark ? accent.borderDark : accent.borderLight, isDark ? "7A" : "9E");
             } else {
-              startHex = androidColor(isDark ? accent.bgDark : accent.bgLight, "FA");
-              endHex = androidColor(isDark ? accent.bgDarkEnd : accent.bgLightEnd, "FA");
-              strokeHex = androidColor(isDark ? accent.borderDark : accent.borderLight, "E6");
+              // flat：100% 纯实色
+              startHex = androidColor(isDark ? accent.bgDark : accent.bgLight, "FF");
+              endHex = androidColor(isDark ? accent.bgDarkEnd : accent.bgLightEnd, "FF");
+              strokeHex = androidColor(isDark ? accent.borderDark : accent.borderLight, "FF");
             }
             write(
               `res/drawable/course_widget_bg_${accent.key}_${style}_${theme}.xml`,

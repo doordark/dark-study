@@ -16,7 +16,13 @@ export interface ImportRowSource {
 
 export type TaskResult =
   | { type: "schedule"; schedule: Schedule; sources?: ImportRowSource[] }
-  | { type: "periods"; periods: Period[]; scheduleId?: string }
+  | {
+      type: "periods";
+      periods: Period[];
+      scheduleId?: string;
+      periodScope?: "all" | string;
+      periodPresetId?: string;
+    }
   | {
       type: "grades";
       grades: GradeDraft[];

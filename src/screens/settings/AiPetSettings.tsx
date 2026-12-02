@@ -1,23 +1,16 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { router } from "expo-router";
 import React, { useEffect, useRef, useState } from "react";
-import {
-  Alert,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated from "react-native-reanimated";
 
 import {
+  prismAlert,
   PrismButton,
-  PrismCard,
   PrismListGroup,
   PrismRow,
   PrismSheet,
+  PrismSwitch,
+  PrismTextField,
 } from "@/components/prism";
 import {
   AI_PROVIDER_PRESETS,
@@ -26,33 +19,44 @@ import {
   resolveAiRuntimeConfig,
   type AiProviderId,
 } from "@/constants/aiProviders";
+import { getAiCredentialSlot } from "@/services/aiCredentials";
 import { testDeepSeekConnection } from "@/services/deepseek";
 import { useSettings } from "@/store/useSettings";
-import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import { rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner } from "@/theme/prismTokens";
+import { getWhaleAgentConfig } from "@/utils/whalePersona";
 
 import { useCardEnter } from "./SettingsShared";
 
+function IconBadge({ icon }: { icon: keyof typeof Ionicons.glyphMap }) {
+  const { colorScheme, isDark } = usePrismTheme();
+  return (
+    <View
+      style={[
+        styles.iconBadge,
+        { backgroundColor: rgba(colorScheme.primary, isDark ? 0.2 : 0.12) },
+      ]}
+    >
+      <Ionicons name={icon} size={19} color={colorScheme.primary} />
+    </View>
+  );
+}
+
 export function AiPetSettings() {
   const enter0 = useCardEnter(0);
-  const enter1 = useCardEnter(60);
-  const enter2 = useCardEnter(110);
+  const enter1 = useCardEnter(40);
 
   const { colorScheme } = usePrismTheme();
-  const blockBg = resolveSurfaceColor(colorScheme, "block");
-  const titleSize = useScaledFont(15);
   const bodySize = useScaledFont(13);
   const hintSize = useScaledFont(12);
-  const inputSize = useScaledFont(14);
-  const sheetTitleSize = useScaledFont(22);
 
-  const personaName = useWhalePersona((s) => s.persona.name);
-  const whaleActive = useWhaleMemory((s) => s.active);
   const apiKey = useSettings((s) => s.apiKey);
   const setApiKey = useSettings((s) => s.setApiKey);
+  const apiKeyHydrated = useSettings((s) => s.apiKeyHydrated);
+  const legacyAiKeyAvailable = useSettings((s) => s.legacyAiKeyAvailable);
+  const recoverLegacyAiApiKey = useSettings((s) => s.recoverLegacyAiApiKey);
   const aiProvider = useSettings((s) => s.aiProvider);
   const aiBaseUrl = useSettings((s) => s.aiBaseUrl);
   const aiTextModel = useSettings((s) => s.aiTextModel);
@@ -61,8 +65,10 @@ export function AiPetSettings() {
   const setAiBaseUrl = useSettings((s) => s.setAiBaseUrl);
   const setAiTextModel = useSettings((s) => s.setAiTextModel);
   const setAiVisionModel = useSettings((s) => s.setAiVisionModel);
-  const whalePhrase = useSettings((s) => s.whalePhrase);
-  const setWhalePhrase = useSettings((s) => s.setWhalePhrase);
+
+  const persona = useWhalePersona((s) => s.persona);
+  const updateAgent = useWhalePersona((s) => s.updateAgent);
+  const agent = getWhaleAgentConfig(persona);
 
   const activePreset = getAiProviderPreset(aiProvider);
   const runtimeConfig = resolveAiRuntimeConfig({
@@ -72,11 +78,15 @@ export function AiPetSettings() {
     aiVisionModel,
   });
 
-  const [draft, setDraft] = useState<string | null>(null);
-  const editing = draft ?? apiKey;
+  const credentialSlot = getAiCredentialSlot({ aiProvider, aiBaseUrl });
+  const [draft, setDraft] = useState<{ slot: string; value: string } | null>(null);
+  const editing = draft?.slot === credentialSlot ? draft.value : apiKey;
+
+  const [providerOpen, setProviderOpen] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
-  const [reveal, setReveal] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [endpointOpen, setEndpointOpen] = useState(false);
+
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
@@ -84,14 +94,7 @@ export function AiPetSettings() {
   } | null>(null);
   const testAbortRef = useRef<AbortController | null>(null);
   const testGenRef = useRef(0);
-  const [phraseDraft, setPhraseDraft] = useState<string | null>(null);
-  const [phraseSaved, setPhraseSaved] = useState(false);
 
-  const [advancedOpen, setAdvancedOpen] = useState(
-    () =>
-      aiProvider === "custom" ||
-      Boolean(aiBaseUrl || aiTextModel || aiVisionModel),
-  );
   const [baseUrlDraft, setBaseUrlDraft] = useState<string | null>(null);
   const [textModelDraft, setTextModelDraft] = useState<string | null>(null);
   const [visionModelDraft, setVisionModelDraft] = useState<string | null>(null);
@@ -103,11 +106,6 @@ export function AiPetSettings() {
   const currentBaseUrlInput = baseUrlDraft ?? aiBaseUrl;
   const currentTextModelInput = textModelDraft ?? aiTextModel;
   const currentVisionModelInput = visionModelDraft ?? aiVisionModel;
-  const hasCustomOverrides = Boolean(
-    currentBaseUrlInput.trim() ||
-      currentTextModelInput.trim() ||
-      currentVisionModelInput.trim(),
-  );
 
   const cancelTest = () => {
     testGenRef.current += 1;
@@ -124,26 +122,33 @@ export function AiPetSettings() {
   );
 
   const selectProvider = (nextId: AiProviderId) => {
+    setProviderOpen(false);
     if (nextId === aiProvider) {
-      if (nextId === "custom") setAdvancedOpen(true);
+      if (nextId === "custom" && !aiBaseUrl.trim()) {
+        setEndpointNotice(null);
+        setEndpointOpen(true);
+      }
       return;
     }
     cancelTest();
     setTestResult(null);
     setEndpointNotice(null);
+    setDraft(null);
+    setSaveNotice(null);
     setAiProvider(nextId);
-    setAiBaseUrl("");
-    setAiTextModel("");
-    setAiVisionModel("");
     setBaseUrlDraft(null);
     setTextModelDraft(null);
     setVisionModelDraft(null);
-    if (nextId === "custom") setAdvancedOpen(true);
+    if (nextId === "custom") {
+      setEndpointOpen(true);
+    }
   };
 
   const resetProviderDefaults = () => {
     cancelTest();
     setTestResult(null);
+    setDraft(null);
+    setSaveNotice(null);
     setAiBaseUrl("");
     setAiTextModel("");
     setAiVisionModel("");
@@ -152,7 +157,7 @@ export function AiPetSettings() {
     setVisionModelDraft(null);
     setEndpointNotice({
       ok: true,
-      text: `已恢复「${activePreset.label}」默认接口与模型`,
+      text: `已恢复「${activePreset.label}」默认配置`,
     });
   };
 
@@ -161,10 +166,14 @@ export function AiPetSettings() {
     if (rawUrl && !normalizeBaseUrl(rawUrl)) {
       setEndpointNotice({
         ok: false,
-        text: "接口地址无效，请输入以 http:// 或 https:// 开头的完整地址",
+        text: "请输入以 http:// 或 https:// 开头的完整地址",
       });
       return;
     }
+    cancelTest();
+    setTestResult(null);
+    setDraft(null);
+    setSaveNotice(null);
     setAiBaseUrl(rawUrl);
     setAiTextModel(currentTextModelInput);
     setAiVisionModel(currentVisionModelInput);
@@ -173,16 +182,18 @@ export function AiPetSettings() {
     setVisionModelDraft(null);
     setEndpointNotice({
       ok: true,
-      text: "已保存接口与模型配置",
+      text: "已保存接口与模型",
     });
   };
 
   const canTestConnection =
+    apiKeyHydrated &&
     !testing &&
     Boolean(runtimeConfig.baseUrl) &&
     (!activePreset.requiresApiKey || Boolean(editing.trim()));
 
   const runTest = async () => {
+    if (getAiCredentialSlot(useSettings.getState()) !== credentialSlot) return;
     cancelTest();
     const gen = testGenRef.current;
     const controller = new AbortController();
@@ -190,7 +201,12 @@ export function AiPetSettings() {
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await testDeepSeekConnection(editing, controller.signal);
+      const res = await testDeepSeekConnection(editing, controller.signal, {
+        aiProvider,
+        aiBaseUrl,
+        aiTextModel,
+        aiVisionModel,
+      });
       if (testGenRef.current !== gen) return;
       setTestResult({
         ok: true,
@@ -200,8 +216,7 @@ export function AiPetSettings() {
       if (testGenRef.current !== gen) return;
       setTestResult({
         ok: false,
-        text:
-          error instanceof Error ? error.message : "连接失败，请检查密钥与网络",
+        text: error instanceof Error ? error.message : "连接失败，请检查密钥与网络",
       });
     } finally {
       if (testGenRef.current === gen) {
@@ -216,392 +231,178 @@ export function AiPetSettings() {
     setKeyOpen(false);
   };
 
-  const currentPhraseInput = phraseDraft ?? whalePhrase;
-  const keyStatusSummary = !activePreset.requiresApiKey
-    ? apiKey
-      ? "免密钥直连 · 已填可选密钥"
-      : "免密钥本地直连（可测试连通性）"
-    : apiKey
-      ? "已配置密钥（可测试连通性）"
-      : "点击配置 API Key";
-
-  const inputThemeStyle = {
-    backgroundColor: blockBg,
-    color: colorScheme.onSurface,
-    fontSize: inputSize,
+  const saveKey = async () => {
+    if (getAiCredentialSlot(useSettings.getState()) !== credentialSlot) return;
+    cancelTest();
+    const gen = testGenRef.current;
+    const key = editing.trim();
+    setSaveNotice("正在保存…");
+    const saved = await setApiKey(key);
+    if (testGenRef.current !== gen) return;
+    if (saved) setDraft(null);
+    setSaveNotice(
+      saved
+        ? key
+          ? "已保存密钥"
+          : "已清除密钥"
+        : "写入安全存储失败，请重试",
+    );
   };
+
+  const confirmLegacyKey = () => {
+    prismAlert(
+      "使用旧版密钥",
+      `旧版没有记录密钥所属的服务商。确认它属于「${activePreset.label}」当前接口后再迁移。\n${runtimeConfig.baseUrl}`,
+      [
+        { text: "取消", style: "cancel" },
+        {
+          text: "确认迁移",
+          onPress: () => {
+            const gen = testGenRef.current;
+            void recoverLegacyAiApiKey(credentialSlot).then((restored) => {
+              if (testGenRef.current !== gen) return;
+              setSaveNotice(restored ? "旧版密钥已迁移到当前接口" : "迁移未完成，请重试");
+            });
+          },
+        },
+      ],
+    );
+  };
+
+  const keyValueLabel = !apiKeyHydrated
+    ? "读取中"
+    : !activePreset.requiresApiKey
+      ? apiKey
+        ? "已配置"
+        : "免密钥"
+      : apiKey
+        ? "已配置"
+        : "未配置";
 
   return (
     <View style={styles.root}>
       <Animated.View entering={enter0}>
-        <PrismListGroup header="AI 服务与连接" atTop separatorInset={66}>
+        <PrismListGroup header="AI 服务" atTop separatorInset={66}>
           <PrismRow
-            title="AI 连接"
-            subtitle={`${activePreset.label} · ${keyStatusSummary}`}
+            leading={<IconBadge icon="sparkles-outline" />}
+            title="服务商"
+            value={activePreset.label}
             chevron
-            leading={
-              <View
-                style={[
-                  styles.iconBadge,
-                  { backgroundColor: rgba(colorScheme.primary, 0.14) },
-                ]}
-              >
-                <Ionicons
-                  name="key-outline"
-                  size={20}
-                  color={colorScheme.primary}
-                />
-              </View>
-            }
+            onPress={() => setProviderOpen(true)}
+          />
+          <PrismRow
+            leading={<IconBadge icon="key-outline" />}
+            title="API 密钥"
+            value={keyValueLabel}
+            chevron
             onPress={() => {
               cancelTest();
-              setDraft(apiKey);
-              setSaved(false);
-              setReveal(false);
+              setDraft(null);
+              setSaveNotice(null);
               setTestResult(null);
               setKeyOpen(true);
             }}
           />
-
-          <View style={styles.groupBlock}>
-            <Text
-              style={{
-                marginBottom: 8,
-                fontSize: hintSize,
-                fontWeight: "600",
-                color: colorScheme.onSurfaceVariant,
-              }}
-            >
-              服务商预设
-            </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.presetScroll}
-            >
-              {AI_PROVIDER_PRESETS.map((preset) => {
-                const selected = aiProvider === preset.id;
-                return (
-                  <PrismCard
-                    key={preset.id}
-                    radius={AppCorner.sm}
-                    padding={8}
-                    isSelected={selected}
-                    fillsSelection
-                    fill={selected ? undefined : blockBg}
-                    haptic
-                    onPress={() => selectProvider(preset.id)}
-                    contentStyle={{ paddingHorizontal: 6 }}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: selected }}
-                  >
-                    <Text
-                      style={{
-                        fontSize: hintSize,
-                        fontWeight: "600",
-                        color: selected
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurface,
-                      }}
-                    >
-                      {preset.label}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
-            </ScrollView>
-
-            <Text
-              style={{
-                marginTop: 8,
-                fontSize: hintSize,
-                lineHeight: Math.round(hintSize * 1.45),
-                color: colorScheme.onSurfaceVariant,
-              }}
-            >
-              {activePreset.hint}
-              {!activePreset.supportsDeepSeekServerTools
-                ? " · 联网搜索自动走通用通道"
-                : ""}
-            </Text>
-
-            <View style={styles.advancedHeader}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setAdvancedOpen((v) => !v)}
-                style={styles.advancedToggle}
-              >
-                <Text
-                  style={{
-                    fontSize: bodySize,
-                    fontWeight: "600",
-                    color: colorScheme.onSurface,
-                  }}
-                >
-                  接口与模型配置
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    fontSize: hintSize,
-                    color: colorScheme.onSurfaceVariant,
-                    flexShrink: 1,
-                  }}
-                >
-                  {runtimeConfig.textModel || "待填写"}
-                </Text>
-                <Ionicons
-                  name={advancedOpen ? "chevron-up" : "chevron-down"}
-                  size={15}
-                  color={colorScheme.onSurfaceVariant}
-                />
-              </Pressable>
-
-              {hasCustomOverrides ? (
-                <PrismButton
-                  label="恢复默认"
-                  variant="text"
-                  size="compact"
-                  onPress={resetProviderDefaults}
-                />
-              ) : null}
-            </View>
-
-            {advancedOpen ? (
-              <View style={styles.advancedForm}>
-                <View style={styles.fieldGroup}>
-                  <Text
-                    style={{
-                      fontSize: hintSize,
-                      fontWeight: "600",
-                      color: colorScheme.onSurfaceVariant,
-                    }}
-                  >
-                    Base URL
-                  </Text>
-                  <TextInput
-                    accessibilityLabel="AI Base URL"
-                    value={currentBaseUrlInput}
-                    onChangeText={(v) => {
-                      setBaseUrlDraft(v);
-                      setEndpointNotice(null);
-                    }}
-                    placeholder={
-                      activePreset.baseUrl ||
-                      "https://your-gateway.example.com/v1"
-                    }
-                    placeholderTextColor={colorScheme.onSurfaceVariant}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[styles.inputBox, inputThemeStyle]}
-                  />
-                </View>
-
-                <View style={styles.fieldGroup}>
-                  <Text
-                    style={{
-                      fontSize: hintSize,
-                      fontWeight: "600",
-                      color: colorScheme.onSurfaceVariant,
-                    }}
-                  >
-                    文本模型（Text Model）
-                  </Text>
-                  <TextInput
-                    accessibilityLabel="文本模型"
-                    value={currentTextModelInput}
-                    onChangeText={(v) => {
-                      setTextModelDraft(v);
-                      setEndpointNotice(null);
-                    }}
-                    placeholder={
-                      activePreset.defaultTextModel ||
-                      "如 deepseek-flash / gemini-3.8-flash / qwen3.8-flash"
-                    }
-                    placeholderTextColor={colorScheme.onSurfaceVariant}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[styles.inputBox, inputThemeStyle]}
-                  />
-                </View>
-
-                <View style={styles.fieldGroup}>
-                  <Text
-                    style={{
-                      fontSize: hintSize,
-                      fontWeight: "600",
-                      color: colorScheme.onSurfaceVariant,
-                    }}
-                  >
-                    视觉模型（Vision Model）
-                  </Text>
-                  <TextInput
-                    accessibilityLabel="视觉模型"
-                    value={currentVisionModelInput}
-                    onChangeText={(v) => {
-                      setVisionModelDraft(v);
-                      setEndpointNotice(null);
-                    }}
-                    placeholder={
-                      activePreset.defaultVisionModel || "留空则复用文本模型"
-                    }
-                    placeholderTextColor={colorScheme.onSurfaceVariant}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    style={[styles.inputBox, inputThemeStyle]}
-                  />
-                </View>
-
-                <View style={styles.actionRow}>
-                  <View style={styles.flexItem}>
-                    <PrismButton
-                      label="恢复默认"
-                      variant="tonal"
-                      size="section"
-                      fullWidth
-                      onPress={resetProviderDefaults}
-                    />
-                  </View>
-                  <View style={styles.flexItem}>
-                    <PrismButton
-                      label="保存接口与模型"
-                      size="section"
-                      fullWidth
-                      onPress={saveEndpointConfig}
-                    />
-                  </View>
-                </View>
-
-                {endpointNotice ? (
-                  <Text
-                    style={{
-                      fontSize: hintSize,
-                      fontWeight: "600",
-                      color: endpointNotice.ok
-                        ? colorScheme.success
-                        : colorScheme.error,
-                    }}
-                  >
-                    {endpointNotice.text}
-                  </Text>
-                ) : null}
-              </View>
-            ) : null}
-          </View>
         </PrismListGroup>
       </Animated.View>
 
+      <Animated.View entering={enter1}>
+        <PrismListGroup header="模型与能力" separatorInset={66}>
+          <PrismRow
+            leading={<IconBadge icon="options-outline" />}
+            title="接口与模型"
+            value={runtimeConfig.textModel || "未设置"}
+            chevron
+            onPress={() => {
+              setEndpointNotice(null);
+              setEndpointOpen(true);
+            }}
+          />
+          {aiProvider === "deepseek" ? (
+            <PrismRow
+              leading={<IconBadge icon="globe-outline" />}
+              title="联网搜索"
+              trailing={
+                <PrismSwitch
+                  accessibilityLabel="开启联网搜索"
+                  value={agent.webSearchEnabled}
+                  onValueChange={(webSearchEnabled) =>
+                    updateAgent({ webSearchEnabled })
+                  }
+                />
+              }
+            />
+          ) : null}
+        </PrismListGroup>
+      </Animated.View>
+
+      {/* 服务商选择弹窗 */}
+      <PrismSheet
+        visible={providerOpen}
+        onClose={() => setProviderOpen(false)}
+        title="选择服务商"
+      >
+        <ScrollView contentContainerStyle={styles.sheetListScroll}>
+          <PrismListGroup>
+            {AI_PROVIDER_PRESETS.map((preset) => (
+              <PrismRow
+                key={preset.id}
+                title={preset.label}
+                value={!preset.requiresApiKey ? "免密钥" : undefined}
+                selected={aiProvider === preset.id}
+                accessibilityRole="radio"
+                onPress={() => selectProvider(preset.id)}
+              />
+            ))}
+          </PrismListGroup>
+        </ScrollView>
+      </PrismSheet>
+
+      {/* API 密钥弹窗 */}
       <PrismSheet
         visible={keyOpen}
         onClose={closeKeyModal}
-        title="连接你的 AI"
+        title="API 密钥"
       >
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.sheetScroll}
         >
-          <View
-            style={[
-              styles.sheetHeroIcon,
-              { backgroundColor: rgba(colorScheme.primary, 0.14) },
-            ]}
-          >
-            <Ionicons
-              name="sparkles-outline"
-              size={24}
-              color={colorScheme.primary}
-            />
-          </View>
-          <Text
-            style={{
-              marginTop: 12,
-              fontSize: sheetTitleSize,
-              fontWeight: "700",
-              color: colorScheme.onSurface,
-            }}
-          >
-            {activePreset.label}
-          </Text>
-          <Text
-            style={{
-              marginTop: 4,
-              fontSize: bodySize,
-              lineHeight: Math.round(bodySize * 1.45),
-              color: colorScheme.onSurfaceVariant,
-            }}
-          >
-            当前接口：{runtimeConfig.baseUrl || "未设置接口地址"}
-          </Text>
-
-          <Text
-            style={{
-              marginTop: 18,
-              marginBottom: 8,
-              fontSize: hintSize,
-              fontWeight: "600",
-              color: colorScheme.onSurfaceVariant,
-            }}
-          >
-            {activePreset.label} API Key
-            {activePreset.requiresApiKey ? "" : "（可选）"}
-          </Text>
-          <View
-            style={[
-              styles.keyInputWrap,
-              { backgroundColor: resolveSurfaceColor(colorScheme, "block") },
-            ]}
-          >
-            <TextInput
+          <View style={styles.fieldGroup}>
+            <Text
+              style={{
+                fontSize: hintSize,
+                fontWeight: "600",
+                color: colorScheme.onSurfaceVariant,
+              }}
+            >
+              {activePreset.label} API Key{activePreset.requiresApiKey ? "" : "（可选）"}
+            </Text>
+            <PrismTextField
+              key={credentialSlot}
+              editable={apiKeyHydrated}
               accessibilityLabel={`${activePreset.label} API Key`}
               value={editing}
               onChangeText={(v) => {
                 cancelTest();
-                setDraft(v);
-                setSaved(false);
+                setDraft({ slot: credentialSlot, value: v });
+                setSaveNotice(null);
                 setTestResult(null);
               }}
               placeholder={
                 !activePreset.requiresApiKey
                   ? "本地服务可留空"
                   : activePreset.id === "gemini"
-                    ? "输入或粘贴 AIza…（Google AI Studio Key）"
+                    ? "输入 AIza…"
                     : activePreset.id === "openrouter"
-                      ? "输入或粘贴 sk-or-…"
-                      : "输入或粘贴 sk-…"
+                      ? "输入 sk-or-…"
+                      : "输入 sk-…"
               }
-              placeholderTextColor={colorScheme.onSurfaceVariant}
               autoCapitalize="none"
               autoCorrect={false}
-              secureTextEntry={!reveal}
-              style={[
-                styles.keyInput,
-                { color: colorScheme.onSurface, fontSize: inputSize },
-              ]}
+              passwordToggle
             />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={reveal ? "隐藏密钥" : "显示密钥"}
-              onPress={() => setReveal(!reveal)}
-              style={styles.eyeBtn}
-            >
-              <Ionicons
-                name={reveal ? "eye-off-outline" : "eye-outline"}
-                size={20}
-                color={colorScheme.onSurfaceVariant}
-              />
-            </Pressable>
           </View>
-
-          <Text
-            style={{
-              marginTop: 10,
-              fontSize: hintSize,
-              lineHeight: Math.round(hintSize * 1.45),
-              color: colorScheme.onSurfaceVariant,
-            }}
-          >
-            密钥仅保存在本机系统安全存储中，调用时发送至所选服务商。可点击下方「测试连接」零消耗验证连通性。
-          </Text>
 
           {testResult ? (
             <View
@@ -629,7 +430,7 @@ export function AiPetSettings() {
             </View>
           ) : null}
 
-          <View style={[styles.actionRow, { marginTop: 18 }]}>
+          <View style={[styles.actionRow, { marginTop: 16 }]}>
             <View style={styles.flexItem}>
               <PrismButton
                 label={testing ? "测试中…" : "测试连接"}
@@ -642,133 +443,158 @@ export function AiPetSettings() {
             </View>
             <View style={styles.flexItem}>
               <PrismButton
-                label="保存配置"
+                label="保存"
                 fullWidth
-                onPress={() => {
-                  setApiKey(editing);
-                  setDraft(editing.trim());
-                  setSaved(true);
-                  setReveal(false);
-                }}
+                disabled={!apiKeyHydrated || !runtimeConfig.baseUrl}
+                onPress={() => void saveKey()}
               />
             </View>
           </View>
 
-          <Text
-            accessibilityLiveRegion="polite"
-            style={{
-              marginTop: 12,
-              textAlign: "center",
-              fontSize: hintSize,
-              color: colorScheme.onSurfaceVariant,
-            }}
-          >
-            {saved
-              ? editing.trim()
-                ? "已保存，下次请求使用新密钥"
-                : "已清除密钥"
-              : "关闭窗口会放弃未保存的修改"}
-          </Text>
+          {saveNotice ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={{
+                marginTop: 10,
+                textAlign: "center",
+                fontSize: hintSize,
+                color: colorScheme.onSurfaceVariant,
+              }}
+            >
+              {saveNotice}
+            </Text>
+          ) : null}
+
+          {apiKeyHydrated && legacyAiKeyAvailable && !editing.trim() && runtimeConfig.baseUrl ? (
+            <View style={{ marginTop: 10 }}>
+              <PrismButton
+                label="使用旧版密钥"
+                variant="tonal"
+                fullWidth
+                onPress={confirmLegacyKey}
+              />
+            </View>
+          ) : null}
         </ScrollView>
       </PrismSheet>
 
-      <Animated.View entering={enter1}>
-        <PrismListGroup header="Agent 与记忆" separatorInset={66}>
-          <PrismRow
-            title={`${personaName} · Agent 人设与记忆`}
-            subtitle="配置社区大肥鱼提示词、DeepSeek 官方联网搜索、思考深度、成绩感知、临时指令与记忆"
-            chevron
-            leading={
-              <View
-                style={[
-                  styles.iconBadge,
-                  { backgroundColor: rgba(colorScheme.primary, 0.14) },
-                ]}
-              >
-                <Ionicons
-                  name="options"
-                  size={20}
-                  color={colorScheme.primary}
-                />
-              </View>
-            }
-            onPress={() => router.push("/whale-settings")}
-          />
-        </PrismListGroup>
-      </Animated.View>
-
-      {whaleActive ? (
-        <Animated.View entering={enter2}>
-          <PrismListGroup header="召唤口令">
-            <View style={styles.groupBlock}>
+      {/* 接口与模型弹窗 */}
+      <PrismSheet
+        visible={endpointOpen}
+        onClose={() => setEndpointOpen(false)}
+        title="接口与模型"
+      >
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.sheetScroll}
+        >
+          <View style={styles.formStack}>
+            <View style={styles.fieldGroup}>
               <Text
                 style={{
-                  fontSize: titleSize,
-                  fontWeight: "600",
-                  color: colorScheme.onSurface,
-                }}
-              >
-                快捷召唤词
-              </Text>
-              <Text
-                style={{
-                  marginTop: 4,
                   fontSize: hintSize,
+                  fontWeight: "600",
                   color: colorScheme.onSurfaceVariant,
                 }}
               >
-                在助手对话中发送该口令可快速唤出 {personaName}（2～12 个字）
+                Base URL
               </Text>
-              <View style={styles.phraseRow}>
-                <TextInput
-                  accessibilityLabel="召唤口令"
-                  value={currentPhraseInput}
-                  onChangeText={(v) => {
-                    setPhraseDraft(v);
-                    setPhraseSaved(false);
-                  }}
-                  maxLength={12}
-                  placeholder="2～12 个字"
-                  placeholderTextColor={colorScheme.onSurfaceVariant}
-                  style={[
-                    styles.inputBox,
-                    styles.flexItem,
-                    inputThemeStyle,
-                  ]}
+              <PrismTextField
+                accessibilityLabel="AI Base URL"
+                value={currentBaseUrlInput}
+                onChangeText={(v) => {
+                  setBaseUrlDraft(v);
+                  setEndpointNotice(null);
+                }}
+                placeholder={activePreset.baseUrl || "https://your-gateway.example.com/v1"}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text
+                style={{
+                  fontSize: hintSize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                文本模型
+              </Text>
+              <PrismTextField
+                accessibilityLabel="文本模型"
+                value={currentTextModelInput}
+                onChangeText={(v) => {
+                  setTextModelDraft(v);
+                  setEndpointNotice(null);
+                }}
+                placeholder={activePreset.defaultTextModel || "输入文本模型 ID"}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+
+            <View style={styles.fieldGroup}>
+              <Text
+                style={{
+                  fontSize: hintSize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                视觉模型
+              </Text>
+              <PrismTextField
+                accessibilityLabel="视觉模型"
+                value={currentVisionModelInput}
+                onChangeText={(v) => {
+                  setVisionModelDraft(v);
+                  setEndpointNotice(null);
+                }}
+                placeholder={activePreset.defaultVisionModel || "留空则复用文本模型"}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+
+            <View style={styles.actionRow}>
+              <View style={styles.flexItem}>
+                <PrismButton
+                  label="恢复默认"
+                  variant="tonal"
+                  size="section"
+                  fullWidth
+                  onPress={resetProviderDefaults}
                 />
+              </View>
+              <View style={styles.flexItem}>
                 <PrismButton
                   label="保存"
                   size="section"
-                  onPress={() => {
-                    const cleaned = currentPhraseInput
-                      .replace(/[\s「」"“”'']/g, "")
-                      .slice(0, 12);
-                    if (cleaned.length < 2) {
-                      Alert.alert("口令太短", "请至少输入 2 个有效字符。");
-                      return;
-                    }
-                    setWhalePhrase(cleaned);
-                    setPhraseDraft(null);
-                    setPhraseSaved(true);
-                  }}
+                  fullWidth
+                  onPress={saveEndpointConfig}
                 />
               </View>
-              {phraseSaved ? (
-                <Text
-                  style={{
-                    marginTop: 8,
-                    fontSize: hintSize,
-                    fontWeight: "600",
-                    color: colorScheme.success,
-                  }}
-                >
-                  已更新召唤口令为「{whalePhrase}」
-                </Text>
-              ) : null}
             </View>
-          </PrismListGroup>
-        </Animated.View>
-      ) : null}
+
+            {endpointNotice ? (
+              <Text
+                style={{
+                  fontSize: hintSize,
+                  fontWeight: "600",
+                  textAlign: "center",
+                  color: endpointNotice.ok
+                    ? colorScheme.success
+                    : colorScheme.error,
+                }}
+              >
+                {endpointNotice.text}
+              </Text>
+            ) : null}
+          </View>
+        </ScrollView>
+      </PrismSheet>
     </View>
   );
 }
@@ -787,39 +613,11 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  groupBlock: {
-    padding: 16,
-  },
-  presetScroll: {
-    gap: 8,
-  },
-  advancedHeader: {
-    marginTop: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  advancedToggle: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingVertical: 4,
-  },
-  advancedForm: {
-    marginTop: 10,
-    gap: 10,
+  formStack: {
+    gap: 12,
   },
   fieldGroup: {
-    gap: 5,
-  },
-  inputBox: {
-    minHeight: 42,
-    borderRadius: AppCorner.md,
-    borderCurve: "continuous",
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+    gap: 6,
   },
   actionRow: {
     flexDirection: "row",
@@ -828,36 +626,12 @@ const styles = StyleSheet.create({
   flexItem: {
     flex: 1,
   },
-  sheetScroll: {
-    paddingHorizontal: 20,
+  sheetListScroll: {
     paddingBottom: 24,
-    paddingTop: 6,
   },
-  sheetHeroIcon: {
-    width: 48,
-    height: 48,
-    borderRadius: AppCorner.md,
-    borderCurve: "continuous",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  keyInputWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: AppCorner.md,
-    borderCurve: "continuous",
-  },
-  keyInput: {
-    flex: 1,
-    minHeight: 50,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  eyeBtn: {
-    width: 46,
-    height: 46,
-    alignItems: "center",
-    justifyContent: "center",
+  sheetScroll: {
+    paddingBottom: 24,
+    paddingTop: 4,
   },
   testBanner: {
     marginTop: 12,
@@ -865,11 +639,5 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     borderRadius: AppCorner.md,
     borderCurve: "continuous",
-  },
-  phraseRow: {
-    marginTop: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
   },
 });

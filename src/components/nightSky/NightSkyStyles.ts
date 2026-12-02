@@ -1,5 +1,8 @@
 import { StyleSheet } from "react-native";
 
+export const NIGHT_GLASS_FILL = "rgba(18,26,46,0.72)";
+export const NIGHT_GLASS_EDGE = "rgba(255,255,255,0.16)";
+
 export const nightSkyStyles = StyleSheet.create({
   rootOverlay: {
     position: "absolute",
@@ -69,7 +72,7 @@ export const nightSkyStyles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: "rgba(253,230,138,0.28)",
+    borderColor: NIGHT_GLASS_EDGE,
   },
   wishChipText: {
     color: "#FDE68A",
@@ -143,58 +146,35 @@ export const nightSkyStyles = StyleSheet.create({
   },
   whaleBubbleWrap: {
     position: "absolute",
-    left: 22,
-    right: 22,
-    alignItems: "center",
+    left: 0,
+    top: 0,
+    alignItems: "flex-start",
     zIndex: 9,
   },
   whaleBubblePointer: {
-    marginBottom: -1,
+    marginBottom: -1.5,
     zIndex: 2,
   },
   whaleBubbleOuter: {
-    borderRadius: 20,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: "rgba(125,211,252,0.48)",
+    borderColor: "rgba(186, 230, 253, 0.36)",
     overflow: "hidden",
-    shadowColor: "#38BDF8",
-    shadowOpacity: 0.24,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
+    shadowColor: "#7DD3FC",
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 5 },
     elevation: 6,
   },
   whaleBubbleGradient: {
-    padding: 2,
-    borderRadius: 19,
-  },
-  whaleBubbleInner: {
-    borderRadius: 17,
-    borderWidth: 1,
-    borderColor: "rgba(253,230,138,0.24)",
-    paddingHorizontal: 14,
-    paddingTop: 8,
-    paddingBottom: 10,
-    alignItems: "center",
-  },
-  whaleBubbleBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: "rgba(253,230,138,0.28)",
-    backgroundColor: "rgba(253,230,138,0.09)",
-    marginBottom: 5,
-  },
-  whaleBubbleBadgeText: {
-    color: "#FDE68A",
-    fontSize: 9.5,
-    fontWeight: "700",
-    letterSpacing: 1.1,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 24,
   },
   whaleBubbleText: {
-    color: "#E0F2FE",
-    fontSize: 12,
-    lineHeight: 18,
+    color: "#EFF8FF",
+    fontSize: 12.5,
+    lineHeight: 19,
     textAlign: "center",
     letterSpacing: 0.2,
   },
@@ -204,7 +184,7 @@ export const nightSkyStyles = StyleSheet.create({
     zIndex: 8,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: "rgba(186,211,255,0.3)",
+    borderColor: NIGHT_GLASS_EDGE,
     paddingHorizontal: 13,
     paddingVertical: 8,
   },
@@ -222,8 +202,8 @@ export const nightSkyStyles = StyleSheet.create({
     borderRadius: 26,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "rgba(194,204,255,0.2)",
-    backgroundColor: "rgba(12,17,36,0.94)",
+    borderColor: NIGHT_GLASS_EDGE,
+    backgroundColor: NIGHT_GLASS_FILL,
   },
   panelBgImage: {
     position: "absolute",

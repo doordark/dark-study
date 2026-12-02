@@ -1,14 +1,23 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { BlurTargetView } from "expo-blur";
+import { LinearGradient as ExpoLinearGradient } from "expo-linear-gradient";
 import { useCallback, useId, useRef, useState, type ComponentRef } from "react";
-import { findNodeHandle, Platform, StyleSheet, View } from "react-native";
-import { useColorScheme } from "nativewind";
+import { findNodeHandle, Platform, StyleSheet, Text, View } from "react-native";
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
 import { BACKGROUND_PRESETS, resolveTint } from "@/constants/backgrounds";
+import { coursePalette } from "@/constants/palette";
 import { GlassContainer, GlassTargetProvider } from "@/components/GlassContainer";
 import { NativeLiquidGlassTargetView } from "@/components/LiquidGlassNative";
+import { PrismLiquidGlass, resolvePrismCardFallbackStyle, usePrismGlassMode } from "@/components/prism/PrismLiquidGlass";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { resolveSurfaceColor } from "@/theme/prismTokens";
+import { rgba } from "@/theme/hct";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings, type CardMaterial } from "@/store/useSettings";
+import { appRenderQuality } from "@/utils/renderQuality";
+
+const PREVIEW_CARD_RADIUS = 15;
 
 export function GlassMaterialPreview({ material }: { material: CardMaterial }) {
   const id = useId().replace(/[^\w-]/g, "");
@@ -19,14 +28,21 @@ export function GlassMaterialPreview({ material }: { material: CardMaterial }) {
     const nextId = node ? (findNodeHandle(node) ?? undefined) : undefined;
     setTargetId((prev) => (prev === nextId ? prev : nextId));
   }, []);
-  const { colorScheme } = useColorScheme();
-  const isDark = colorScheme !== "light";
+  const { colorScheme, isDark, liquidGlassMode } = usePrismTheme();
+  const prismMode = usePrismGlassMode(liquidGlassMode === "ultra" ? "ultra" : "standard");
+  const prismGlass = material === "prism" && prismMode !== "none";
+  const ultraPrism = prismGlass && prismMode === "ultra";
+  // 纯色背景下也保留彩色样品底图，便于比较不同材质的折射。
   const backgroundTint = useSettings((s) => s.backgroundTint);
   const preset = BACKGROUND_PRESETS[resolveTint(backgroundTint)];
   const reduceTransparency = useReducedTransparency();
+  const translucent =
+    prismGlass ||
+    (!reduceTransparency &&
+      (material === "frosted" || (material === "glass" && appRenderQuality(liquidGlassMode).blur)));
   const capture =
-    (material === "glass" || material === "frosted") &&
     !reduceTransparency &&
+    (ultraPrism || (appRenderQuality(liquidGlassMode).blur && (material === "glass" || material === "frosted"))) &&
     Platform.OS === "android" &&
     Number(Platform.Version) >= 31;
   const Background = capture
@@ -35,6 +51,89 @@ export function GlassMaterialPreview({ material }: { material: CardMaterial }) {
 
   const baseColors = isDark ? preset.glassDark : preset.glassLight;
   const glows = isDark ? preset.glassDarkGlowRgb : preset.glassLightGlowRgb;
+  const accentColor = coursePalette.sky.solid;
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+
+  const cardInner = (
+    <>
+      {translucent ? (
+        <ExpoLinearGradient
+          pointerEvents="none"
+          colors={[
+            rgba(accentColor, isDark ? 0.14 : 0.08),
+            rgba(accentColor, 0),
+          ]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 0.85 }}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+
+      <View
+        pointerEvents="none"
+        style={[
+          styles.accentBar,
+          { backgroundColor: accentColor },
+        ]}
+      />
+
+      <View style={styles.cardBody}>
+        <Text
+          allowFontScaling={false}
+          numberOfLines={1}
+          style={[styles.courseTitle, { color: colorScheme.onSurface }]}
+        >
+          高等数学
+        </Text>
+
+        <View style={styles.metaRow}>
+          <Text
+            allowFontScaling={false}
+            numberOfLines={1}
+            style={[styles.timeText, { color: colorScheme.onSurface }]}
+          >
+            08:00–09:40
+          </Text>
+          <View style={[styles.periodChip, { backgroundColor: blockSurface }]}>
+            <Text
+              allowFontScaling={false}
+              numberOfLines={1}
+              style={[styles.periodText, { color: colorScheme.onSurfaceVariant }]}
+            >
+              第1–2节
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.locationRow}>
+          <View style={styles.classroomWrap}>
+            <View style={[styles.classroomDot, { backgroundColor: accentColor }]} />
+            <Text
+              allowFontScaling={false}
+              numberOfLines={1}
+              style={[styles.classroomText, { color: colorScheme.onSurface }]}
+            >
+              教A-301
+            </Text>
+          </View>
+          <View style={styles.teacherWrap}>
+            <Ionicons
+              name="person-outline"
+              size={9}
+              color={colorScheme.onSurfaceVariant}
+            />
+            <Text
+              allowFontScaling={false}
+              numberOfLines={1}
+              style={[styles.teacherText, { color: colorScheme.onSurfaceVariant }]}
+            >
+              张教授
+            </Text>
+          </View>
+        </View>
+      </View>
+    </>
+  );
 
   return (
     <GlassTargetProvider
@@ -88,58 +187,43 @@ export function GlassMaterialPreview({ material }: { material: CardMaterial }) {
             />
           </Svg>
         </Background>
-        <GlassContainer
-          material={material}
-          variant={material === "clear" ? "surface" : "floating"}
-          tint={isDark ? "dark" : "light"}
-          radius={18}
-          borderOpacity={material === "frosted" ? 0.32 : 0.26}
-          style={styles.sample}
-        >
-          <View style={styles.sampleRow}>
-            <View
-              style={[
-                styles.activePill,
-                {
-                  backgroundColor:
-                    material === "frosted"
-                      ? isDark
-                        ? "rgba(255,255,255,0.72)"
-                        : "rgba(255,255,255,0.96)"
-                      : material === "glass" || material === "clear"
-                        ? isDark
-                          ? "rgba(255,255,255,0.9)"
-                          : "rgba(255,255,255,0.92)"
-                        : isDark
-                          ? "rgba(56,189,248,0.28)"
-                          : "rgba(14,165,233,0.18)",
-                },
-              ]}
-            />
-            <View style={styles.barGroup}>
-              <View
-                style={[
-                  styles.barPrimary,
-                  {
-                    backgroundColor: isDark
-                      ? "rgba(255,255,255,0.82)"
-                      : "rgba(15,23,42,0.72)",
-                  },
-                ]}
+        {material === "prism" ? (
+          <View style={[
+            styles.sample,
+            styles.prismSample,
+            !ultraPrism && resolvePrismCardFallbackStyle(colorScheme, "standard"),
+          ]}>
+            {ultraPrism ? (
+              <PrismLiquidGlass
+                preset="card"
+                mode="ultra"
+                radius={PREVIEW_CARD_RADIUS}
+                style={StyleSheet.absoluteFill}
               />
-              <View
-                style={[
-                  styles.barSub,
-                  {
-                    backgroundColor: isDark
-                      ? "rgba(255,255,255,0.42)"
-                      : "rgba(51,65,85,0.42)",
-                  },
-                ]}
-              />
-            </View>
+            ) : null}
+            {cardInner}
           </View>
-        </GlassContainer>
+        ) : material === "flat" ? (
+          <View
+            style={[
+              styles.sample,
+              styles.prismSample,
+              { backgroundColor: resolveSurfaceColor(colorScheme, "card") },
+            ]}
+          >
+            {cardInner}
+          </View>
+        ) : (
+          <GlassContainer
+            material={material}
+            tint={isDark ? "dark" : "light"}
+            radius={PREVIEW_CARD_RADIUS}
+            borderOpacity={material === "frosted" ? 0.24 : 0.2}
+            style={styles.sample}
+          >
+            {cardInner}
+          </GlassContainer>
+        )}
       </View>
     </GlassTargetProvider>
   );
@@ -154,33 +238,86 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   sample: {
-    width: "82%",
-    height: 34,
+    width: "88%",
     justifyContent: "center",
   },
-  sampleRow: {
+  prismSample: {
+    borderRadius: PREVIEW_CARD_RADIUS,
+    borderCurve: "continuous",
+    overflow: "hidden",
+  },
+  accentBar: {
+    position: "absolute",
+    left: 5,
+    top: 10,
+    bottom: 10,
+    width: 3,
+    borderRadius: 1.5,
+    opacity: 0.88,
+  },
+  cardBody: {
+    paddingLeft: 13,
+    paddingRight: 9,
+    paddingVertical: 8,
+  },
+  courseTitle: {
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontWeight: "700",
+  },
+  metaRow: {
+    marginTop: 4,
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: 8,
-    gap: 6,
+    gap: 5,
   },
-  activePill: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+  timeText: {
+    fontSize: 9,
+    lineHeight: 12,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
-  barGroup: {
-    flex: 1,
-    gap: 4,
+  periodChip: {
+    borderRadius: 4,
+    paddingHorizontal: 4,
+    paddingVertical: 1.5,
   },
-  barPrimary: {
-    width: "68%",
-    height: 6,
-    borderRadius: 3,
+  periodText: {
+    fontSize: 8,
+    lineHeight: 10,
+    fontWeight: "600",
   },
-  barSub: {
-    width: "42%",
-    height: 4,
-    borderRadius: 2,
+  locationRow: {
+    marginTop: 5,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  classroomWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 1,
+  },
+  classroomDot: {
+    width: 4.5,
+    height: 4.5,
+    borderRadius: 2.25,
+    marginRight: 4,
+  },
+  classroomText: {
+    fontSize: 9,
+    lineHeight: 12,
+    fontWeight: "500",
+    flexShrink: 1,
+  },
+  teacherWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 0,
+  },
+  teacherText: {
+    marginLeft: 2.5,
+    fontSize: 9,
+    lineHeight: 12,
   },
 });

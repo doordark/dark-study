@@ -1,6 +1,7 @@
 import * as Linking from "expo-linking";
 import * as Network from "expo-network";
-import { Alert } from "react-native";
+
+import { prismAlert } from "@/components/prism/PrismAlertHost";
 
 import {
   recognizeGrades,
@@ -28,6 +29,10 @@ import { toIsoDate } from "@/utils/time";
 
 export type ImportFrom = "image" | "camera" | "text" | "paste";
 
+const HTTP_URL_RE = /https?:\/\/[^\s"'<>]+/i;
+const LOGIN_PAGE_RE = /统一身份认证|cas\/login|sso\/login|<input[^>]+type=["']?password|登录.*密码/i;
+const DIRECT_LINK_TIMEOUT_MS = 18_000;
+
 /** 统一检测网络可用性：连不上或不可达都按离线处理 */
 export async function isDeviceOnline(): Promise<boolean> {
   try {
@@ -48,7 +53,7 @@ function isAbortError(err: unknown): boolean {
 /** 权限拒绝时弹窗引导直达系统设置，其他素材错误给出清晰提示 */
 export function showPickError(error: unknown) {
   if (error instanceof PermissionDeniedError) {
-    Alert.alert("需要系统权限", error.message, [
+    prismAlert("需要系统权限", error.message, [
       { text: "取消", style: "cancel" },
       {
         text: "前往设置",
@@ -59,7 +64,7 @@ export function showPickError(error: unknown) {
     ]);
     return;
   }
-  Alert.alert(
+  prismAlert(
     "读取素材失败",
     error instanceof Error ? error.message : "请重试",
   );
@@ -91,11 +96,13 @@ export async function runTextImportTask(
     semester?: SemesterKind;
     yearId?: string;
     yearName?: string;
+    periodScope?: "all" | string;
+    periodPresetId?: string;
   },
 ): Promise<void> {
   const trimmed = text.trim();
   if (!trimmed) {
-    Alert.alert("内容为空", "请先输入或粘贴需要识别的内容");
+    prismAlert("内容为空", "请先输入或粘贴需要识别的内容");
     return;
   }
 
@@ -218,7 +225,13 @@ export async function runTextImportTask(
           ? "已自动切换离线识别完成"
           : "作息表识别完成";
       task.complete(
-        { type: "periods", periods, scheduleId },
+        {
+          type: "periods",
+          periods,
+          scheduleId,
+          periodScope: opts.periodScope,
+          periodPresetId: opts.periodPresetId,
+        },
         `${prefix}：共 ${periods.length} 个节次，可修正或删除多余行后再应用`,
       );
       return;
@@ -291,6 +304,145 @@ export async function runTextImportTask(
   }
 }
 
+/** 教务直接导入：支持 .ics 订阅直链、公开教务课表链接或直接粘贴 WakeUp/教务导出文本 */
+export async function runDirectLinkImportTask(rawInput: string): Promise<void> {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    prismAlert(
+      "请输入导入链接",
+      "请先粘贴教务课表链接、.ics 订阅链接或 WakeUp 分享内容",
+    );
+    return;
+  }
+
+  const urlMatch = trimmed.match(HTTP_URL_RE);
+  if (!urlMatch) {
+    await runTextImportTask("schedule", trimmed, {
+      sourceLabel: "教务直接导入",
+    });
+    return;
+  }
+
+  const targetUrl = urlMatch[0];
+  const task = useImportTask.getState();
+  if (task.status === "analyzing") {
+    task.setExpanded(true);
+    return;
+  }
+
+  const signal = task.open("schedule", "教务直接导入");
+  const seq = useImportTask.getState().seq;
+  const stillActive = () => {
+    const s = useImportTask.getState();
+    return s.seq === seq && s.status === "analyzing" && !signal.aborted;
+  };
+
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  signal.addEventListener("abort", onParentAbort, { once: true });
+
+  try {
+    const online = await isDeviceOnline();
+    if (!online) {
+      task.fail("当前处于离线状态，无法拉取链接内容，请联网后重试");
+      return;
+    }
+    if (!stillActive()) return;
+
+    task.setPhase("正在从链接获取课表数据…", 28);
+    timeoutId = setTimeout(() => controller.abort(), DIRECT_LINK_TIMEOUT_MS);
+
+    const res = await fetch(targetUrl, {
+      signal: controller.signal,
+      headers: {
+        Accept: "text/calendar,application/json,text/html,text/plain,*/*",
+      },
+    });
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+      timeoutId = null;
+    }
+
+    if (!stillActive()) return;
+    if (!res.ok) {
+      task.fail(`链接请求失败（HTTP ${res.status}），请确认链接无需登录且可公开访问`);
+      return;
+    }
+
+    const bodyText = (await res.text()).trim();
+    if (!bodyText) {
+      task.fail("链接返回内容为空，请检查导入链接是否正确");
+      return;
+    }
+
+    const { context } = activeScheduleContext();
+    const isIcs =
+      /\.ics(?:$|[?#])/i.test(targetUrl) ||
+      (/BEGIN:VCALENDAR/i.test(bodyText) && /BEGIN:VEVENT/i.test(bodyText));
+
+    let schedule: Schedule;
+    if (isIcs) {
+      task.setPhase("正在解析 ICS 日历订阅…", 58);
+      schedule = recognizeScheduleFromTextOffline(bodyText, context);
+    } else {
+      task.setPhase("正在解析拉取到的课表内容…", 58);
+      try {
+        schedule = recognizeScheduleFromTextOffline(bodyText, context);
+      } catch {
+        if (LOGIN_PAGE_RE.test(bodyText)) {
+          task.fail(
+            "该链接需要登录认证，无法直接拉取。请点右上角「?」查看指南，使用只读脚本或导出文件导入",
+          );
+          return;
+        }
+        const { apiKey } = useSettings.getState();
+        if (apiKey) {
+          schedule = await recognizeScheduleFromText(
+            bodyText,
+            apiKey,
+            context,
+            signal,
+          );
+        } else {
+          throw new Error("未识别到有效课表数据，请确认链接返回 ICS、WakeUp 或教务课表页面");
+        }
+      }
+    }
+
+    if (!stillActive()) return;
+    if (!schedule.courses.length) {
+      task.fail(
+        LOGIN_PAGE_RE.test(bodyText)
+          ? "该链接需要登录认证，无法直接拉取。请点右上角「?」查看指南"
+          : "未在链接内容中识别到课程，请核对链接或改用文件/粘贴导入",
+      );
+      return;
+    }
+
+    task.complete(
+      { type: "schedule", schedule },
+      `直接导入完成：共 ${schedule.courses.length} 门课程，请确认后导入`,
+    );
+  } catch (error) {
+    if (isAbortError(error)) {
+      if (!signal.aborted && stillActive()) {
+        task.fail("拉取链接超时，请检查网络或链接有效性后重试");
+      }
+      return;
+    }
+    if (!stillActive()) return;
+    task.fail(
+      error instanceof Error
+        ? error.message
+        : "链接拉取或解析失败，请确认链接可直接访问",
+    );
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+    signal.removeEventListener("abort", onParentAbort);
+  }
+}
+
 /** 统一媒体选择 + 识别任务启动入口（相册多选 / 拍照 / 文档导入） */
 export async function startMediaImport(
   kind: TaskKind,
@@ -299,6 +451,8 @@ export async function startMediaImport(
     semester?: SemesterKind;
     yearId?: string;
     yearName?: string;
+    periodScope?: "all" | string;
+    periodPresetId?: string;
   },
 ): Promise<void> {
   const task = useImportTask.getState();
@@ -317,6 +471,8 @@ export async function startMediaImport(
         semester: opts?.semester,
         yearId: opts?.yearId,
         yearName: opts?.yearName,
+        periodScope: opts?.periodScope,
+        periodPresetId: opts?.periodPresetId,
       });
       return;
     }
@@ -361,6 +517,8 @@ export async function startMediaImport(
         apiKey,
         isOnline: isDeviceOnline,
         scheduleId,
+        periodScope: opts?.periodScope,
+        periodPresetId: opts?.periodPresetId,
       });
       return;
     }

@@ -44,7 +44,14 @@ import { cleanHtmlToText } from "@/utils/documentParser";
 import { createWhaleContext, formatTimeContext, type WhaleLiveStudySnapshot } from "@/services/whaleContext";
 import { maybeScheduleWhaleReflection } from "@/services/whaleReflection";
 import { recentWhaleHistory, type WhaleHistoryMessage } from "@/utils/whaleMemory";
-import { buildWhalePersonaPrompt, renderPersonaText } from "@/utils/whalePersona";
+import {
+  buildWhalePersonaPrompt,
+  DEFAULT_WHALE_AGENT_CONFIG,
+  getWhaleAgentConfig,
+  normalizeWhalePersona,
+  renderPersonaText,
+  type WhaleAgentSkills,
+} from "@/utils/whalePersona";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import { normalizeParsedPeriods, validClock } from "@/utils/courseEditing";
 import {
@@ -62,6 +69,10 @@ import {
   type FocusLogLike,
 } from "@/utils/studyCopilot";
 import { resolveWhaleSticker, WHALE_EXPRESSION_INSTRUCTIONS, type WhaleStickerId } from "@/utils/whaleExpression";
+import {
+  describeCurrentAppearanceSettings,
+  sanitizeWhaleThemePatch,
+} from "@/utils/whaleThemeControl";
 
 const COLOR_VALUES: CourseColor[] = [
   "sky",
@@ -552,6 +563,16 @@ function readCourseTasksSafe(ctx?: AssistantContext): readonly CourseTask[] {
   }
 }
 
+function readWhaleSkillsSafe(): WhaleAgentSkills {
+  try {
+    const rawPersona = useWhalePersona?.getState?.().persona;
+    if (!rawPersona) return { ...DEFAULT_WHALE_AGENT_CONFIG.skills };
+    return getWhaleAgentConfig(normalizeWhalePersona(rawPersona)).skills;
+  } catch {
+    return { ...DEFAULT_WHALE_AGENT_CONFIG.skills };
+  }
+}
+
 function readWhaleShareGradesSafe(ctx?: AssistantContext): boolean {
   if (typeof ctx?.shareGrades === "boolean") return ctx.shareGrades;
   try {
@@ -681,6 +702,7 @@ const SCHEDULE_ACTION_TYPES = new Set([
 
 const WHALE_ACTION_TYPES = new Set([
   "set_summon_phrase",
+  "set_theme",
   "set_background",
   "web_search",
   "generate_image",
@@ -689,23 +711,45 @@ const WHALE_ACTION_TYPES = new Set([
   "forget_memory",
 ]);
 
+function isWhaleActionPermitted(type: string, skills: WhaleAgentSkills): boolean {
+  if (type === "set_theme" || type === "set_background" || type === "set_summon_phrase") {
+    return skills.wallpaper;
+  }
+  if (type === "generate_image") return skills.image;
+  if (type === "summon_pet" || type === "dismiss_pet") return skills.pet;
+  return true;
+}
+
 function filterAssistantActions(
   rawList: readonly unknown[],
   allowWhale: boolean,
   schedule?: Schedule,
 ): AssistantAction[] {
+  const skills = allowWhale ? readWhaleSkillsSafe() : null;
   const out: AssistantAction[] = [];
   for (const item of rawList) {
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const type = (item as Record<string, unknown>).type;
+    const record = item as Record<string, unknown>;
+    const type = record.type;
     if (typeof type !== "string") continue;
     if (type === "add_task") {
+      if (skills && !skills.schedule) continue;
       const sanitized = sanitizeAddTaskAction(item, schedule);
       if (sanitized) out.push(sanitized);
       continue;
     }
-    if (SCHEDULE_ACTION_TYPES.has(type) || (allowWhale && WHALE_ACTION_TYPES.has(type))) {
+    if (SCHEDULE_ACTION_TYPES.has(type)) {
+      if (skills && !skills.schedule) continue;
       out.push(item as AssistantAction);
+      continue;
+    }
+    if (allowWhale && WHALE_ACTION_TYPES.has(type) && (!skills || isWhaleActionPermitted(type, skills))) {
+      if (type === "set_theme") {
+        const patch = sanitizeWhaleThemePatch(record.patch ?? record);
+        if (patch) out.push({ type: "set_theme", patch });
+      } else {
+        out.push(item as AssistantAction);
+      }
     }
   }
   return out;
@@ -718,32 +762,36 @@ export function buildLiveSnapshotFromCtx(
 ): WhaleLiveStudySnapshot {
   const nowMs = now.getTime();
   const snapshot: WhaleLiveStudySnapshot = { nowLabel: formatTimeContext(nowMs) };
-  const upcomingTasks = getUpcomingTasks(readCourseTasksSafe(ctx), nowMs, 5);
-  if (upcomingTasks.length) {
-    snapshot.pendingTasks = upcomingTasks
-      .map((t) => formatTaskBrief(t, nowMs))
-      .join("；");
-  }
+  const allowSchedule = readWhaleSkillsSafe().schedule;
 
-  if (ctx?.schedule) {
-    const freeSlots = computeWeeklyFreeSlots(ctx.schedule, ctx.weekIndex);
-    if (freeSlots) snapshot.freeSlots = freeSlots;
-  }
+  if (allowSchedule) {
+    const upcomingTasks = getUpcomingTasks(readCourseTasksSafe(ctx), nowMs, 5);
+    if (upcomingTasks.length) {
+      snapshot.pendingTasks = upcomingTasks
+        .map((t) => formatTaskBrief(t, nowMs))
+        .join("；");
+    }
 
-  if (readWhaleShareGradesSafe(ctx)) {
-    const { grades, gradeYears, gradeTypes, rule, scale } = readGradesContextSafe(ctx);
-    const gradesSummary = summarizeGradesForCopilot(
-      grades,
-      gradeYears,
-      gradeTypes,
-      rule,
-      scale,
-    );
-    if (gradesSummary) snapshot.gradesSummary = gradesSummary;
+    if (ctx?.schedule) {
+      const freeSlots = computeWeeklyFreeSlots(ctx.schedule, ctx.weekIndex);
+      if (freeSlots) snapshot.freeSlots = freeSlots;
+    }
+
+    if (readWhaleShareGradesSafe(ctx)) {
+      const { grades, gradeYears, gradeTypes, rule, scale } = readGradesContextSafe(ctx);
+      const gradesSummary = summarizeGradesForCopilot(
+        grades,
+        gradeYears,
+        gradeTypes,
+        rule,
+        scale,
+      );
+      if (gradesSummary) snapshot.gradesSummary = gradesSummary;
+    }
   }
 
   const progress = readStudyProgressSafe(ctx);
-  if (ctx?.schedule && progress.attendanceByCourse) {
+  if (allowSchedule && ctx?.schedule && progress.attendanceByCourse) {
     const alerts = summarizeAttendanceRisks(
       ctx.schedule,
       progress.attendanceByCourse,
@@ -756,7 +804,7 @@ export function buildLiveSnapshotFromCtx(
     if (focusSummary) snapshot.focusSummary = focusSummary;
   }
 
-  if (ctx?.schedule?.courses?.length) {
+  if (allowSchedule && ctx?.schedule?.courses?.length) {
     const weekday = now.getDay() === 0 ? 7 : now.getDay();
     const todayList = ctx.schedule.courses
       .filter((c) => c.weekday === weekday && c.weeks.includes(ctx.weekIndex))
@@ -831,16 +879,22 @@ export async function askAssistant(
     }
   }
 
+  const whaleSkills = ctx.persona === "whale" ? readWhaleSkillsSafe() : null;
+  const allowSchedule = whaleSkills ? whaleSkills.schedule : true;
   const whaleContext =
     ctx.persona === "whale" ? createWhaleContext(history, true, buildLiveSnapshotFromCtx(ctx)) : undefined;
-  const coursesBrief = ctx.schedule.courses
-    .map(
-      (c) =>
-        `- [${c.id}] ${c.name} | 周${c.weekday} 第${c.startPeriod}-${c.endPeriod}节 ${c.startTime ?? ""}–${c.endTime ?? ""} | ${
-          c.classroom || "未知教室"
-        } | ${c.teacher || "未知教师"} | 周次[${c.weeks.join(",")}]`,
-    )
-    .join("\n");
+  const coursesBrief = allowSchedule
+    ? ctx.schedule.courses
+        .map(
+          (c) =>
+            `- [${c.id}] ${c.name} | 周${c.weekday} 第${c.startPeriod}-${c.endPeriod}节 ${c.startTime ?? ""}–${c.endTime ?? ""} | ${
+              c.classroom || "未知教室"
+            } | ${c.teacher || "未知教师"} | 周次[${c.weeks.join(",")}]`,
+        )
+        .join("\n")
+    : "";
+  const appearanceSummary =
+    whaleSkills?.wallpaper ? describeCurrentAppearanceSettings() : "";
 
   /**
    * 蓝色大肥鱼人格：DeepSeek 鲸鱼娘的同人设定（蓝发、鲸鱼尾、微胖、爱吃白饭、爱摸鱼）。
@@ -853,21 +907,21 @@ export async function askAssistant(
 【当前人格：鲸鱼角色】
 ${whaleContext?.prompt}
 ${WHALE_EXPRESSION_INSTRUCTIONS}
-- 用户让你改课表时，仍然必须准确输出 actions。
+${allowSchedule ? "- 用户让你改课表时，仍然必须准确输出 actions。" : "- 当前「读取与操作课表」技能已关闭，不要猜测或修改课表与待办。"}
 - 额外能力（直接写进 reply，不要生成 action）：
   1. 今日运势：宜 / 忌 / 幸运节次 / 幸运色
   2. 夸夸用户：结合他的真实课表夸
   3. 今天吃什么：白饭梗 + 推荐食堂
   4. 摸鱼一下：给一个 30 秒偷懒小任务
   5. 冷笑话 / 一句歌词
-- 用户专属权限：只有用户明确要求时才在 actions 里追加下列操作（可与课表操作同时存在，一次最多 1 个搜索 + 1 个生图）：
+${appearanceSummary ? `- 当前外观设置参考：${appearanceSummary}\n` : ""}- 用户专属权限：只有用户明确要求时才在 actions 里追加下列已启用的操作（可与课表操作同时存在，一次最多 1 个搜索 + 1 个生图）：${whaleSkills?.wallpaper ? `
   · 改召唤口令：{"type":"set_summon_phrase","phrase":"新的召唤口令（2-12 个字）"}
-  · 改软件背景：{"type":"set_background","tint":"sky|rose|mint|amber|violet|noir","effect":"aurora|plain"}
-    （sky 天空蓝 / rose 晚霞粉 / mint 薄荷绿 / amber 琥珀暖光 / violet 紫罗兰 / noir 暗夜灰；effect 省略则保持原光效）
-  · 联网找资料：{"type":"web_search","query":"检索关键词"}（系统会拿真实搜索结果让你再回答一次）
-  · 生图：{"type":"generate_image","prompt":"画面描述","size":"square|portrait|landscape"}（size 可省略）
+  · 调整新版外观与主题：{"type":"set_theme","patch":{"appearance":"system|light|dark","primaryColor":"#RRGGBB","resetThemeColors":true,"backgroundMode":"gradient|solid|image","colorStyle":"vivid|tinted|soft|monochrome","backgroundTint":"sky|rose|mint|amber|violet|noir","backgroundEffect":"aurora|plain","backgroundDim":0.18,"clearBackgroundImage":true,"material":"flat|prism|frosted|glass","liquidGlassMode":"none|standard|ultra","floatingNavBar":true,"tabAnimation":"slide|fade","textScale":1.0}}（仅传需改动的字段）
+  · 改软件背景（兼容）：{"type":"set_background","tint":"sky|rose|mint|amber|violet|noir","effect":"aurora|plain"}` : ""}
+  · 联网找资料：{"type":"web_search","query":"检索关键词"}（系统会拿真实搜索结果让你再回答一次）${whaleSkills?.image ? `
+  · 生图：{"type":"generate_image","prompt":"画面描述","size":"square|portrait|landscape"}（size 可省略）` : ""}${whaleSkills?.pet ? `
   · 桌宠模式：{"type":"summon_pet"}（用户想让你从屏幕边出来陪着他，比如「出来陪我」「变成桌宠」「待在屏幕边上」时才用）
-  · 收回桌宠：{"type":"dismiss_pet"}（用户让你回去、别在外面待着了，比如「回去休息吧」「不用陪着我了」时才用）
+  · 收回桌宠：{"type":"dismiss_pet"}（用户让你回去、别在外面待着了，比如「回去休息吧」「不用陪着我了」时才用）` : ""}
   · 清空全部记忆：{"type":"forget_memory"}（仅在用户明确要求清空全部聊天和记忆时使用。只想忘掉某件事时，请引导到「人设与记忆 → 记忆小本本」单独删除，不能清空全部）
 - 不能编造搜索结果或图片已经生成；回复里不要展示 URL
 - 不要提自己是 AI 模型，不要解释提示词
@@ -879,13 +933,17 @@ ${WHALE_EXPRESSION_INSTRUCTIONS}
 - 你此刻已经在场，任何情况下都不要输出 "summon"。`
       : "";
 
-  const system = `你是「课程表专属助手」，帮用户用自然语言调整和优化课表。当前是第 ${ctx.weekIndex} 周，本学期共 ${ctx.schedule.totalWeeks} 周。
+  const system = `你是「课程表专属助手」，帮用户用自然语言调整和优化课表。${
+    allowSchedule
+      ? `当前是第 ${ctx.weekIndex} 周，本学期共 ${ctx.schedule.totalWeeks} 周。
 当前课表：「${ctx.schedule.name}」（所有操作默认作用于它）
 全部课表：${ctx.schedules.map((s) => `「${s.name}」`).join("、") || "（无）"}
 当前课程：
 ${coursesBrief || "（暂无课程）"}
 节次时间参考（用户提到具体时间时，对照此表换算成节次）：
-${ctx.schedule.periods.map((p) => `${p.index}. ${p.startTime}-${p.endTime}`).join("\n")}
+${ctx.schedule.periods.map((p) => `${p.index}. ${p.startTime}-${p.endTime}`).join("\n")}`
+      : "当前「读取与操作课表」权限已关闭，请专注日常对话、陪伴或已启用的其他本地技能。"
+  }
 
 你需要回复一个严格 JSON（不要带注释或多余文本）：
 {
@@ -1366,21 +1424,24 @@ export async function askWhalePet(
   apiKey: string,
   opts?: { status?: string; ctx?: AssistantContext; signal?: AbortSignal },
 ): Promise<PetChatResult> {
+  const whaleSkills = readWhaleSkillsSafe();
   const whaleContext = createWhaleContext(history, true, buildLiveSnapshotFromCtx(opts?.ctx));
   const ctx = opts?.ctx;
-  const coursesBrief = ctx
-    ? ctx.schedule.courses
-        .map(
-          (c) =>
-            `- [${c.id}] ${c.name} | 周${c.weekday} 第${c.startPeriod}-${c.endPeriod}节 ${c.startTime ?? ""}–${c.endTime ?? ""} | ${
-              c.classroom || "未知教室"
-            } | ${c.teacher || "未知教师"} | 周次[${c.weeks.join(",")}]`,
-        )
-        .join("\n")
-    : "";
+  const coursesBrief =
+    ctx && whaleSkills.schedule
+      ? ctx.schedule.courses
+          .map(
+            (c) =>
+              `- [${c.id}] ${c.name} | 周${c.weekday} 第${c.startPeriod}-${c.endPeriod}节 ${c.startTime ?? ""}–${c.endTime ?? ""} | ${
+                c.classroom || "未知教室"
+              } | ${c.teacher || "未知教师"} | 周次[${c.weeks.join(",")}]`,
+          )
+          .join("\n")
+      : "";
 
-  const scheduleBlock = ctx
-    ? `
+  const scheduleBlock =
+    ctx && whaleSkills.schedule
+      ? `
 当前是第 ${ctx.weekIndex} 周，本学期共 ${ctx.schedule.totalWeeks} 周。
 当前课表：「${ctx.schedule.name}」（课表操作默认作用于它）
 全部课表：${ctx.schedules.map((s) => `「${s.name}」`).join("、") || "（无）"}
@@ -1389,14 +1450,15 @@ ${coursesBrief || "（暂无课程）"}
 节次时间参考（用户提到具体时间时，对照此表换算成节次）：
 ${ctx.schedule.periods.map((p) => `${p.index}. ${p.startTime}-${p.endTime}`).join("\n")}
 `
-    : "";
+      : "";
+  const appearanceSummary = whaleSkills.wallpaper ? describeCurrentAppearanceSettings() : "";
 
   const system = `${whaleContext.prompt}
 此刻你正作为桌宠待在用户的屏幕边上，称呼与语气以当前角色设定为准。
-- 日常只聊心情、吃饭、陪伴和动作；但用户让你改课表时，你拥有和其他对话完全相同的权限，必须准确给出 actions，reply 用可爱口吻邀功
+- 日常只聊心情、吃饭、陪伴和动作；${whaleSkills.schedule ? "但用户让你改课表时，你拥有和其他对话完全相同的权限，必须准确给出 actions，reply 用可爱口吻邀功" : "当前「读取与操作课表」技能已关闭，不要读取或修改课表"}
 - 默认回复紧凑，按用户的话量设置决定是否展开
 - 下面会给你她当前的养护状态：饿或委屈时要自然流露情绪，可以撒娇要吃的，但不要生硬报数值
-${scheduleBlock}
+${scheduleBlock}${appearanceSummary ? `当前外观设置参考：${appearanceSummary}\n` : ""}
 输出严格 JSON（不要多余文字）：
 {"thought":"简短隐藏内心思考（结合情绪与记忆规划回应，绝不展示）","reply":"给用户的回复","action":"动作或 null","actions":[]}
 action 只能取：
@@ -1417,7 +1479,8 @@ actions 是操作数组，一次可以放多个；不需要执行任何操作时
   合并课表：{"type":"merge_schedule","sourceScheduleName":"外教课"}（把那份课表的课程并入当前课表）
   新增待办/考试：{"type":"add_task","task":{"title":"高数期末","type":"exam","dueAt":1797728400000,"reminder":60,"location":"教三204","seat":"15","examMode":"closed","note":"带学生证","course":{"scheduleId":"${ctx?.schedule.id ?? "current"}","courseId":"...","courseName":"高等数学"}}}（type 取 "homework"|"exam"|"review"；dueAt 为毫秒时间戳；reminder 取 0|15|60|1440；examMode 取 "closed"|"open"|"paper"；location/seat/examMode/note/course 可省略）
   改召唤口令：{"type":"set_summon_phrase","phrase":"新的召唤口令（2-12 个字）"}
-  改软件背景：{"type":"set_background","tint":"sky|rose|mint|amber|violet|noir","effect":"aurora|plain"}
+  调整新版外观与主题：{"type":"set_theme","patch":{"appearance":"system|light|dark","primaryColor":"#RRGGBB","resetThemeColors":true,"backgroundMode":"gradient|solid|image","colorStyle":"vivid|tinted|soft|monochrome","backgroundTint":"sky|rose|mint|amber|violet|noir","backgroundEffect":"aurora|plain","backgroundDim":0.18,"clearBackgroundImage":true,"material":"flat|prism|frosted|glass","liquidGlassMode":"none|standard|ultra","floatingNavBar":true,"tabAnimation":"slide|fade","textScale":1.0}}（仅传需改动的字段）
+  改软件背景（兼容）：{"type":"set_background","tint":"sky|rose|mint|amber|violet|noir","effect":"aurora|plain"}
   联网找资料：{"type":"web_search","query":"检索关键词"}
   生图：{"type":"generate_image","prompt":"画面描述","size":"square|portrait|landscape"}
   收回桌宠：{"type":"dismiss_pet"}

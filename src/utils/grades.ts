@@ -1,4 +1,7 @@
 import type {
+  BuiltinGpaScaleId,
+  CustomGpaScaleConfig,
+  CustomGpaSegment,
   GpaScaleId,
   GradeDraft,
   GradeRecord,
@@ -79,7 +82,37 @@ export const GPA_SCALES: readonly GpaScaleMeta[] = [
   },
 ];
 
-export function isGpaScaleId(value: unknown): value is GpaScaleId {
+export const DEFAULT_CUSTOM_GPA_SEGMENTS: readonly CustomGpaSegment[] = [
+  { minScore: 90, gpa: 4.0 },
+  { minScore: 85, gpa: 3.7 },
+  { minScore: 82, gpa: 3.3 },
+  { minScore: 78, gpa: 3.0 },
+  { minScore: 75, gpa: 2.7 },
+  { minScore: 72, gpa: 2.3 },
+  { minScore: 68, gpa: 2.0 },
+  { minScore: 64, gpa: 1.5 },
+  { minScore: 60, gpa: 1.0 },
+];
+
+export const DEFAULT_CUSTOM_GPA_SCALE: CustomGpaScaleConfig = {
+  mode: "linear",
+  maxGpa: 4.0,
+  passScore: 60,
+  baseGpa: 1.0,
+  stepPerPoint: 0.1,
+  segments: DEFAULT_CUSTOM_GPA_SEGMENTS.map((s) => ({ ...s })),
+};
+
+export interface ResolvedGpaScale {
+  scale: GpaScaleId;
+  custom?: CustomGpaScaleConfig;
+  maxGpa: number;
+  label: string;
+  shortLabel: string;
+  summary: string;
+}
+
+export function isBuiltinGpaScaleId(value: unknown): value is BuiltinGpaScaleId {
   return (
     value === "five" ||
     value === "four_std" ||
@@ -89,8 +122,132 @@ export function isGpaScaleId(value: unknown): value is GpaScaleId {
   );
 }
 
-export function getGpaScaleMeta(scale: GpaScaleId = "five"): GpaScaleMeta {
+export function isGpaScaleId(value: unknown): value is GpaScaleId {
+  return isBuiltinGpaScaleId(value) || value === "custom";
+}
+
+export function normalizeCustomGpaScale(
+  raw?: Partial<CustomGpaScaleConfig> | null,
+): CustomGpaScaleConfig {
+  const mode = raw?.mode === "segments" ? "segments" : "linear";
+  const passScoreRaw = Number(raw?.passScore);
+  const passScore = Number.isFinite(passScoreRaw)
+    ? Math.max(0, Math.min(100, round2(passScoreRaw)))
+    : DEFAULT_CUSTOM_GPA_SCALE.passScore;
+  const baseGpaRaw = Number(raw?.baseGpa);
+  const baseGpa = Number.isFinite(baseGpaRaw)
+    ? Math.max(0, Math.min(10, round2(baseGpaRaw)))
+    : DEFAULT_CUSTOM_GPA_SCALE.baseGpa;
+  const stepRaw = Number(raw?.stepPerPoint);
+  const stepPerPoint = Number.isFinite(stepRaw)
+    ? Math.max(0, Math.min(2, Math.round(stepRaw * 1000) / 1000))
+    : DEFAULT_CUSTOM_GPA_SCALE.stepPerPoint;
+
+  const rawSegments = Array.isArray(raw?.segments) ? raw.segments : [];
+  const segMap = new Map<number, number>();
+  for (const item of rawSegments) {
+    const minScore = Number(item?.minScore);
+    const gpa = Number(item?.gpa);
+    if (
+      !Number.isFinite(minScore) ||
+      !Number.isFinite(gpa) ||
+      minScore < 0 ||
+      minScore > 100 ||
+      gpa < 0 ||
+      gpa > 10
+    ) {
+      continue;
+    }
+    const cleanMin = Math.round(minScore * 10) / 10;
+    const cleanGpa = round2(gpa);
+    const prev = segMap.get(cleanMin);
+    if (prev === undefined || cleanGpa > prev) {
+      segMap.set(cleanMin, cleanGpa);
+    }
+  }
+  const segments: CustomGpaSegment[] = segMap.size
+    ? [...segMap.entries()]
+        .sort((a, b) => b[0] - a[0])
+        .map(([minScore, gpa]) => ({ minScore, gpa }))
+    : DEFAULT_CUSTOM_GPA_SEGMENTS.map((s) => ({ ...s }));
+
+  const maxFromSegments = segments.reduce(
+    (max, item) => (item.gpa > max ? item.gpa : max),
+    0,
+  );
+  const maxGpaRaw = Number(raw?.maxGpa);
+  const maxGpa =
+    mode === "segments"
+      ? round2(maxFromSegments > 0 ? maxFromSegments : 4.0)
+      : Number.isFinite(maxGpaRaw) && maxGpaRaw > 0 && maxGpaRaw <= 10
+        ? round2(maxGpaRaw)
+        : DEFAULT_CUSTOM_GPA_SCALE.maxGpa;
+
+  return {
+    mode,
+    maxGpa,
+    passScore,
+    baseGpa: Math.min(baseGpa, maxGpa),
+    stepPerPoint,
+    segments,
+  };
+}
+
+export function getGpaScaleMeta(
+  scale: GpaScaleId = "five",
+  custom?: CustomGpaScaleConfig,
+): GpaScaleMeta {
+  if (scale === "custom") {
+    const cfg = normalizeCustomGpaScale(custom);
+    const summary =
+      cfg.mode === "linear"
+        ? `${cfg.passScore} 分起算 ${cfg.baseGpa}，每高 1 分 +${cfg.stepPerPoint}（满绩 ${cfg.maxGpa}）`
+        : cfg.segments
+            .slice(0, 5)
+            .map((s) => `${s.minScore}+=${s.gpa}`)
+            .join(", ") + (cfg.segments.length > 5 ? "…" : "");
+    return {
+      id: "custom",
+      label: "自定义制式",
+      shortLabel: `自定义 ${cfg.maxGpa}`,
+      maxGpa: cfg.maxGpa,
+      summary,
+    };
+  }
   return GPA_SCALES.find((item) => item.id === scale) ?? GPA_SCALES[0];
+}
+
+export function resolveRuleGpaScale(
+  rule?: GradeRule,
+  fallbackScale: GpaScaleId = "five",
+): ResolvedGpaScale {
+  const effectiveFallback: BuiltinGpaScaleId = isBuiltinGpaScaleId(fallbackScale)
+    ? fallbackScale
+    : "five";
+  const rawScale = rule?.gpaScale;
+  if (rawScale === "custom") {
+    const custom = normalizeCustomGpaScale(rule?.customGpaScale);
+    const meta = getGpaScaleMeta("custom", custom);
+    return {
+      scale: "custom",
+      custom,
+      maxGpa: meta.maxGpa,
+      label: meta.label,
+      shortLabel: meta.shortLabel,
+      summary: meta.summary,
+    };
+  }
+  const scale: BuiltinGpaScaleId = isBuiltinGpaScaleId(rawScale)
+    ? rawScale
+    : effectiveFallback;
+  const meta = getGpaScaleMeta(scale);
+  return {
+    scale,
+    maxGpa: meta.maxGpa,
+    label: meta.label,
+    shortLabel: meta.shortLabel,
+    summary: meta.summary,
+  };
 }
 
 /** 字母等级 → 各绩点制对应绩点 */
@@ -131,8 +288,8 @@ const LETTER_GPA_50: Record<string, number> = {
   F: 0,
 };
 
-/** 文字等级 → 各绩点制对应绩点（合格 / 通过类通常不计入绩点） */
-const TEXT_GPA_BY_SCALE: Record<GpaScaleId, Record<string, number>> = {
+/** 文字等级 → 各内置绩点制对应绩点（合格 / 通过类通常不计入绩点） */
+const TEXT_GPA_BY_SCALE: Record<BuiltinGpaScaleId, Record<string, number>> = {
   five: {
     优秀: 4.5,
     良好: 3.5,
@@ -170,7 +327,7 @@ const TEXT_GPA_BY_SCALE: Record<GpaScaleId, Record<string, number>> = {
   },
 };
 
-const LETTER_GPA_BY_SCALE: Record<GpaScaleId, Record<string, number>> = {
+const LETTER_GPA_BY_SCALE: Record<BuiltinGpaScaleId, Record<string, number>> = {
   five: LETTER_GPA_50,
   four_std: LETTER_GPA_40,
   four_pku: LETTER_GPA_40,
@@ -178,19 +335,58 @@ const LETTER_GPA_BY_SCALE: Record<GpaScaleId, Record<string, number>> = {
   four_linear: LETTER_GPA_40,
 };
 
+/** 自定义制式下的字母/文字等级参考百分分值，保证非数字成绩也能按自定义公式/分段换算 */
+const LETTER_REF_SCORE: Record<string, number> = {
+  "A+": 98,
+  A: 94,
+  "A-": 88,
+  "B+": 84,
+  B: 80,
+  "B-": 76,
+  "C+": 73,
+  C: 70,
+  "C-": 66,
+  "D+": 64,
+  D: 62,
+  "D-": 60,
+  F: 0,
+};
+
+const TEXT_REF_SCORE: Record<string, number> = {
+  优秀: 95,
+  良好: 85,
+  中等: 75,
+  及格: 65,
+  不及格: 0,
+};
+
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
 /**
- * 百分制分数 → 绩点（按所选绩点制换算，默认 5.0 线性制以兼容存量）
+ * 百分制分数 → 绩点（按所选绩点制或自定义配置换算）
  */
 export function numericScoreToGpa(
   score: number,
   scale: GpaScaleId = "five",
+  custom?: CustomGpaScaleConfig,
 ): number {
-  if (!Number.isFinite(score) || score < 60) return 0;
+  if (!Number.isFinite(score) || score < 0) return 0;
   const clamped = Math.min(100, Math.max(0, score));
+  if (scale === "custom") {
+    const cfg = normalizeCustomGpaScale(custom);
+    if (cfg.mode === "segments") {
+      for (const seg of cfg.segments) {
+        if (clamped >= seg.minScore) return round2(seg.gpa);
+      }
+      return 0;
+    }
+    if (clamped < cfg.passScore) return 0;
+    const raw = cfg.baseGpa + (clamped - cfg.passScore) * cfg.stepPerPoint;
+    return round2(Math.min(cfg.maxGpa, Math.max(0, raw)));
+  }
+  if (clamped < 60) return 0;
   switch (scale) {
     case "five":
       return Math.round((1 + (clamped - 60) * 0.1) * 10) / 10;
@@ -243,19 +439,39 @@ export function deriveGpa(
   scoreType: GradeScoreType,
   score: string,
   scale: GpaScaleId = "five",
+  custom?: CustomGpaScaleConfig,
 ): number | null {
-  const text = score.trim();
+  const text = typeof score === "string" ? score.trim() : "";
   if (!text) return null;
   if (scoreType === "numeric") {
     const n = Number(text);
     return Number.isFinite(n) && n >= 0 && n <= 100
-      ? numericScoreToGpa(n, scale)
+      ? numericScoreToGpa(n, scale, custom)
       : null;
+  }
+  if (scale === "custom") {
+    if (scoreType === "letter") {
+      const ref = LETTER_REF_SCORE[text.toUpperCase()];
+      return ref !== undefined ? numericScoreToGpa(ref, "custom", custom) : null;
+    }
+    const ref = TEXT_REF_SCORE[text];
+    return ref !== undefined ? numericScoreToGpa(ref, "custom", custom) : null;
   }
   if (scoreType === "letter") {
     return LETTER_GPA_BY_SCALE[scale][text.toUpperCase()] ?? null;
   }
   return TEXT_GPA_BY_SCALE[scale][text] ?? null;
+}
+
+/** 解析单门课程在指定制式下的实时绩点（优先根据原始分数换算，无分数字段时回退手填绩点） */
+export function resolveGradeGpa(
+  grade: Pick<GradeRecord, "scoreType" | "score" | "gpa">,
+  scale: GpaScaleId = "five",
+  custom?: CustomGpaScaleConfig,
+): number | null {
+  const derived = deriveGpa(grade.scoreType, grade.score, scale, custom);
+  if (derived !== null) return derived;
+  return grade.gpa != null && Number.isFinite(grade.gpa) ? grade.gpa : null;
 }
 
 /** 绩点保留两位小数用于统计展示 */
@@ -400,11 +616,18 @@ function compareGradeHighest(
   a: { grade: GradeRecord; index: number },
   b: { grade: GradeRecord; index: number },
   yearOrderMap: ReadonlyMap<string, number> | null,
+  resolvedScale?: ResolvedGpaScale,
 ): number {
-  const gpaA =
-    a.grade.gpa != null && Number.isFinite(a.grade.gpa) ? a.grade.gpa : null;
-  const gpaB =
-    b.grade.gpa != null && Number.isFinite(b.grade.gpa) ? b.grade.gpa : null;
+  const gpaA = resolvedScale
+    ? resolveGradeGpa(a.grade, resolvedScale.scale, resolvedScale.custom)
+    : a.grade.gpa != null && Number.isFinite(a.grade.gpa)
+      ? a.grade.gpa
+      : null;
+  const gpaB = resolvedScale
+    ? resolveGradeGpa(b.grade, resolvedScale.scale, resolvedScale.custom)
+    : b.grade.gpa != null && Number.isFinite(b.grade.gpa)
+      ? b.grade.gpa
+      : null;
 
   if (gpaA !== null && gpaB !== null) {
     if (Math.abs(gpaA - gpaB) > 1e-9) return gpaA - gpaB;
@@ -455,6 +678,7 @@ export function resolveEffectiveGrades(
   rule: GradeRule | undefined,
   grades: readonly GradeRecord[],
   gradeYears?: readonly GradeYear[],
+  fallbackScale?: GpaScaleId,
 ): EffectiveGradesResult {
   const baseIncluded = grades.filter((g) => isGradeIncluded(rule, g));
   const policy = resolveRetakePolicy(rule?.retakePolicy);
@@ -465,6 +689,10 @@ export function resolveEffectiveGrades(
   }
 
   const yearOrderMap = buildYearOrderMap(gradeYears);
+  const resolvedScale =
+    rule?.gpaScale || fallbackScale
+      ? resolveRuleGpaScale(rule, fallbackScale)
+      : undefined;
   const groups = new Map<string, { grade: GradeRecord; index: number }[]>();
 
   baseIncluded.forEach((grade, index) => {
@@ -488,7 +716,7 @@ export function resolveEffectiveGrades(
       const candidate = entries[i];
       const cmp =
         policy === "highest"
-          ? compareGradeHighest(candidate, winner, yearOrderMap)
+          ? compareGradeHighest(candidate, winner, yearOrderMap, resolvedScale)
           : compareGradeRecency(candidate, winner, yearOrderMap);
       if (cmp > 0) winner = candidate;
     }
@@ -538,12 +766,19 @@ export function calcGradeStats(
   rule: GradeRule | undefined,
   grades: GradeRecord[],
   gradeYears?: readonly GradeYear[],
+  fallbackScale?: GpaScaleId,
 ): GradeStats {
   const { included, overriddenIds } = resolveEffectiveGrades(
     rule,
     grades,
     gradeYears,
+    fallbackScale,
   );
+  const resolvedScale =
+    rule?.gpaScale || fallbackScale
+      ? resolveRuleGpaScale(rule, fallbackScale)
+      : undefined;
+
   let weighted = 0;
   let credits = 0;
   let count = 0;
@@ -573,7 +808,13 @@ export function calcGradeStats(
       }
     }
 
-    if (grade.gpa == null || !Number.isFinite(grade.gpa)) {
+    const effectiveGpa = resolvedScale
+      ? resolveGradeGpa(grade, resolvedScale.scale, resolvedScale.custom)
+      : grade.gpa != null && Number.isFinite(grade.gpa)
+        ? grade.gpa
+        : null;
+
+    if (effectiveGpa == null || !Number.isFinite(effectiveGpa)) {
       missing += 1;
       continue;
     }
@@ -581,7 +822,7 @@ export function calcGradeStats(
       missingCredit += 1;
       continue;
     }
-    weighted += grade.gpa * credit;
+    weighted += effectiveGpa * credit;
     credits += credit;
     count += 1;
   }
@@ -705,7 +946,7 @@ export function normalizeGradeInput(
     String(input.gpa).trim() !== "" &&
     Number.isFinite(gpaRaw) &&
     gpaRaw >= 0 &&
-    gpaRaw <= 5;
+    gpaRaw <= 10;
   // 分数与绩点至少提供一项
   if (!score && !hasGpa) return null;
 
@@ -756,6 +997,20 @@ const SHORT_SEMESTER_LABEL: Record<SemesterKind, string> = {
   summer: "短",
 };
 
+export interface GradeChartPoint {
+  key: string;
+  label: string;
+  fullLabel: string;
+  yearId: string;
+  yearName: string;
+  semester?: SemesterKind;
+  gpa: number | null;
+  weightedScore: number | null;
+  credits: number;
+  earnedCredits: number;
+  courseCount: number;
+}
+
 /**
  * 按学年顺序 × 上/下/短学期聚合各学期 GPA 与加权均分，跳过无有效计入成绩的空学期
  */
@@ -763,6 +1018,7 @@ export function buildTermGpaTrend(
   grades: readonly GradeRecord[],
   gradeYears: readonly GradeYear[],
   rule?: GradeRule,
+  fallbackScale?: GpaScaleId,
 ): TermGpaPoint[] {
   const byTerm = new Map<string, GradeRecord[]>();
   for (const grade of grades) {
@@ -779,7 +1035,7 @@ export function buildTermGpaTrend(
       const key = `${year.id}:${sem.kind}`;
       const termGrades = byTerm.get(key);
       if (!termGrades?.length) continue;
-      const stats = calcGradeStats(rule, termGrades);
+      const stats = calcGradeStats(rule, termGrades, gradeYears, fallbackScale);
       if (stats.value === null || stats.credits <= 0) continue;
       points.push({
         key,
@@ -795,6 +1051,80 @@ export function buildTermGpaTrend(
     }
   }
 
+  return points;
+}
+
+/**
+ * 为新版「成绩图表」聚合数据序列：支持「按学年」与「按学期」两种横轴粒度，同时产出绩点与学分指标
+ */
+export function buildGradeChartSeries(
+  grades: readonly GradeRecord[],
+  gradeYears: readonly GradeYear[],
+  rule: GradeRule | undefined,
+  granularity: "year" | "semester",
+  fallbackScale?: GpaScaleId,
+): GradeChartPoint[] {
+  if (granularity === "year") {
+    const byYear = new Map<string, GradeRecord[]>();
+    for (const grade of grades) {
+      if (!isGradeIncluded(rule, grade)) continue;
+      const list = byYear.get(grade.yearId);
+      if (list) list.push(grade);
+      else byYear.set(grade.yearId, [grade]);
+    }
+    const points: GradeChartPoint[] = [];
+    for (const year of gradeYears) {
+      const yearGrades = byYear.get(year.id);
+      if (!yearGrades?.length) continue;
+      const stats = calcGradeStats(rule, yearGrades, gradeYears, fallbackScale);
+      if (stats.value === null && stats.earnedCredits <= 0) continue;
+      points.push({
+        key: year.id,
+        label: year.name,
+        fullLabel: year.name,
+        yearId: year.id,
+        yearName: year.name,
+        gpa: stats.value,
+        weightedScore: stats.weightedScore,
+        credits: stats.credits,
+        earnedCredits: stats.earnedCredits,
+        courseCount: stats.count || yearGrades.length,
+      });
+    }
+    return points;
+  }
+
+  const byTerm = new Map<string, GradeRecord[]>();
+  for (const grade of grades) {
+    if (!isGradeIncluded(rule, grade)) continue;
+    const key = `${grade.yearId}:${grade.semester}`;
+    const list = byTerm.get(key);
+    if (list) list.push(grade);
+    else byTerm.set(key, [grade]);
+  }
+  const points: GradeChartPoint[] = [];
+  for (const year of gradeYears) {
+    for (const sem of GRADE_SEMESTERS) {
+      const key = `${year.id}:${sem.kind}`;
+      const termGrades = byTerm.get(key);
+      if (!termGrades?.length) continue;
+      const stats = calcGradeStats(rule, termGrades, gradeYears, fallbackScale);
+      if (stats.value === null && stats.earnedCredits <= 0) continue;
+      points.push({
+        key,
+        label: `${year.name}·${SHORT_SEMESTER_LABEL[sem.kind]}`,
+        fullLabel: `${year.name} · ${sem.label}`,
+        yearId: year.id,
+        yearName: year.name,
+        semester: sem.kind,
+        gpa: stats.value,
+        weightedScore: stats.weightedScore,
+        credits: stats.credits,
+        earnedCredits: stats.earnedCredits,
+        courseCount: stats.count || termGrades.length,
+      });
+    }
+  }
   return points;
 }
 

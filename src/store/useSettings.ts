@@ -8,16 +8,24 @@ import {
   normalizeBaseUrl,
   sanitizeAiModelName,
   type AiProviderId,
+  type AiRuntimeConfig,
 } from "@/constants/aiProviders";
 import {
+  DEFAULT_SOLID_BACKGROUND,
+  resolveBackgroundMode,
   resolveEffect,
   resolveTint,
   type BackgroundEffect,
+  type BackgroundMode,
   type BackgroundTint,
 } from "@/constants/backgrounds";
 import {
+  canUseAiApiKey,
   deleteAiApiKey,
   getAiApiKey,
+  getAiCredentialSlot,
+  LEGACY_AI_API_KEY_SLOT,
+  rememberAiKeySlot,
   setAiApiKey,
 } from "@/services/aiCredentials";
 import { areWritesSuspended } from "@/utils/coalescedWriter";
@@ -33,15 +41,17 @@ import {
   MAX_TEXT_SCALE,
   MIN_TEXT_SCALE,
   type LiquidGlassMode,
+  resolveTabAnimation,
   type TabAnimationMode,
 } from "@/theme/prismTokens";
 import type { GpaScaleId } from "@/types";
 
 /** 卡片材质：扁平实心 / 液态玻璃（毛玻璃折射） / 柔雾玻璃（奶润磨砂） / 清透（零模糊通透） */
-export type CardMaterial = "flat" | "glass" | "frosted" | "clear";
+export type CardMaterial = "prism" | "glass" | "frosted" | "flat";
 
 export function resolveMaterial(value: unknown): CardMaterial {
-  return value === "glass" || value === "frosted" || value === "clear"
+  if (value === "clear") return "prism";
+  return value === "prism" || value === "glass" || value === "frosted"
     ? value
     : "flat";
 }
@@ -56,12 +66,6 @@ export function resolveLiquidGlassMode(value: unknown): LiquidGlassMode {
   return value === "none" || value === "standard" || value === "ultra"
     ? value
     : "ultra";
-}
-
-export function resolveTabAnimation(value: unknown): TabAnimationMode {
-  return value === "slide" || value === "fade" || value === "none"
-    ? value
-    : "slide";
 }
 
 export function sanitizePrimaryColor(value: unknown): string {
@@ -97,6 +101,9 @@ interface SettingsState {
   apiKey: string;
   apiKeyHydrated: boolean;
   hydrateApiKey: () => Promise<void>;
+  legacyAiKeyAvailable: boolean;
+  recoverLegacyAiApiKey: (slot: string) => Promise<boolean>;
+  canUseAiApiKey: (key: string, runtime: AiRuntimeConfig) => boolean;
   /** AI 服务商预设 */
   aiProvider: AiProviderId;
   /** 自定义 Base URL（空字符串表示使用当前预设默认地址） */
@@ -125,12 +132,12 @@ interface SettingsState {
   customColors: string[];
   /** FlClash HCT 配色风格 */
   colorStyle: ColorStyle;
-  /** 深色纯黑 OLED 模式 */
-  pureBlack: boolean;
   /** 导航栏样式：true=悬浮胶囊，false=贴底栏 */
   floatingNavBar: boolean;
   /** Tab 页面切换动效 */
   tabAnimation: TabAnimationMode;
+  /** 是否启用应用内触感反馈（震动） */
+  hapticsEnabled: boolean;
   /** 液态玻璃渲染档位 */
   liquidGlassMode: LiquidGlassMode;
   /** 全局字体缩放倍率 (0.8 ~ 1.4) */
@@ -139,7 +146,9 @@ interface SettingsState {
   useLegacyBackdrop: boolean;
   /** 卡片材质：扁平实心 / 液态玻璃（毛玻璃折射） / 柔雾玻璃（奶润磨砂） / 清透（零模糊通透） */
   material: CardMaterial;
-  /** 自定义背景图 uri，null = 使用默认渐变 */
+  backgroundMode: BackgroundMode;
+  backgroundSolidColor: string;
+  /** 自定义背景图 uri */
   backgroundImage: string | null;
   /** 自定义背景图遮罩强度（0 ~ 0.65），提高文字对比度 */
   backgroundDim: number;
@@ -163,7 +172,7 @@ interface SettingsState {
   liveClassNotification: boolean;
   /** 毕业学分目标：课程类型 id（或 "_total" 总目标覆写）-> 目标学分 */
   graduationCreditTargets: Record<string, number>;
-  setApiKey: (key: string) => void;
+  setApiKey: (key: string) => Promise<boolean>;
   setAiProvider: (provider: AiProviderId) => void;
   setAiBaseUrl: (url: string) => void;
   setAiTextModel: (model: string) => void;
@@ -176,17 +185,20 @@ interface SettingsState {
   removeCustomColor: (hex: string) => void;
   resetThemeColors: () => void;
   setColorStyle: (style: ColorStyle) => void;
-  setPureBlack: (enabled: boolean) => void;
   setFloatingNavBar: (floating: boolean) => void;
   setTabAnimation: (anim: TabAnimationMode) => void;
+  setHapticsEnabled: (enabled: boolean) => void;
   setLiquidGlassMode: (mode: LiquidGlassMode) => void;
   setTextScale: (scale: number) => void;
   setUseLegacyBackdrop: (enabled: boolean) => void;
   setMaterial: (m: SettingsState["material"]) => void;
+  setBackgroundMode: (mode: BackgroundMode) => void;
+  setBackgroundSolidColor: (hex: string) => void;
   setBackgroundImage: (uri: string | null) => void;
   setBackgroundDim: (dim: number) => void;
   setBackgroundTint: (t: BackgroundTint) => void;
   setBackgroundEffect: (e: BackgroundEffect) => void;
+  applyGradientBackground: (tint: BackgroundTint, effect?: BackgroundEffect) => void;
   setDefaultScheduleView: (v: "day" | "week") => void;
   setShowWeekend: (v: boolean) => void;
   setShowOtherWeeks: (v: boolean) => void;
@@ -215,13 +227,15 @@ type PersistedSettingsState = Pick<
   | "primaryColor"
   | "customColors"
   | "colorStyle"
-  | "pureBlack"
   | "floatingNavBar"
   | "tabAnimation"
+  | "hapticsEnabled"
   | "liquidGlassMode"
   | "textScale"
   | "useLegacyBackdrop"
   | "material"
+  | "backgroundMode"
+  | "backgroundSolidColor"
   | "backgroundImage"
   | "backgroundDim"
   | "backgroundTint"
@@ -306,13 +320,15 @@ function pickPersistedSettings(s: SettingsState): PersistedSettingsState {
     primaryColor: s.primaryColor,
     customColors: s.customColors,
     colorStyle: s.colorStyle,
-    pureBlack: s.pureBlack,
     floatingNavBar: s.floatingNavBar,
     tabAnimation: s.tabAnimation,
+    hapticsEnabled: s.hapticsEnabled,
     liquidGlassMode: s.liquidGlassMode,
     textScale: s.textScale,
     useLegacyBackdrop: s.useLegacyBackdrop,
     material: s.material,
+    backgroundMode: s.backgroundMode,
+    backgroundSolidColor: s.backgroundSolidColor,
     backgroundImage: s.backgroundImage,
     backgroundDim: s.backgroundDim,
     backgroundTint: s.backgroundTint,
@@ -333,8 +349,9 @@ const rawSettingsStorage = coordinatedJSONStorage<PersistedSettingsState>(
 );
 
 let apiKeyRevision = 0;
-let pendingLegacyApiKey: string | null = null;
-let unmigratedLegacyApiKey: string | null = null;
+let pendingLegacyApiKey = "";
+let legacyAiKeyOwner: "deepseek" | "unknown" | undefined;
+const OFFICIAL_DEEPSEEK_SLOT = getAiCredentialSlot();
 let needsPlaintextScrub = false;
 let credentialWriteChain: Promise<void> = Promise.resolve();
 let inFlightScrub: Promise<void> = Promise.resolve();
@@ -344,16 +361,36 @@ const settingsStorage: typeof rawSettingsStorage = {
   setItem: (name, value) => {
     // Never overwrite AsyncStorage while a legacy plaintext key is still waiting to
     // finish migrating into SecureStore (prevents losing the key if SecureStore fails).
-    if (unmigratedLegacyApiKey) return Promise.resolve();
+    if (pendingLegacyApiKey) return Promise.resolve();
     return rawSettingsStorage.setItem(name, value);
   },
   removeItem: (name) => rawSettingsStorage.removeItem(name),
 };
 
-function enqueueCredentialWrite(task: () => Promise<void>): Promise<void> {
-  const next = credentialWriteChain.then(task, task);
-  credentialWriteChain = next.catch(() => {});
+function queueCredentialTask<T>(task: () => Promise<T>): Promise<T> {
+  const next = credentialWriteChain.then(task);
+  credentialWriteChain = next.then(() => {}, () => {});
   return next;
+}
+
+async function migrateLegacyAiKey(): Promise<boolean> {
+  const legacy = await getAiApiKey(LEGACY_AI_API_KEY_SLOT);
+  if (legacyAiKeyOwner === "deepseek") {
+    // These settings predate provider selection, when the only destination was DeepSeek.
+    const existing = await getAiApiKey(OFFICIAL_DEEPSEEK_SLOT);
+    const key = existing || legacy || pendingLegacyApiKey;
+    if (!existing && key) await setAiApiKey(key, OFFICIAL_DEEPSEEK_SLOT);
+    if (legacy) await deleteAiApiKey(LEGACY_AI_API_KEY_SLOT);
+    pendingLegacyApiKey = "";
+    legacyAiKeyOwner = "unknown";
+    return false;
+  }
+
+  // The old shared slot never recorded which preset the user entered the key for.
+  if (!legacy && pendingLegacyApiKey) await setAiApiKey(pendingLegacyApiKey, LEGACY_AI_API_KEY_SLOT);
+  const available = Boolean(legacy || pendingLegacyApiKey);
+  pendingLegacyApiKey = "";
+  return available;
 }
 
 async function scrubPlaintextSettingsNow(): Promise<void> {
@@ -382,7 +419,7 @@ function runPlaintextScrub(): Promise<void> {
 
 export const useSettings = create<SettingsState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       renderQuality: "standard",
       setRenderQuality: (renderQuality) => set({ renderQuality }),
       gpaScale: "five",
@@ -397,93 +434,53 @@ export const useSettings = create<SettingsState>()(
       aiTextModel: "",
       aiVisionModel: "",
       updateMirrorPrefix: "",
-      hydrateApiKey: async () => {
-        const startRevision = apiKeyRevision;
-        const legacyKey = pendingLegacyApiKey;
-        const shouldScrub = needsPlaintextScrub;
-        pendingLegacyApiKey = null;
-        needsPlaintextScrub = false;
+      legacyAiKeyAvailable: false,
+      canUseAiApiKey,
+      hydrateApiKey: () => {
+        const revision = apiKeyRevision;
+        const slot = getAiCredentialSlot(get());
 
-        if (legacyKey) {
-          let migrated = false;
-          let resolvedKey = legacyKey;
-          await enqueueCredentialWrite(async () => {
-            if (apiKeyRevision !== startRevision) {
-              unmigratedLegacyApiKey = null;
-              migrated = true;
-              return;
+        return queueCredentialTask(async () => {
+          if (revision !== apiKeyRevision) return;
+          try {
+            const available = await migrateLegacyAiKey();
+            if (get().legacyAiKeyAvailable !== available) {
+              set({ legacyAiKeyAvailable: available });
             }
-            const existingSecureKey = await getAiApiKey();
-            if (apiKeyRevision !== startRevision) {
-              unmigratedLegacyApiKey = null;
-              migrated = true;
-              return;
-            }
-            if (existingSecureKey) {
-              resolvedKey = existingSecureKey;
-              unmigratedLegacyApiKey = null;
-              migrated = true;
-              return;
-            }
-            try {
-              await setAiApiKey(legacyKey);
-              unmigratedLegacyApiKey = null;
-              migrated = true;
-            } catch {
-              // SecureStore unavailable: restore pending state BEFORE credentialWriteChain
-              // settles so concurrent hydrateApiKey calls preserve the legacy key in memory
-              // and AsyncStorage is not scrubbed before SecureStore holds the key.
-              if (apiKeyRevision === startRevision) {
-                pendingLegacyApiKey = legacyKey;
-                unmigratedLegacyApiKey = legacyKey;
-                needsPlaintextScrub = true;
-              }
-            }
-          });
-
-          if (apiKeyRevision === startRevision) {
-            set({ apiKey: resolvedKey, apiKeyHydrated: true });
+          } catch {
+            // Keep pending plaintext on disk until SecureStore can safely migrate it.
           }
-
-          if (migrated) {
+          if (revision === apiKeyRevision) {
+            const stored = await getAiApiKey(slot).catch(() => "");
+            const fallback = legacyAiKeyOwner === "deepseek" && slot === OFFICIAL_DEEPSEEK_SLOT
+              ? pendingLegacyApiKey
+              : "";
+            if (revision === apiKeyRevision) {
+              const key = stored || fallback;
+              rememberAiKeySlot(key, slot);
+              set({ apiKey: key, apiKeyHydrated: true });
+            }
+          }
+          if (needsPlaintextScrub && !pendingLegacyApiKey) {
             await runPlaintextScrub().catch(() => {});
+            needsPlaintextScrub = false;
           }
-          return;
-        }
-
-        await credentialWriteChain;
-        if (apiKeyRevision !== startRevision) {
-          if (shouldScrub) {
-            await runPlaintextScrub().catch(() => {});
-          }
-          return;
-        }
-
-        if (pendingLegacyApiKey) {
-          set({ apiKey: pendingLegacyApiKey, apiKeyHydrated: true });
-          return;
-        }
-
-        const storedKey = await getAiApiKey();
-        if (apiKeyRevision !== startRevision) {
-          if (shouldScrub) {
-            await runPlaintextScrub().catch(() => {});
-          }
-          return;
-        }
-
-        if (pendingLegacyApiKey && !storedKey) {
-          set({ apiKey: pendingLegacyApiKey, apiKeyHydrated: true });
-          return;
-        }
-
-        set({ apiKey: storedKey, apiKeyHydrated: true });
-        if (shouldScrub) {
-          await runPlaintextScrub().catch(() => {});
-        } else {
-          await inFlightScrub;
-        }
+        });
       },
+      recoverLegacyAiApiKey: (slot) => queueCredentialTask(async () => {
+        const revision = apiKeyRevision;
+        if (slot !== getAiCredentialSlot(get()) || get().apiKey) return false;
+        const key = await getAiApiKey(LEGACY_AI_API_KEY_SLOT);
+        if (!key || revision !== apiKeyRevision) return false;
+        await setAiApiKey(key, slot);
+        rememberAiKeySlot(key, slot);
+        if (slot === getAiCredentialSlot(get())) {
+          set({ apiKey: key, apiKeyHydrated: true });
+        }
+        await deleteAiApiKey(LEGACY_AI_API_KEY_SLOT);
+        set({ legacyAiKeyAvailable: false });
+        return true;
+      }).catch(() => false),
       farmWebSearch: false,
       setFarmWebSearch: (farmWebSearch) => set({ farmWebSearch }),
       reminderEnabled: false,
@@ -494,13 +491,15 @@ export const useSettings = create<SettingsState>()(
       primaryColor: DEFAULT_PRIMARY_COLOR,
       customColors: [...DEFAULT_PRIMARY_COLORS],
       colorStyle: "vivid",
-      pureBlack: false,
       floatingNavBar: true,
       tabAnimation: "slide",
+      hapticsEnabled: true,
       liquidGlassMode: "ultra",
       textScale: DEFAULT_TEXT_SCALE,
       useLegacyBackdrop: false,
       material: "flat",
+      backgroundMode: "gradient",
+      backgroundSolidColor: DEFAULT_SOLID_BACKGROUND,
       backgroundImage: null,
       backgroundDim: 0.18,
       backgroundTint: "sky",
@@ -513,21 +512,51 @@ export const useSettings = create<SettingsState>()(
       whaleShareGrades: true,
       liveClassNotification: false,
       graduationCreditTargets: {},
-      setApiKey: (apiKey) => {
-        const trimmed = apiKey.trim();
+      setApiKey: (value) => {
+        const key = value.trim();
+        const slot = getAiCredentialSlot(get());
         apiKeyRevision += 1;
-        pendingLegacyApiKey = null;
-        unmigratedLegacyApiKey = null;
-        set({ apiKey: trimmed, apiKeyHydrated: true });
-        void enqueueCredentialWrite(() =>
-          trimmed ? setAiApiKey(trimmed) : deleteAiApiKey(),
-        ).catch(() => {});
+        return queueCredentialTask(async () => {
+          await setAiApiKey(key, slot);
+          rememberAiKeySlot(key, slot);
+          if (slot === getAiCredentialSlot(get())) {
+            set({ apiKey: key, apiKeyHydrated: true });
+          }
+          return true;
+        }).catch(() => {
+          if (slot === getAiCredentialSlot(get()) && !get().apiKeyHydrated) {
+            void get().hydrateApiKey();
+          }
+          return false;
+        });
       },
-      setAiProvider: (provider) =>
+      setAiProvider: (provider) => {
+        const aiProvider = isAiProviderId(provider) ? provider : DEFAULT_AI_PROVIDER;
+        if (aiProvider === get().aiProvider) return;
+        apiKeyRevision += 1;
         set({
-          aiProvider: isAiProviderId(provider) ? provider : DEFAULT_AI_PROVIDER,
-        }),
-      setAiBaseUrl: (url) => set({ aiBaseUrl: normalizeBaseUrl(url) }),
+          aiProvider,
+          aiBaseUrl: "",
+          aiTextModel: "",
+          aiVisionModel: "",
+          apiKey: "",
+          apiKeyHydrated: false,
+        });
+        void get().hydrateApiKey();
+      },
+      setAiBaseUrl: (url) => {
+        const aiBaseUrl = normalizeBaseUrl(url);
+        const previous = get();
+        if (previous.aiBaseUrl === aiBaseUrl) return;
+        const next = { aiProvider: previous.aiProvider, aiBaseUrl };
+        if (getAiCredentialSlot(previous) === getAiCredentialSlot(next)) {
+          set(next);
+          return;
+        }
+        apiKeyRevision += 1;
+        set({ ...next, apiKey: "", apiKeyHydrated: false });
+        void get().hydrateApiKey();
+      },
       setAiTextModel: (model) => set({ aiTextModel: sanitizeAiModelName(model) }),
       setAiVisionModel: (model) =>
         set({ aiVisionModel: sanitizeAiModelName(model) }),
@@ -547,7 +576,7 @@ export const useSettings = create<SettingsState>()(
           if (!clean) return {};
           const next = s.customColors.includes(clean)
             ? s.customColors
-            : [...s.customColors, clean].slice(0, 24);
+            : [...s.customColors.slice(-23), clean];
           return { customColors: next, primaryColor: clean };
         }),
       removeCustomColor: (hex) =>
@@ -569,22 +598,32 @@ export const useSettings = create<SettingsState>()(
         set({
           customColors: [...DEFAULT_PRIMARY_COLORS],
           primaryColor: DEFAULT_PRIMARY_COLOR,
-          colorStyle: "vivid",
         }),
       setColorStyle: (colorStyle) =>
         set({ colorStyle: resolveColorStyle(colorStyle) }),
-      setPureBlack: (pureBlack) => set({ pureBlack: Boolean(pureBlack) }),
       setFloatingNavBar: (floatingNavBar) =>
         set({ floatingNavBar: Boolean(floatingNavBar) }),
       setTabAnimation: (tabAnimation) =>
         set({ tabAnimation: resolveTabAnimation(tabAnimation) }),
+      setHapticsEnabled: (enabled) =>
+        set({ hapticsEnabled: Boolean(enabled) }),
       setLiquidGlassMode: (liquidGlassMode) =>
         set({ liquidGlassMode: resolveLiquidGlassMode(liquidGlassMode) }),
       setTextScale: (scale) => set({ textScale: sanitizeTextScale(scale) }),
       setUseLegacyBackdrop: (useLegacyBackdrop) =>
         set({ useLegacyBackdrop: Boolean(useLegacyBackdrop) }),
       setMaterial: (material) => set({ material: resolveMaterial(material) }),
-      setBackgroundImage: (backgroundImage) => set({ backgroundImage }),
+      setBackgroundMode: (backgroundMode) =>
+        set({ backgroundMode: resolveBackgroundMode(backgroundMode) }),
+      setBackgroundSolidColor: (hex) => {
+        const clean = normalizeHexColor(hex);
+        if (clean) set({ backgroundMode: "solid", backgroundSolidColor: clean });
+      },
+      setBackgroundImage: (backgroundImage) =>
+        set((state) => ({
+          backgroundImage,
+          backgroundMode: backgroundImage ? "image" : state.backgroundMode,
+        })),
       setBackgroundDim: (dim) =>
         set({
           backgroundDim: Number.isFinite(dim)
@@ -595,6 +634,12 @@ export const useSettings = create<SettingsState>()(
         set({ backgroundTint: resolveTint(backgroundTint) }),
       setBackgroundEffect: (backgroundEffect) =>
         set({ backgroundEffect: resolveEffect(backgroundEffect) }),
+      applyGradientBackground: (tint, effect) =>
+        set((state) => ({
+          backgroundMode: "gradient",
+          backgroundTint: resolveTint(tint),
+          backgroundEffect: effect ? resolveEffect(effect) : state.backgroundEffect,
+        })),
       setDefaultScheduleView: (defaultScheduleView) =>
         set({ defaultScheduleView }),
       setShowWeekend: (showWeekend) => set({ showWeekend }),
@@ -645,16 +690,18 @@ export const useSettings = create<SettingsState>()(
         const legacyKey =
           typeof raw.apiKey === "string" ? raw.apiKey.trim() : "";
         const hasPlaintextKeyField = Object.hasOwn(raw, "apiKey");
-        if (apiKeyRevision === 0 && legacyKey) {
-          pendingLegacyApiKey = legacyKey;
-          unmigratedLegacyApiKey = legacyKey;
+        if (!legacyAiKeyOwner) {
+          legacyAiKeyOwner = persisted && !Object.hasOwn(raw, "aiProvider") && !Object.hasOwn(raw, "aiBaseUrl")
+            ? "deepseek"
+            : "unknown";
         }
-        if (hasPlaintextKeyField) {
-          needsPlaintextScrub = true;
-        }
+        if (legacyKey) pendingLegacyApiKey = legacyKey;
+        if (hasPlaintextKeyField) needsPlaintextScrub = true;
         const {
           apiKey: _ignoredKey,
           apiKeyHydrated: _ignoredHydrated,
+          legacyAiKeyAvailable: _ignoredLegacy,
+          pureBlack: _legacyOled,
           ...safePersisted
         } = raw;
         const mergedAiProvider = Object.hasOwn(raw, "aiProvider")
@@ -667,6 +714,11 @@ export const useSettings = create<SettingsState>()(
             ? normalizeBaseUrl(raw.aiBaseUrl)
             : ""
           : current.aiBaseUrl;
+        const sameCredentialSlot = getAiCredentialSlot(current) === getAiCredentialSlot({
+          aiProvider: mergedAiProvider,
+          aiBaseUrl: mergedAiBaseUrl,
+        });
+        if (!sameCredentialSlot) apiKeyRevision += 1;
         const mergedAiTextModel = Object.hasOwn(raw, "aiTextModel")
           ? sanitizeAiModelName(raw.aiTextModel)
           : current.aiTextModel;
@@ -696,10 +748,6 @@ export const useSettings = create<SettingsState>()(
         const mergedColorStyle = Object.hasOwn(raw, "colorStyle")
           ? resolveColorStyle(raw.colorStyle)
           : current.colorStyle;
-        const mergedPureBlack =
-          typeof raw.pureBlack === "boolean"
-            ? raw.pureBlack
-            : current.pureBlack;
         const mergedFloatingNavBar =
           typeof raw.floatingNavBar === "boolean"
             ? raw.floatingNavBar
@@ -707,6 +755,10 @@ export const useSettings = create<SettingsState>()(
         const mergedTabAnimation = Object.hasOwn(raw, "tabAnimation")
           ? resolveTabAnimation(raw.tabAnimation)
           : current.tabAnimation;
+        const mergedHapticsEnabled =
+          typeof raw.hapticsEnabled === "boolean"
+            ? raw.hapticsEnabled
+            : current.hapticsEnabled;
         const mergedLiquidGlassMode = Object.hasOwn(raw, "liquidGlassMode")
           ? resolveLiquidGlassMode(raw.liquidGlassMode)
           : current.liquidGlassMode;
@@ -733,14 +785,19 @@ export const useSettings = create<SettingsState>()(
           ...safePersisted,
           material: mergedMaterial,
           primaryColor: mergedPrimaryColor,
-          customColors: mergedCustomColors,
+          customColors: mergedCustomColors.includes(mergedPrimaryColor)
+            ? mergedCustomColors
+            : [...mergedCustomColors.slice(-23), mergedPrimaryColor],
           colorStyle: mergedColorStyle,
-          pureBlack: mergedPureBlack,
           floatingNavBar: mergedFloatingNavBar,
           tabAnimation: mergedTabAnimation,
+          hapticsEnabled: mergedHapticsEnabled,
           liquidGlassMode: mergedLiquidGlassMode,
           textScale: mergedTextScale,
           useLegacyBackdrop: mergedUseLegacyBackdrop,
+          backgroundMode: resolveBackgroundMode(raw.backgroundMode, hasPersistedWallpaper),
+          backgroundSolidColor:
+            normalizeHexColor(raw.backgroundSolidColor) ?? DEFAULT_SOLID_BACKGROUND,
           aiProvider: mergedAiProvider,
           aiBaseUrl: mergedAiBaseUrl,
           aiTextModel: mergedAiTextModel,
@@ -749,21 +806,14 @@ export const useSettings = create<SettingsState>()(
           whaleShareGrades: mergedWhaleShareGrades,
           liveClassNotification: mergedLiveClassNotification,
           graduationCreditTargets: mergedGraduationCreditTargets,
-          apiKey:
-            apiKeyRevision > 0 ? current.apiKey : legacyKey || current.apiKey,
-          apiKeyHydrated: current.apiKeyHydrated,
+          apiKey: sameCredentialSlot ? current.apiKey : "",
+          apiKeyHydrated: sameCredentialSlot && current.apiKeyHydrated,
+          legacyAiKeyAvailable: current.legacyAiKeyAvailable,
         };
       },
       onRehydrateStorage: () => (state, error) => {
         if (error || !state) return;
         syncUpdateMirrorPrefix(state.updateMirrorPrefix);
-        if (apiKeyRevision > 0) {
-          if (needsPlaintextScrub) {
-            needsPlaintextScrub = false;
-            void runPlaintextScrub().catch(() => {});
-          }
-          return;
-        }
         void state.hydrateApiKey().catch(() => {});
       },
     },

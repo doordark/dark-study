@@ -8,15 +8,17 @@ import {
 } from "react-native";
 
 import {
+  PrismLiquidGlass,
+  usePrismCardSurface,
+} from "@/components/prism/PrismLiquidGlass";
+import {
   SurfaceScope,
   usePrismTheme,
-  useRaisedSurfaceLevel,
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
 import {
   AppCorner,
   PrismSpacing,
-  resolveSurfaceColor,
 } from "@/theme/prismTokens";
 
 export interface PrismListGroupProps {
@@ -34,7 +36,7 @@ export interface PrismListGroupProps {
 
 /**
  * iOS 27 / FlClash 分组列表区块：
- * - 统一采用 `AppCorner.listGroup (26dp)` 连续圆角、无描边、自动抬升表面明度
+ * - 统一采用 `AppCorner.listGroup (26dp)` 连续圆角，跟随主题表面材质
  * - 组内相邻行自动插入 `onSurface @ 14%` 缩进细分隔线
  */
 export function PrismListGroup({
@@ -49,8 +51,7 @@ export function PrismListGroup({
   children,
 }: PrismListGroupProps) {
   const { colorScheme } = usePrismTheme();
-  const raisedLevel = useRaisedSurfaceLevel();
-  const cardBg = resolveSurfaceColor(colorScheme, raisedLevel);
+  const { useGlass, level: raisedLevel, fallbackStyle } = usePrismCardSurface();
   const headerFontSize = useScaledFont(13);
   const captionFontSize = useScaledFont(12);
   const footerFontSize = useScaledFont(12);
@@ -98,13 +99,21 @@ export function PrismListGroup({
         style={[
           styles.groupCard,
           {
-            backgroundColor: cardBg,
+            ...(useGlass ? undefined : fallbackStyle),
             borderRadius: AppCorner.listGroup,
             borderCurve: "continuous",
           },
           cardStyle,
         ]}
       >
+        {useGlass ? (
+          <PrismLiquidGlass
+            pointerEvents="none"
+            preset="card"
+            radius={AppCorner.listGroup}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : null}
         <SurfaceScope level={raisedLevel}>
           {items.map((child, index) => (
             <React.Fragment key={(child as React.ReactElement)?.key ?? index}>
