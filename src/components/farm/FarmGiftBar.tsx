@@ -13,9 +13,11 @@ import {
 import { RESIDENTS, type ResidentId } from '@/utils/farmLife';
 import { giftTierFor, type GiftTier, type ResidentWish } from '@/utils/farmSocial';
 import { CropSprite, FarmDishSprite, FarmToolSprite, FarmUiIcon } from './CropSprite';
-import { FarmParchmentCard, FarmSlotFrame, FarmText } from './FarmSkin';
+import { MarketIcon } from './FarmMarket';
+import { FarmIconBadge, FarmParchmentCard, FarmText } from './FarmSkin';
 
 type SelectedGift =
+  | { kind: 'charm' }
   | { kind: 'dish'; recipe: Recipe }
   | { kind: 'crop'; crop: CropKind };
 
@@ -35,17 +37,21 @@ export function FarmGiftBar({
   who,
   economy,
   coins,
+  charmCount = 0,
   wish,
   onGiveCrop,
   onGiveDish,
+  onGiveCharm,
   onFulfillWish,
 }: {
   who: ResidentId;
   economy: Economy;
   coins: number;
+  charmCount?: number;
   wish?: ResidentWish;
   onGiveCrop: (crop: CropKind) => void;
   onGiveDish: (recipe: Recipe) => void;
+  onGiveCharm?: () => void;
   onFulfillWish: (wish: ResidentWish) => void;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
@@ -71,6 +77,9 @@ export function FarmGiftBar({
     : [];
 
   const allOptions: { key: string; item: SelectedGift; tier: GiftTier }[] = [
+    ...(charmCount > 0 && onGiveCharm
+      ? [{ key: 'extra:charm', item: { kind: 'charm' as const }, tier: 'loved' as const }]
+      : []),
     ...craftableDishes.map(recipe => ({
       key: `dish:${recipe.id}`,
       item: { kind: 'dish' as const, recipe },
@@ -90,7 +99,10 @@ export function FarmGiftBar({
 
   const handleConfirmGive = () => {
     if (!activeOption) return;
-    if (activeOption.item.kind === 'dish') {
+    if (activeOption.item.kind === 'charm') {
+      onGiveCharm?.();
+      setLastSent({ who, label: '铜铃纪念品 ×1' });
+    } else if (activeOption.item.kind === 'dish') {
       const recipe = activeOption.item.recipe;
       onGiveDish(recipe);
       setLastSent({ who, label: `${recipe.label}（现做）` });
@@ -124,9 +136,9 @@ export function FarmGiftBar({
             borderColor: '#C4D4A8',
           }}
         >
-          <FarmSlotFrame size={38} rarity={canFulfill ? 4 : 1} selected={canFulfill}>
+          <FarmIconBadge size={38} tone={canFulfill ? 'amber' : 'warm'} selected={canFulfill}>
             <CropSprite kind={wish.crop} size={25} />
-          </FarmSlotFrame>
+          </FarmIconBadge>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
               <FarmUiIcon name="wish" size={14} />
@@ -210,6 +222,41 @@ export function FarmGiftBar({
       ) : (
         <>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 7, paddingVertical: 2 }}>
+            {charmCount > 0 && onGiveCharm ? (
+              <Pressable
+                key="extra:charm"
+                accessibilityRole="button"
+                accessibilityLabel="选择铜铃纪念品"
+                onPress={() => {
+                  setSelectedKey('extra:charm');
+                  setLastSent(null);
+                }}
+                style={{
+                  width: 72,
+                  alignItems: 'center',
+                  gap: 3,
+                  paddingVertical: 5,
+                  paddingHorizontal: 4,
+                  borderRadius: 12,
+                  backgroundColor: activeOption?.key === 'extra:charm' ? '#FFF8E8' : 'transparent',
+                  borderWidth: 1.2,
+                  borderColor: activeOption?.key === 'extra:charm' ? '#D28E36' : 'transparent',
+                }}
+              >
+                <View style={{ position: 'relative' }}>
+                  <FarmIconBadge size={48} tone="amber" selected={activeOption?.key === 'extra:charm' || true}>
+                    <MarketIcon index={6} size={30} />
+                  </FarmIconBadge>
+                  <View style={{ position: 'absolute', top: -3, right: -3, backgroundColor: '#D58C35', borderRadius: 99, paddingHorizontal: 4, paddingVertical: 0.5 }}>
+                    <FarmText style={{ color: '#FFFDF7', fontSize: 8.5, fontWeight: '800' }}>★</FarmText>
+                  </View>
+                </View>
+                <FarmText numberOfLines={1} style={{ color: '#5A4125', fontSize: 10, fontWeight: '800' }}>
+                  铜铃纪念品
+                </FarmText>
+                <FarmText style={{ color: '#8A6A42', fontSize: 9 }}>余 ×{charmCount}</FarmText>
+              </Pressable>
+            ) : null}
             {craftableDishes.map(recipe => {
               const key = `dish:${recipe.id}`;
               const tier = giftTierFor(who, recipe.id);
@@ -237,9 +284,9 @@ export function FarmGiftBar({
                   }}
                 >
                   <View style={{ position: 'relative' }}>
-                    <FarmSlotFrame size={48} rarity={loved ? 4 : 3} selected={selected || loved}>
+                    <FarmIconBadge size={48} tone={loved ? 'amber' : 'plum'} selected={selected || loved}>
                       <FarmDishSprite kind={recipe.id} size={34} />
-                    </FarmSlotFrame>
+                    </FarmIconBadge>
                     {loved ? (
                       <View style={{ position: 'absolute', top: -3, right: -3, backgroundColor: '#D58C35', borderRadius: 99, paddingHorizontal: 4, paddingVertical: 0.5 }}>
                         <FarmText style={{ color: '#FFFDF7', fontSize: 8.5, fontWeight: '800' }}>★</FarmText>
@@ -281,9 +328,9 @@ export function FarmGiftBar({
                   }}
                 >
                   <View style={{ position: 'relative' }}>
-                    <FarmSlotFrame size={48} rarity={loved ? 4 : tier === 'liked' ? 2 : 1} selected={selected || loved}>
+                    <FarmIconBadge size={48} tone={loved ? 'amber' : tier === 'liked' ? 'sage' : 'warm'} selected={selected || loved}>
                       <CropSprite kind={crop} size={31} />
-                    </FarmSlotFrame>
+                    </FarmIconBadge>
                     {loved ? (
                       <View style={{ position: 'absolute', top: -3, right: -3, backgroundColor: '#D58C35', borderRadius: 99, paddingHorizontal: 4, paddingVertical: 0.5 }}>
                         <FarmText style={{ color: '#FFFDF7', fontSize: 8.5, fontWeight: '800' }}>★</FarmText>
@@ -312,19 +359,23 @@ export function FarmGiftBar({
                 borderColor: '#E1C598',
               }}
             >
-              <FarmSlotFrame size={38} rarity={activeOption.tier === 'loved' ? 4 : 2} selected>
-                {activeOption.item.kind === 'dish' ? (
+              <FarmIconBadge size={38} tone={activeOption.tier === 'loved' ? 'amber' : 'sage'} selected>
+                {activeOption.item.kind === 'charm' ? (
+                  <MarketIcon index={6} size={25} />
+                ) : activeOption.item.kind === 'dish' ? (
                   <FarmDishSprite kind={activeOption.item.recipe.id} size={28} />
                 ) : (
                   <CropSprite kind={activeOption.item.crop} size={25} />
                 )}
-              </FarmSlotFrame>
+              </FarmIconBadge>
               <View style={{ flex: 1, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                   <FarmText style={{ color: '#533B22', fontSize: 11.5, fontWeight: '800' }}>
-                    {activeOption.item.kind === 'dish'
-                      ? activeOption.item.recipe.label
-                      : CROP_LABELS[activeOption.item.crop]}
+                    {activeOption.item.kind === 'charm'
+                      ? '铜铃纪念品'
+                      : activeOption.item.kind === 'dish'
+                        ? activeOption.item.recipe.label
+                        : CROP_LABELS[activeOption.item.crop]}
                   </FarmText>
                   <View
                     style={{
@@ -335,17 +386,19 @@ export function FarmGiftBar({
                     }}
                   >
                     <FarmText style={{ color: TIER_META[activeOption.tier].color, fontSize: 9, fontWeight: '800' }}>
-                      {TIER_META[activeOption.tier].label} · {TIER_META[activeOption.tier].gain}
+                      {activeOption.item.kind === 'charm' ? '★ 珍礼 · +8好感' : `${TIER_META[activeOption.tier].label} · ${TIER_META[activeOption.tier].gain}`}
                     </FarmText>
                   </View>
                 </View>
                 <FarmText style={{ color: '#7D6344', fontSize: 10 }} numberOfLines={1}>
-                  {activeOption.item.kind === 'dish'
-                    ? `消耗 ${formatRecipeInputs(activeOption.item.recipe)} + ${activeOption.item.recipe.fee}币`
-                    : (() => {
-                        const cur = stockCount(economy.inventory[activeOption.item.crop]);
-                        return `扣除背包 ${CROP_LABELS[activeOption.item.crop]} ×1（余 ${cur} → ${Math.max(0, cur - 1)}）`;
-                      })()}
+                  {activeOption.item.kind === 'charm'
+                    ? `消耗铜铃纪念品 ×1（余 ${charmCount} → ${Math.max(0, charmCount - 1)}）`
+                    : activeOption.item.kind === 'dish'
+                      ? `消耗 ${formatRecipeInputs(activeOption.item.recipe)} + ${activeOption.item.recipe.fee}币`
+                      : (() => {
+                          const cur = stockCount(economy.inventory[activeOption.item.crop]);
+                          return `扣除背包 ${CROP_LABELS[activeOption.item.crop]} ×1（余 ${cur} → ${Math.max(0, cur - 1)}）`;
+                        })()}
                 </FarmText>
               </View>
               <Pressable

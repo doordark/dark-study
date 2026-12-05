@@ -1,4 +1,8 @@
 import {
+  isAiConfigured,
+  type AiRuntimeSettingsInput,
+} from "@/constants/aiProviders";
+import {
   courseImportKey,
   dedupeGrades,
   gradeImportKey,
@@ -7,7 +11,7 @@ import {
   recognizePeriodsBatch,
   recognizeSchedulesBatch,
   type BatchImage,
-} from "@/services/ai";
+} from "@/services/aiImport";
 import { normalizeParsedPeriods } from "@/utils/courseEditing";
 import {
   useImportTask,
@@ -26,6 +30,7 @@ import type {
 type ImageImport = {
   images: BatchImage[];
   apiKey: string;
+  aiSettings?: Partial<AiRuntimeSettingsInput> | null;
   isOnline: () => Promise<boolean>;
 } & (
   | { type: "schedule"; context: Parameters<typeof recognizeSchedulesBatch>[2] }
@@ -146,7 +151,9 @@ export async function runImageImportTask(request: ImageImport) {
     let usedOfflineFallback = false;
     let errorMessage = "未识别到有效数据，请换一张清晰的图片再试。";
     try {
-      const useAI = (await config.isOnline()) && Boolean(config.apiKey);
+      const useAI =
+        (await config.isOnline()) &&
+        isAiConfigured({ ...config.aiSettings, apiKey: config.apiKey });
       usedAI = useAI;
       if (!current() || signal?.aborted) return;
       const opts = {

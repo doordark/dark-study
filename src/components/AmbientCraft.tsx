@@ -37,7 +37,13 @@ import Svg, {
   Stop,
 } from "react-native-svg";
 
-import { playSfx, playStarScaleNote, risingRate } from "@/services/soundEffects";
+import {
+  playSfx,
+  playStarScaleNote,
+  preloadStarScaleNotes,
+  releaseStarScalePool,
+  risingRate,
+} from "@/services/soundEffects";
 import { useSoundEffects } from "@/store/useSoundEffects";
 import {
   advanceShakeCount,
@@ -101,7 +107,7 @@ function CraftButton({
 }
 
 /* -------------------------------------------------------------------------- */
-/*  1. Midnight Chime Music Box                                               */
+/*  1. Mystery Chime Music Box                                               */
 /* -------------------------------------------------------------------------- */
 
 function MusicBoxCraft({ version }: { version?: string }) {
@@ -113,22 +119,32 @@ function MusicBoxCraft({ version }: { version?: string }) {
   const svgUid = useId().replace(/[^\w-]/g, "");
 
   const [activeNote, setActiveNote] = useState<number | null>(null);
-  const [history, setHistory] = useState<number[]>([]);
   const [tape, setTape] = useState<number[]>([]);
   const [playingMode, setPlayingMode] = useState<string | null>(null);
   const [discovery, setDiscovery] = useState<MelodyDiscovery | null>(null);
 
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cursorRef = useRef(0);
+  const historyRef = useRef<number[]>([]);
+  const discoveryIdRef = useRef<string | null>(null);
+  const playingModeRef = useRef<string | null>(null);
 
   const spin = useSharedValue(0);
 
+  useEffect(() => {
+    void preloadStarScaleNotes();
+    return () => {
+      releaseStarScalePool();
+    };
+  }, []);
+
   const stopPlayback = useCallback(() => {
     if (timerRef.current != null) {
-      clearInterval(timerRef.current);
+      clearTimeout(timerRef.current);
       timerRef.current = null;
     }
+    playingModeRef.current = null;
     setPlayingMode(null);
     setActiveNote(null);
   }, []);
@@ -160,7 +176,7 @@ function MusicBoxCraft({ version }: { version?: string }) {
 
   useEffect(
     () => () => {
-      if (timerRef.current != null) clearInterval(timerRef.current);
+      if (timerRef.current != null) clearTimeout(timerRef.current);
       if (flashTimerRef.current != null) clearTimeout(flashTimerRef.current);
       cancelAnimation(spin);
     },
@@ -181,54 +197,66 @@ function MusicBoxCraft({ version }: { version?: string }) {
   }, []);
 
   const handleKeyPress = (noteIdx: number) => {
-    if (playingMode) stopPlayback();
-    tapHaptic();
     playStarScaleNote(noteIdx, { volume: 0.72 });
+    tapHaptic();
     flashNote(noteIdx);
-    const nextHistory = appendNoteHistory(history, noteIdx);
-    setHistory(nextHistory);
+    if (playingModeRef.current) stopPlayback();
+    const nextHistory = appendNoteHistory(historyRef.current, noteIdx);
+    historyRef.current = nextHistory;
     setTape((prev) => appendTapeNote(prev, noteIdx, 8));
 
     const found = matchChimeDiscovery(nextHistory);
-    if (found && found.id !== discovery?.id) {
+    if (found && found.id !== discoveryIdRef.current) {
+      discoveryIdRef.current = found.id;
       setDiscovery(found);
       successHaptic();
       playSfx("star_constellation", { volume: 0.72, ignoreCooldown: true });
     }
   };
 
-  const startSequence = (
-    modeId: string,
-    steps: readonly (number | null)[],
-    tempoMs: number,
-  ) => {
-    if (playingMode === modeId) {
-      stopPlayback();
-      tapHaptic();
-      return;
-    }
-    stopPlayback();
-    if (!steps.length) return;
-    tapHaptic();
-    setPlayingMode(modeId);
-    cursorRef.current = 0;
-
-    const playAt = (idx: number) => {
-      const note = steps[idx];
-      if (note !== null && note !== undefined) {
-        playStarScaleNote(note, { volume: 0.66 });
-        flashNote(note);
-      } else {
-        setActiveNote(null);
+  const startSequence = useCallback(
+    (modeId: string, steps: readonly (number | null)[], tempoMs: number) => {
+      if (playingModeRef.current === modeId) {
+        stopPlayback();
+        tapHaptic();
+        return;
       }
-    };
+      stopPlayback();
+      if (!steps.length) return;
+      tapHaptic();
+      playingModeRef.current = modeId;
+      setPlayingMode(modeId);
+      cursorRef.current = 0;
 
-    playAt(0);
-    timerRef.current = setInterval(() => {
-      cursorRef.current = stepCursor(cursorRef.current, steps.length);
-      playAt(cursorRef.current);
-    }, tempoMs);
-  };
+      const playAt = (idx: number) => {
+        const note = steps[idx];
+        if (note !== null && note !== undefined) {
+          playStarScaleNote(note, { volume: 0.66 });
+          flashNote(note);
+        } else {
+          setActiveNote(null);
+        }
+      };
+
+      const startedAt = Date.now();
+      let tick = 0;
+      const scheduleNext = () => {
+        tick += 1;
+        const targetAt = startedAt + tick * tempoMs;
+        const delay = Math.max(16, targetAt - Date.now());
+        timerRef.current = setTimeout(() => {
+          if (playingModeRef.current !== modeId) return;
+          cursorRef.current = stepCursor(cursorRef.current, steps.length);
+          playAt(cursorRef.current);
+          scheduleNext();
+        }, delay);
+      };
+
+      playAt(0);
+      scheduleNext();
+    },
+    [flashNote, stopPlayback],
+  );
 
   const activeMeta =
     activeNote !== null ? CHIME_NOTES[activeNote] ?? null : null;
@@ -236,9 +264,9 @@ function MusicBoxCraft({ version }: { version?: string }) {
   return (
     <>
       <Text style={s.eyebrow}>
-        MIDNIGHT CHIME · {version ? `v${version}` : "MUSIC BOX"}
+        MYSTERY CHIME · {version ? `v${version}` : "MUSIC BOX"}
       </Text>
-      <Text style={s.title}>午夜八音盒</Text>
+      <Text style={s.title}>神秘八音盒</Text>
       <Text style={s.body}>
         拨响一排微光琴键，或上紧发条听一段校园旧旋律。{"\n"}
         据说弹对了熟悉的乐句，纸带会自己吐出一张小笺。
@@ -314,7 +342,8 @@ function MusicBoxCraft({ version }: { version?: string }) {
               key={n.index}
               accessibilityRole="button"
               accessibilityLabel={`音阶 ${n.solfege}`}
-              onPress={() => handleKeyPress(n.index)}
+              hitSlop={4}
+              onPressIn={() => handleKeyPress(n.index)}
               style={[
                 s.chimeKey,
                 {
@@ -362,9 +391,9 @@ function MusicBoxCraft({ version }: { version?: string }) {
               accessibilityRole="button"
               hitSlop={8}
               onPress={() => {
-                if (playingMode === "tape") stopPlayback();
+                if (playingModeRef.current === "tape") stopPlayback();
+                historyRef.current = [];
                 setTape([]);
-                setHistory([]);
                 tapHaptic();
               }}
             >

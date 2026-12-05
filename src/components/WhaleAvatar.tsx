@@ -1,5 +1,5 @@
 import { LinearGradient } from "expo-linear-gradient";
-import { usePathname } from "expo-router";
+import { useIsFocused } from "expo-router";
 import { useEffect, useId } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import { useColorScheme } from "nativewind";
@@ -209,9 +209,17 @@ function AnimatedPlainWhaleAvatar({ size }: { size: number }) {
   );
 }
 
+function useOptionalRouteFocused(): boolean {
+  try {
+    return useIsFocused();
+  } catch {
+    return true;
+  }
+}
+
 /** 底部悬浮栏中央大肥鱼珍珠徽章 */
 function DockWhaleAvatar({ size, active }: { size: number; active: boolean }) {
-  const pathname = usePathname();
+  const screenFocused = useOptionalRouteFocused();
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
   const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
@@ -219,10 +227,9 @@ function DockWhaleAvatar({ size, active }: { size: number; active: boolean }) {
   const qualitySpec = appRenderQuality(liquidGlassMode);
   const reduced = useReducedMotion();
 
-  // 兼顾前台状态、主页焦点（dock 仅在主页显示时运行）、系统减弱动态效果与画质节电档
-  const dockFocused = pathname === "/";
+  // 兼顾前台状态、当前路由焦点、系统减弱动态效果与画质节电档，不订阅全局 pathname 避免切页重绘
   const animationActive = useAnimationActive(
-    active && dockFocused && !reduced && qualitySpec.idleAnimation,
+    active && screenFocused && !reduced && qualitySpec.idleAnimation,
   );
   const showMicroDeco = qualitySpec.particles > 0;
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");

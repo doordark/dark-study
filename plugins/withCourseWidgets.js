@@ -59,6 +59,15 @@ const courseColors = [
   { key: "cyan", solid: "#22D3EE" },
 ];
 
+const courseDeep = {
+  sky: "#0284C7",
+  violet: "#7C3AED",
+  emerald: "#059669",
+  amber: "#B45309",
+  rose: "#E11D48",
+  cyan: "#0891B2",
+};
+
 /** 将 6 位 #RRGGBB 转为 Android XML 8 位 #AARRGGBB */
 function androidColor(hex6, alphaHex = "FF") {
   const clean = String(hex6).replace("#", "").toUpperCase();
@@ -66,12 +75,55 @@ function androidColor(hex6, alphaHex = "FF") {
   return alphaHex === "FF" ? `#${clean}` : `#${alphaHex}${clean}`;
 }
 
+function shapeBodyXml(item) {
+  const lines = [];
+  if (item.solid) {
+    lines.push(`      <solid android:color="${item.solid}" />`);
+  }
+  if (item.gradient) {
+    const g = item.gradient;
+    const type = g.type || "linear";
+    const attrs = [`android:type="${type}"`];
+    if (type !== "radial" && g.angle !== undefined) attrs.push(`android:angle="${g.angle}"`);
+    if (g.centerX !== undefined) attrs.push(`android:centerX="${g.centerX}"`);
+    if (g.centerY !== undefined) attrs.push(`android:centerY="${g.centerY}"`);
+    if (g.gradientRadius !== undefined) attrs.push(`android:gradientRadius="${g.gradientRadius}"`);
+    attrs.push(`android:startColor="${g.startColor}"`);
+    if (g.centerColor !== undefined) attrs.push(`android:centerColor="${g.centerColor}"`);
+    attrs.push(`android:endColor="${g.endColor}"`);
+    lines.push(`      <gradient ${attrs.join(" ")} />`);
+  }
+  if (item.radius !== undefined) {
+    lines.push(`      <corners android:radius="${item.radius}dp" />`);
+  }
+  if (item.stroke) {
+    lines.push(`      <stroke android:width="${item.stroke.width ?? 1}dp" android:color="${item.stroke.color}" />`);
+  }
+  return lines.join("\n");
+}
+
+function layerXml(items) {
+  const body = items
+    .map(
+      (item) => `  <item>
+    <shape android:shape="rectangle">
+${shapeBodyXml(item)}
+    </shape>
+  </item>`,
+    )
+    .join("\n");
+  return `<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+${body}
+</layer-list>`;
+}
+
 function cardShapeXml(startColor, endColor, strokeColor, radiusDp = 24) {
+  const stroke = strokeColor ? `\n  <stroke android:width="1dp" android:color="${strokeColor}" />` : "";
   return `<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
   <gradient android:angle="270" android:startColor="${startColor}" android:endColor="${endColor}" android:type="linear" />
-  <corners android:radius="${radiusDp}dp" />
-  <stroke android:width="1dp" android:color="${strokeColor}" />
+  <corners android:radius="${radiusDp}dp" />${stroke}
 </shape>`;
 }
 
@@ -84,23 +136,19 @@ function solidShapeXml(fillColor, radiusDp, strokeColor = null) {
 </shape>`;
 }
 
-function bubbleCardLayerXml(startColor, endColor, sheenStart, sheenEnd, strokeColor, radiusDp = 24) {
-  return `<?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-  <item>
-    <shape android:shape="rectangle">
-      <gradient android:angle="270" android:startColor="${startColor}" android:endColor="${endColor}" android:type="linear" />
-      <corners android:radius="${radiusDp}dp" />
-    </shape>
-  </item>
-  <item>
-    <shape android:shape="rectangle">
-      <gradient android:angle="315" android:startColor="${sheenStart}" android:endColor="${sheenEnd}" android:type="linear" />
-      <corners android:radius="${radiusDp}dp" />
-      <stroke android:width="1dp" android:color="${strokeColor}" />
-    </shape>
-  </item>
-</layer-list>`;
+function bubbleCardLayerXml(startColor, endColor, sheenStart, sheenEnd, strokeColor, radiusDp = 24, extraItems = []) {
+  return layerXml([
+    {
+      gradient: { angle: 270, startColor, endColor },
+      radius: radiusDp,
+    },
+    {
+      gradient: { angle: 315, startColor: sheenStart, endColor: sheenEnd },
+      radius: radiusDp,
+      stroke: { width: 1, color: strokeColor },
+    },
+    ...extraItems,
+  ]);
 }
 
 /**
@@ -275,6 +323,7 @@ const rowLayout = `<?xml version="1.0" encoding="utf-8"?>
         android:id="@+id/widget_course_bar"
         android:layout_width="3.5dp"
         android:layout_height="match_parent"
+        android:layout_gravity="center_vertical"
         android:layout_marginTop="2dp"
         android:layout_marginBottom="2dp"
         android:background="@drawable/course_widget_bar_sky" />
@@ -361,6 +410,16 @@ const rowLayout = `<?xml version="1.0" encoding="utf-8"?>
             android:textSize="10sp"
             android:textColor="#64748B" />
       </LinearLayout>
+
+      <ProgressBar
+          android:id="@+id/widget_course_progress"
+          style="@android:style/Widget.ProgressBar.Horizontal"
+          android:layout_width="match_parent"
+          android:layout_height="2.5dp"
+          android:layout_marginTop="3dp"
+          android:max="100"
+          android:progress="0"
+          android:visibility="gone" />
     </LinearLayout>
   </LinearLayout>
 </LinearLayout>`;
@@ -390,6 +449,7 @@ const rowCompactLayout = `<?xml version="1.0" encoding="utf-8"?>
         android:id="@+id/widget_course_bar"
         android:layout_width="3dp"
         android:layout_height="match_parent"
+        android:layout_gravity="center_vertical"
         android:layout_marginTop="2dp"
         android:layout_marginBottom="2dp"
         android:background="@drawable/course_widget_bar_sky" />
@@ -423,6 +483,16 @@ const rowCompactLayout = `<?xml version="1.0" encoding="utf-8"?>
           android:ellipsize="end"
           android:textSize="9.5sp"
           android:textColor="#64748B" />
+
+      <ProgressBar
+          android:id="@+id/widget_course_progress"
+          style="@android:style/Widget.ProgressBar.Horizontal"
+          android:layout_width="match_parent"
+          android:layout_height="2.5dp"
+          android:layout_marginTop="3dp"
+          android:max="100"
+          android:progress="0"
+          android:visibility="gone" />
     </LinearLayout>
   </LinearLayout>
 </LinearLayout>`;
@@ -618,8 +688,15 @@ function withCourseWidgets(config) {
       },
       "intent-filter": [
         {
-          action: ["BOOT_COMPLETED", "TIME_SET", "TIMEZONE_CHANGED", "MY_PACKAGE_REPLACED"].map((action) => ({
-            $: { "android:name": `android.intent.action.${action}` },
+          action: [
+            "android.intent.action.BOOT_COMPLETED",
+            "android.intent.action.TIME_SET",
+            "android.intent.action.TIMEZONE_CHANGED",
+            "android.intent.action.DATE_CHANGED",
+            "android.intent.action.MY_PACKAGE_REPLACED",
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
+          ].map((action) => ({
+            $: { "android:name": action },
           })),
         },
       ],
@@ -691,7 +768,20 @@ ${shapes.map((s) => `  <string name="course_widget_description_${s.name.toLowerC
       for (const accent of accents) {
         for (const theme of themes) {
           const isDark = theme === "dark";
+          const brand = isDark ? accent.brandDark : accent.brandLight;
           for (const style of styles) {
+            const glowAlpha = style === "glass" ? (isDark ? "33" : "40") : style === "prism" ? (isDark ? "29" : "33") : isDark ? "1A" : "1F";
+            const glowItem = {
+              gradient: {
+                type: "radial",
+                centerX: "0.92",
+                centerY: "0.04",
+                gradientRadius: "180dp",
+                startColor: androidColor(brand, glowAlpha),
+                endColor: "#00FFFFFF",
+              },
+              radius: 24,
+            };
             if (style === "glass") {
               const startHex = androidColor(isDark ? accent.bgDark : accent.bgLight, isDark ? "AD" : "C2");
               const endHex = androidColor(isDark ? accent.bgDarkEnd : accent.bgLightEnd, isDark ? "C7" : "D1");
@@ -700,27 +790,42 @@ ${shapes.map((s) => `  <string name="course_widget_description_${s.name.toLowerC
               const strokeHex = isDark ? androidColor(accent.borderDark, "B8") : "#EBFFFFFF";
               write(
                 `res/drawable/course_widget_bg_${accent.key}_${style}_${theme}.xml`,
-                bubbleCardLayerXml(startHex, endHex, sheenStart, sheenEnd, strokeHex, 24),
+                bubbleCardLayerXml(startHex, endHex, sheenStart, sheenEnd, strokeHex, 24, [glowItem]),
               );
               continue;
             }
-            let startHex;
-            let endHex;
-            let strokeHex;
-            if (style === "prism") {
-              startHex = androidColor(isDark ? accent.porcelainDark : "#FFFFFF", isDark ? "B8" : "AD");
-              endHex = androidColor(isDark ? accent.bgDark : accent.porcelainLight, isDark ? "C7" : "BD");
-              strokeHex = isDark ? "#3DFFFFFF" : "#E0FFFFFF";
-            } else if (style === "frosted") {
-              startHex = androidColor(isDark ? accent.porcelainDark : accent.porcelainLight, "EB");
-              endHex = androidColor(isDark ? accent.bgDark : accent.porcelainLightEnd, "F0");
-              strokeHex = androidColor(isDark ? accent.borderDark : accent.borderLight, isDark ? "7A" : "9E");
-            } else {
-              // flat：100% 纯实色
-              startHex = androidColor(isDark ? accent.bgDark : accent.bgLight, "FF");
-              endHex = androidColor(isDark ? accent.bgDarkEnd : accent.bgLightEnd, "FF");
-              strokeHex = androidColor(isDark ? accent.borderDark : accent.borderLight, "FF");
+            if (style === "prism" || style === "frosted") {
+              const startHex =
+                style === "prism"
+                  ? androidColor(isDark ? accent.porcelainDark : "#FFFFFF", isDark ? "B8" : "AD")
+                  : androidColor(isDark ? accent.porcelainDark : accent.porcelainLight, "EB");
+              const endHex =
+                style === "prism"
+                  ? androidColor(isDark ? accent.bgDark : accent.porcelainLight, isDark ? "C7" : "BD")
+                  : androidColor(isDark ? accent.bgDark : accent.porcelainLightEnd, "F0");
+              const strokeHex =
+                style === "prism"
+                  ? isDark
+                    ? "#3DFFFFFF"
+                    : "#E0FFFFFF"
+                  : androidColor(isDark ? accent.borderDark : accent.borderLight, isDark ? "7A" : "9E");
+              write(
+                `res/drawable/course_widget_bg_${accent.key}_${style}_${theme}.xml`,
+                layerXml([
+                  {
+                    gradient: { angle: 270, startColor: startHex, endColor: endHex },
+                    radius: 24,
+                    stroke: { width: 1, color: strokeHex },
+                  },
+                  glowItem,
+                ]),
+              );
+              continue;
             }
+            // flat：100% 纯实色（不叠柔光）
+            const startHex = androidColor(isDark ? accent.bgDark : accent.bgLight, "FF");
+            const endHex = androidColor(isDark ? accent.bgDarkEnd : accent.bgLightEnd, "FF");
+            const strokeHex = androidColor(isDark ? accent.borderDark : accent.borderLight, "FF");
             write(
               `res/drawable/course_widget_bg_${accent.key}_${style}_${theme}.xml`,
               cardShapeXml(startHex, endHex, strokeHex, 24),
@@ -739,9 +844,13 @@ ${shapes.map((s) => `  <string name="course_widget_description_${s.name.toLowerC
         }
       }
 
-      // 课程圆角底卡、进行中高亮底卡、左侧圆角彩条、状态胶囊底色（纯 XML shape，零位图内存）
+      // 课程圆角底卡、进行中高亮底卡、左侧圆角彩条、状态胶囊底色（旧资源兜底 + 按质感分套资源）
+      write("res/drawable/course_widget_bar_onsolid.xml", solidShapeXml("#BDFFFFFF", 4));
+      write("res/drawable/course_widget_badge_onsolid.xml", solidShapeXml("#33FFFFFF", 8));
       for (const c of courseColors) {
+        const deepColor = courseDeep[c.key] || c.solid;
         write(`res/drawable/course_widget_bar_${c.key}.xml`, solidShapeXml(c.solid, 4));
+        write(`res/drawable/course_widget_badge_${c.key}_solid.xml`, solidShapeXml(deepColor, 8));
         write(
           `res/drawable/course_widget_item_${c.key}_light.xml`,
           solidShapeXml(androidColor(c.solid, "1A"), 14, androidColor(c.solid, "30")),
@@ -766,6 +875,150 @@ ${shapes.map((s) => `  <string name="course_widget_description_${s.name.toLowerC
           `res/drawable/course_widget_badge_${c.key}_dark.xml`,
           solidShapeXml(androidColor(c.solid, "30"), 8),
         );
+
+        // 按质感分套色条
+        write(`res/drawable/course_widget_bar_${c.key}_prism.xml`, solidShapeXml(c.solid, 2));
+        write(`res/drawable/course_widget_bar_${c.key}_glass.xml`, solidShapeXml(c.solid, 3));
+        write(
+          `res/drawable/course_widget_bar_${c.key}_frosted.xml`,
+          cardShapeXml(androidColor(c.solid, "FF"), androidColor(c.solid, "80"), null, 3),
+        );
+        write(`res/drawable/course_widget_bar_${c.key}_flat.xml`, solidShapeXml(c.solid, 4));
+
+        for (const theme of themes) {
+          const isDark = theme === "dark";
+          // 按质感分套徽章
+          write(
+            `res/drawable/course_widget_badge_${c.key}_prism_${theme}.xml`,
+            solidShapeXml(isDark ? "#1FFFFFFF" : "#A6FFFFFF", 8, androidColor(c.solid, "40")),
+          );
+          write(
+            `res/drawable/course_widget_badge_${c.key}_glass_${theme}.xml`,
+            layerXml([
+              {
+                gradient: {
+                  angle: 270,
+                  startColor: androidColor(c.solid, "40"),
+                  endColor: androidColor(c.solid, "1F"),
+                },
+                radius: 10,
+                stroke: { width: 1, color: isDark ? "#33FFFFFF" : "#CCFFFFFF" },
+              },
+            ]),
+          );
+          write(
+            `res/drawable/course_widget_badge_${c.key}_frosted_${theme}.xml`,
+            solidShapeXml(isDark ? "#33FFFFFF" : "#F2FFFFFF", 8),
+          );
+          write(
+            `res/drawable/course_widget_badge_${c.key}_flat_${theme}.xml`,
+            solidShapeXml(androidColor(c.solid, isDark ? "30" : "24"), 8),
+          );
+
+          // 按质感分套课程行
+          for (const state of ["normal", "active"]) {
+            const active = state === "active";
+            write(
+              `res/drawable/course_widget_item_${c.key}_prism_${state}_${theme}.xml`,
+              layerXml([
+                {
+                  solid: active ? (isDark ? "#1FFFFFFF" : "#A6FFFFFF") : isDark ? "#14FFFFFF" : "#8CFFFFFF",
+                  radius: 14,
+                },
+                {
+                  gradient: {
+                    angle: 0,
+                    startColor: androidColor(c.solid, active ? (isDark ? "40" : "38") : isDark ? "26" : "1F"),
+                    endColor: androidColor(c.solid, active ? (isDark ? "0A" : "08") : "00"),
+                  },
+                  radius: 14,
+                },
+                {
+                  gradient: {
+                    angle: 270,
+                    startColor: isDark ? "#1AFFFFFF" : "#59FFFFFF",
+                    endColor: "#00FFFFFF",
+                  },
+                  radius: 14,
+                  stroke: {
+                    width: 1,
+                    color: active ? androidColor(c.solid, isDark ? "80" : "66") : isDark ? "#29FFFFFF" : "#CCFFFFFF",
+                  },
+                },
+              ]),
+            );
+            write(
+              `res/drawable/course_widget_item_${c.key}_glass_${state}_${theme}.xml`,
+              layerXml([
+                {
+                  gradient: {
+                    angle: 270,
+                    startColor: androidColor(c.solid, active ? (isDark ? "59" : "4D") : isDark ? "40" : "33"),
+                    endColor: androidColor(c.solid, active ? (isDark ? "33" : "26") : isDark ? "24" : "1A"),
+                  },
+                  radius: 18,
+                },
+                {
+                  gradient: {
+                    angle: 270,
+                    startColor: isDark ? "#33FFFFFF" : "#99FFFFFF",
+                    centerColor: isDark ? "#05FFFFFF" : "#14FFFFFF",
+                    centerY: "0.45",
+                    endColor: "#00FFFFFF",
+                  },
+                  radius: 18,
+                },
+                {
+                  gradient: {
+                    angle: 90,
+                    startColor: isDark ? "#0FFFFFFF" : "#26FFFFFF",
+                    endColor: "#00FFFFFF",
+                  },
+                  radius: 18,
+                  stroke: {
+                    width: 1.5,
+                    color: active
+                      ? isDark
+                        ? androidColor(c.solid, "99")
+                        : "#FFFFFFFF"
+                      : isDark
+                        ? "#4DFFFFFF"
+                        : "#E6FFFFFF",
+                  },
+                },
+              ]),
+            );
+            write(
+              `res/drawable/course_widget_item_${c.key}_frosted_${state}_${theme}.xml`,
+              layerXml([
+                {
+                  solid: isDark ? "#D92A3140" : "#EBFFFFFF",
+                  radius: 16,
+                },
+                {
+                  gradient: {
+                    angle: 0,
+                    startColor: androidColor(c.solid, active ? (isDark ? "4D" : "47") : isDark ? "33" : "2E"),
+                    endColor: androidColor(c.solid, active ? (isDark ? "0F" : "0D") : "00"),
+                  },
+                  radius: 16,
+                },
+                {
+                  solid: "#00000000",
+                  radius: 16,
+                  stroke: {
+                    width: 2,
+                    color: active ? (isDark ? "#33FFFFFF" : "#FFFFFFFF") : isDark ? "#1FFFFFFF" : "#B3FFFFFF",
+                  },
+                },
+              ]),
+            );
+            write(
+              `res/drawable/course_widget_item_${c.key}_flat_${state}_${theme}.xml`,
+              solidShapeXml(active ? deepColor : androidColor(c.solid, isDark ? "29" : "1F"), 14),
+            );
+          }
+        }
       }
 
       // 兜底旧背景资源

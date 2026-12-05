@@ -55,6 +55,7 @@ export interface NativeLiquidGlassViewProps extends ViewProps {
   glowWash?: number;
   lensZoom?: number;
   lensLift?: number;
+  paused?: boolean;
 }
 
 const MODULE_NAME = "DarkStudyLiquidGlass";
@@ -66,6 +67,7 @@ const nativeModule =
     ? requireOptionalNativeModule<{
         supportsDockContentLens?: () => boolean;
         supportsThemeCrossFade?: () => boolean;
+        supportsSamplingPause?: () => boolean;
         captureThemeCrossFade?: (maxHoldMs: number) => Promise<boolean>;
         revealThemeCrossFade?: (durationMs: number) => Promise<boolean>;
       }>(MODULE_NAME)
@@ -74,6 +76,13 @@ const hasNativeModule = !!nativeModule;
 
 export const hasNativeLiquidGlass = hasNativeModule;
 export const hasAgslLiquidGlass = hasNativeModule && androidSdk >= 33;
+export const supportsNativeLiquidGlassPause = (() => {
+  try {
+    return Boolean(nativeModule?.supportsSamplingPause?.());
+  } catch {
+    return false;
+  }
+})();
 
 export function supportsNativeThemeCrossFade(): boolean {
   try {

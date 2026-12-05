@@ -1,7 +1,4 @@
-import type {
-  AiRuntimeConfig,
-  AiRuntimeSettingsInput,
-} from "@/constants/aiProviders";
+import { resolveAiRuntimeConfig, type AiRuntimeConfig, type AiRuntimeSettingsInput } from "@/constants/aiProviders";
 import { runAIRequest, type RequestPriority } from "../utils/requestCoordinator";
 import { extractJson } from "@/utils/base64";
 
@@ -14,64 +11,26 @@ import { extractJson } from "@/utils/base64";
  * 安全提示：API Key 由用户在「设置」中填写并仅保存在本地安全存储，
  * 切勿硬编码进代码或提交到仓库；生产环境应放在自有服务端中转。
  */
-const BASE_URL = "https://api.deepseek.com/v1";
-
 export const VISION_MODEL = "deepseek-flash";
 export const TEXT_MODEL = "deepseek-flash";
 
-const DEFAULT_RUNTIME: AiRuntimeConfig = {
-  provider: "deepseek",
-  baseUrl: BASE_URL,
-  textModel: TEXT_MODEL,
-  visionModel: VISION_MODEL,
-  supportsServerTools: true,
-  requiresApiKey: true,
-};
-
-function loadAiProvidersModule():
-  | typeof import("../constants/aiProviders")
-  | null {
-  try {
-    // 兼容仅 mock requestCoordinator/base64 的隔离单测与完整应用运行时
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require("../constants/aiProviders") as typeof import("../constants/aiProviders");
-  } catch {
-    return null;
-  }
+function readAiSettings() {
+  // Keep the settings store off the path that only imports parsers or source types.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { useSettings } = require("@/store/useSettings") as typeof import("@/store/useSettings");
+  return useSettings.getState();
 }
 
-type RuntimeSettings = Partial<AiRuntimeSettingsInput> & {
-  canUseAiApiKey?: (key: string, runtime: AiRuntimeConfig) => boolean;
-};
-
-function readRuntimeSettings(): RuntimeSettings | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require("../store/useSettings") as {
-      useSettings?: { getState?: () => RuntimeSettings };
-    };
-    return mod?.useSettings?.getState?.() ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function getRuntimeConfig(
-  override?: Partial<AiRuntimeSettingsInput>,
-): AiRuntimeConfig {
-  const providers = loadAiProvidersModule();
-  if (!providers || typeof providers.resolveAiRuntimeConfig !== "function") {
-    return DEFAULT_RUNTIME;
-  }
-  const settings = readRuntimeSettings();
+export function getRuntimeConfig(override?: Partial<AiRuntimeSettingsInput>): AiRuntimeConfig {
+  const settings = readAiSettings();
   if (!override) {
-    return providers.resolveAiRuntimeConfig(settings);
+    return resolveAiRuntimeConfig(settings);
   }
-  return providers.resolveAiRuntimeConfig({
-    aiProvider: override.aiProvider ?? settings?.aiProvider,
-    aiBaseUrl: override.aiBaseUrl ?? settings?.aiBaseUrl,
-    aiTextModel: override.aiTextModel ?? settings?.aiTextModel,
-    aiVisionModel: override.aiVisionModel ?? settings?.aiVisionModel,
+  return resolveAiRuntimeConfig({
+    aiProvider: override.aiProvider ?? settings.aiProvider,
+    aiBaseUrl: override.aiBaseUrl ?? settings.aiBaseUrl,
+    aiTextModel: override.aiTextModel ?? settings.aiTextModel,
+    aiVisionModel: override.aiVisionModel ?? settings.aiVisionModel,
   });
 }
 
@@ -96,13 +55,21 @@ function requireBaseUrl(runtime: AiRuntimeConfig): string {
   return runtime.baseUrl;
 }
 
-function buildAuthHeaders(
+export function assertAiRuntimeCurrent(runtime: AiRuntimeConfig): void {
+  const current = getRuntimeConfig();
+  if (current.provider !== runtime.provider || current.baseUrl !== runtime.baseUrl ||
+      current.textModel !== runtime.textModel || current.visionModel !== runtime.visionModel) {
+    throw new DeepSeekError("AI 服务商、接口或模型已更改，请使用当前配置重试");
+  }
+}
+
+export function buildAuthHeaders(
   apiKey: string,
   runtime: AiRuntimeConfig,
   includeJsonContentType: boolean,
 ): Record<string, string> {
   const key = apiKey.trim();
-  if (key && readRuntimeSettings()?.canUseAiApiKey?.(key, runtime) === false) {
+  if (key && !readAiSettings().canUseAiApiKey(key, runtime)) {
     throw new DeepSeekError("AI 服务商或接口已更改，请使用当前配置重试");
   }
   if (!key && runtime.requiresApiKey) {
@@ -367,8 +334,9 @@ async function requestOnce(
     maxTokens?: number;
     signal?: AbortSignal;
   },
+  runtime: AiRuntimeConfig,
 ): Promise<string> {
-  const runtime = getRuntimeConfig();
+  assertAiRuntimeCurrent(runtime);
   const baseUrl = requireBaseUrl(runtime);
   const headers = buildAuthHeaders(apiKey, runtime, true);
   const model = resolveRuntimeModel(opts.model, runtime, messages);
@@ -462,11 +430,12 @@ async function chatDirect(
     signal?: AbortSignal;
     priority?: RequestPriority;
   } = {},
+  runtime = getRuntimeConfig(),
 ): Promise<string> {
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     try {
-      return await requestOnce(messages, apiKey, opts);
+      return await requestOnce(messages, apiKey, opts, runtime);
     } catch (e) {
       lastError = e;
       const retryable = e instanceof DeepSeekError && e.retryable;
@@ -478,8 +447,17 @@ async function chatDirect(
   throw lastError instanceof Error ? lastError : new DeepSeekError("请求失败，请重试");
 }
 
+function queueChat(
+  messages: ChatContent[],
+  apiKey: string,
+  opts: NonNullable<Parameters<typeof chatDirect>[2]>,
+  runtime: AiRuntimeConfig,
+) {
+  return runAIRequest(signal => chatDirect(messages, apiKey, { ...opts, signal }, runtime), { signal: opts.signal, priority: opts.priority, label: '助手/识别' });
+}
+
 export function chat(messages: ChatContent[], apiKey: string, opts: Parameters<typeof chatDirect>[2] = {}): Promise<string> {
-  return runAIRequest(signal => chatDirect(messages, apiKey, { ...opts, signal }), { signal: opts.signal, priority: opts.priority, label: '助手/识别' });
+  return queueChat(messages, apiKey, opts, getRuntimeConfig());
 }
 
 /** 调用模型并解析 JSON：优先用 JSON 输出模式，失败自动降级重试一次 */
@@ -498,6 +476,7 @@ export async function chatJson<T>(
 ): Promise<T> {
   let lastError: unknown = null;
   const attempts = Math.max(1, opts.attempts ?? 3);
+  const runtime = getRuntimeConfig();
 
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (opts.signal?.aborted) throw new DeepSeekError("请求已取消");
@@ -512,7 +491,7 @@ export async function chatJson<T>(
           ];
 
     try {
-      const raw = await chat(reqMessages, apiKey, {
+      const raw = await queueChat(reqMessages, apiKey, {
         signal: opts.signal,
         priority: opts.priority,
         model: opts.model,
@@ -520,7 +499,7 @@ export async function chatJson<T>(
         expectJson: true,
         timeoutMs: opts.timeoutMs,
         temperature: attempt === 0 ? (opts.temperature ?? 0.4) : 0.1,
-      });
+      }, runtime);
       const parsed = extractJson<T>(raw);
       if (parsed) return parsed;
       lastError = new DeepSeekError("无法解析模型输出为结构化数据");
@@ -621,8 +600,9 @@ async function requestAgentTurnOnce(
     maxTokens?: number;
     signal?: AbortSignal;
   },
+  runtime = getRuntimeConfig(),
 ): Promise<DeepSeekAgentTurnResult> {
-  const runtime = getRuntimeConfig();
+  assertAiRuntimeCurrent(runtime);
   const baseUrl = requireBaseUrl(runtime);
   const headers = buildAuthHeaders(apiKey, runtime, true);
   const model = resolveRuntimeModel(opts.model, runtime, messages);
@@ -764,12 +744,13 @@ export function chatAgentTurn(
   apiKey: string,
   opts: Parameters<typeof requestAgentTurnOnce>[2] & { priority?: RequestPriority } = {},
 ): Promise<DeepSeekAgentTurnResult> {
+  const runtime = getRuntimeConfig();
   return runAIRequest(
     async (signal) => {
       let lastError: unknown;
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         try {
-          return await requestAgentTurnOnce(messages, apiKey, { ...opts, signal });
+          return await requestAgentTurnOnce(messages, apiKey, { ...opts, signal }, runtime);
         } catch (e) {
           lastError = e;
           const retryable = e instanceof DeepSeekError && e.retryable;

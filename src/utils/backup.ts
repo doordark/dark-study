@@ -1,3 +1,5 @@
+import { mergeBackupRows } from "./backupMerge";
+import { utf8ByteLength } from "./boundedResponse";
 import { resolveTabAnimation } from "@/theme/prismTokens";
 import { isAiProviderId, normalizeBaseUrl } from '../constants/aiProviders';
 import { normalizeHexColor } from '../theme/hct';
@@ -25,14 +27,16 @@ export const BACKUP_KEYS = [
   ...NIGHT_SKY_BACKUP_KEYS,
 ] as const;
 export type BackupKey = typeof BACKUP_KEYS[number];
+// Portable v1 snapshots keep the v6 wire shape so older installs can import them.
+export const PORTABLE_MAIN_STORE_VERSION = 6;
 export interface Backup { format: 'dark-study-backup'; version: 1; createdAt: string; data: Partial<Record<BackupKey, unknown>> }
 type Obj = Record<string, any>;
 const object = (value: unknown): value is Obj => !!value && typeof value === 'object' && !Array.isArray(value);
-const MAX_BACKUP_LENGTH = 20_000_000;
+export const MAX_BACKUP_JSON_BYTES = 20_000_000;
 const NIGHT_QUOTE_CATEGORIES = new Set(['book', 'film', 'anime', 'essay', 'online']);
 const fields: Partial<Record<BackupKey, string[]>> = {
-  'dark-study-storage': ['schedules', 'activeScheduleId', 'periodPresets', 'defaultPeriodPresetId', 'grades', 'gradeYears', 'activeGradeYearId', 'gradeTypes', 'gradeRules', 'activeGradeRuleId', 'activeGradeSemester', 'courseTasks'],
-  'dark-study-settings': ['farmWebSearch', 'reminderEnabled', 'reminderMinutes', 'reminderCount', 'appearance', 'primaryColor', 'customColors', 'colorStyle', 'floatingNavBar', 'tabAnimation', 'liquidGlassMode', 'textScale', 'useLegacyBackdrop', 'material', 'backgroundMode', 'backgroundSolidColor', 'backgroundDim', 'backgroundTint', 'backgroundEffect', 'defaultScheduleView', 'showWeekend', 'showOtherWeeks', 'compactWeekGrid', 'whalePhrase', 'renderQuality', 'gpaScale', 'graduationCreditTargets', 'aiProvider', 'aiBaseUrl', 'aiTextModel', 'aiVisionModel', 'updateMirrorPrefix', 'whaleShareGrades', 'liveClassNotification'],
+  'dark-study-storage': ['schedules', 'activeScheduleId', 'periodPresets', 'defaultPeriodPresetId', 'grades', 'gradeYears', 'activeGradeYearId', 'gradeTypes', 'gradeRules', 'activeGradeRuleId', 'activeGradeSemester', 'courseTasks', 'taskFarmRewards'],
+  'dark-study-settings': ['farmWebSearch', 'reminderEnabled', 'reminderMinutes', 'reminderCount', 'appearance', 'primaryColor', 'customColors', 'colorStyle', 'floatingNavBar', 'tabAnimation', 'liquidGlassMode', 'minimalMode', 'textScale', 'useLegacyBackdrop', 'material', 'showCourseAccentBar', 'backgroundMode', 'backgroundSolidColor', 'backgroundDim', 'backgroundTint', 'backgroundEffect', 'defaultScheduleView', 'showWeekend', 'showOtherWeeks', 'compactWeekGrid', 'whalePhrase', 'renderQuality', 'gpaScale', 'graduationCreditTargets', 'aiProvider', 'aiBaseUrl', 'aiTextModel', 'aiVisionModel', 'updateMirrorPrefix', 'whaleShareGrades', 'liveClassNotification'],
   'dark-study-whale-memory': [
     'active', 'messages', 'memory', 'petMessages', 'facts', 'episodes', 'openLoops', 'reflections',
     'emotion', 'bond', 'autoMemory', 'autoReflect', 'turnsSinceReflect', 'lastReflectedAt', 'lastInteractionAt',
@@ -190,9 +194,17 @@ function cleanModule(key: BackupKey, value: unknown): unknown {
     return value;
   }
   check(object(value.state) && Number.isInteger(value.version ?? 0), '设置存储格式无效');
-  check((value.version ?? 0) === (key === 'dark-study-storage' ? 6 : 0), '备份中的数据版本不兼容，请使用对应版本的应用恢复');
+  check((value.version ?? 0) === (key === 'dark-study-storage' ? PORTABLE_MAIN_STORE_VERSION : 0), '备份中的数据版本不兼容，请使用对应版本的应用恢复');
   const state = Object.fromEntries(allowed.filter(field => Object.hasOwn(value.state, field)).map(field => [field, value.state[field]]));
   if (key === 'dark-study-storage') {
+    if ('taskFarmRewards' in state) {
+      check(Array.isArray(state.taskFarmRewards), '待结算课程奖励无效');
+      state.taskFarmRewards = state.taskFarmRewards.map((item: unknown) => {
+        const reward = normalizePendingFarmReward(item);
+        check(reward !== null, '待结算课程奖励无效');
+        return reward;
+      });
+    }
     if ('courseTasks' in state) {
       const tasks = normalizeCourseTasks(state.courseTasks);
       check(Array.isArray(state.courseTasks) && tasks.length === state.courseTasks.length, '课程待办数据无效');
@@ -289,7 +301,7 @@ function cleanModule(key: BackupKey, value: unknown): unknown {
     if ('petOpacity' in state) check(typeof state.petOpacity === 'number' && Number.isFinite(state.petOpacity) && state.petOpacity >= 0.2 && state.petOpacity <= 1, '桌面桌宠透明度设置无效');
   }
   if (key === 'dark-study-settings') {
-    for (const name of ['farmWebSearch', 'reminderEnabled', 'showWeekend', 'showOtherWeeks', 'compactWeekGrid', 'whaleShareGrades', 'liveClassNotification', 'floatingNavBar', 'useLegacyBackdrop']) if (name in state) check(typeof state[name] === 'boolean', '偏好设置无效');
+    for (const name of ['farmWebSearch', 'reminderEnabled', 'showWeekend', 'showOtherWeeks', 'compactWeekGrid', 'whaleShareGrades', 'liveClassNotification', 'floatingNavBar', 'useLegacyBackdrop', 'showCourseAccentBar', 'minimalMode']) if (name in state) check(typeof state[name] === 'boolean', '偏好设置无效');
     for (const name of ['reminderMinutes', 'reminderCount']) if (name in state) check(Number.isFinite(state[name]), '提醒设置无效');
     if ('backgroundDim' in state) check(typeof state.backgroundDim === 'number' && Number.isFinite(state.backgroundDim) && state.backgroundDim >= 0 && state.backgroundDim <= 0.7, '背景遮罩设置无效');
     if ('defaultScheduleView' in state) check(['day', 'week'].includes(state.defaultScheduleView), '默认课表视图设置无效');
@@ -476,20 +488,21 @@ function cleanBackup(value: unknown): Backup {
   return { format: 'dark-study-backup', version: 1, createdAt: value.createdAt, data };
 }
 export function parseBackup(text: string): Backup {
-  check(text.length <= MAX_BACKUP_LENGTH, '备份文件超过 20 MB');
+  check(utf8ByteLength(text, MAX_BACKUP_JSON_BYTES) <= MAX_BACKUP_JSON_BYTES, '备份文件超过 20 MB');
   let value: unknown;
-  try { value = JSON.parse(text); } catch { throw new Error('文件不是有效的 JSON 备份'); }
+  try { value = JSON.parse(text.replace(/^\uFEFF/, '')); } catch { throw new Error('文件不是有效的 JSON 备份'); }
   return cleanBackup(value);
 }
 
 /** Keep the JSON size limit without creating a full backup string and parsing it again. */
 export function validateBackup(backup: Backup): Backup {
   const cleaned = cleanBackup(backup);
-  let length = JSON.stringify({ ...backup, data: {} }).length;
+  let length = utf8ByteLength(JSON.stringify({ ...cleaned, data: {} }));
   let separator = 0;
-  for (const key of Object.keys(backup.data) as BackupKey[]) {
-    length += separator + JSON.stringify(key).length + 1 + JSON.stringify(backup.data[key]).length;
-    check(length <= MAX_BACKUP_LENGTH, '备份文件超过 20 MB');
+  for (const key of Object.keys(cleaned.data) as BackupKey[]) {
+    length += separator + JSON.stringify(key).length + 1;
+    length += utf8ByteLength(JSON.stringify(cleaned.data[key]), MAX_BACKUP_JSON_BYTES - length);
+    check(length <= MAX_BACKUP_JSON_BYTES, '备份文件超过 20 MB');
     separator = 1;
   }
   return cleaned;
@@ -504,14 +517,39 @@ export function createBackup(records: readonly (readonly [string, string | null]
   for (const [key, raw] of records) if (raw !== null && BACKUP_KEYS.includes(key as BackupKey)) data[key as BackupKey] = RAW_STRING_KEYS.has(key as BackupKey) ? raw : JSON.parse(raw);
   return validateBackup({ format: 'dark-study-backup', version: 1, createdAt: at.toISOString(), data });
 }
+const backupModuleGroups: [string, readonly BackupKey[]][] = [
+  ['课表与成绩', ['dark-study-storage']],
+  ['应用偏好', ['dark-study-settings']],
+  ['聊天与记忆', ['dark-study-whale-memory']],
+  ['鲸鱼人设', ['dark-study-whale-persona']],
+  ['鲸鱼宠物', ['dark-study-whale-pet']],
+  ['悬浮桌宠', ['dark-study-desktop-pet']],
+  ['桌面小组件', ['dark-study-widget-settings']],
+  ['语音与音效', ['dark-study-whale-voice', 'dark-study-whale-voice-config', 'dark-study-sound-effects']],
+  ['农场', ['dark-study-farm', 'dark-study-farm-life-settings', 'dark-study-farm-life-log']],
+  ['学习记录', ['dark-study-study-progress']],
+  ['好友课表', ['dark-study-peer-schedules']],
+  ['星空记录', NIGHT_SKY_BACKUP_KEYS],
+];
+
+export function backupModuleNames(backup: Backup): string[] {
+  return backupModuleGroups
+    .filter(([, keys]) => keys.some(key => Object.hasOwn(backup.data, key)))
+    .map(([name]) => name);
+}
+
 export function backupSummary(backup: Backup) {
   const main = backup.data['dark-study-storage'] as Obj | undefined;
   const whale = backup.data['dark-study-whale-memory'] as Obj | undefined;
   const farm = backup.data['dark-study-farm'] as Obj | undefined;
+  const messages = new Set<string>();
+  for (const field of ['messages', 'memory', 'petMessages']) {
+    for (const message of whale?.state[field] ?? []) messages.add(message.id);
+  }
   return { modules: Object.keys(backup.data).length, schedules: main?.state.schedules.length ?? 0,
     courses: main?.state.schedules.reduce((count: number, s: Obj) => count + s.courses.length, 0) ?? 0,
     grades: main?.state.grades.length ?? 0,
-    messages: ['messages', 'memory', 'petMessages'].reduce((count, field) => count + (whale?.state[field]?.length ?? 0), 0),
+    messages: messages.size,
     farm: !!farm, coins: farm?.coins ?? 0 };
 }
 function union(current: Obj[], incoming: Obj[], cap = 30000) {
@@ -526,7 +564,12 @@ function union(current: Obj[], incoming: Obj[], cap = 30000) {
   }
   return merged;
 }
-export function buildRestorePlan(backup: Backup, current: readonly (readonly [string, string | null])[], mode: 'replace' | 'merge'): [string, string][] {
+export function buildRestorePlan(
+  backup: Backup,
+  current: readonly (readonly [string, string | null])[],
+  mode: 'replace' | 'merge',
+  { conflicts = new Set<string>() }: { conflicts?: Set<string> } = {},
+): [string, string][] {
   const disk = new Map(current);
   const plan: [string, string][] = Object.entries(backup.data).map(([name, raw]) => {
     const key = name as BackupKey;
@@ -547,23 +590,51 @@ export function buildRestorePlan(backup: Backup, current: readonly (readonly [st
     }
     if (mode === 'merge' && existing !== undefined) {
       if (key === 'dark-study-storage') {
-        incoming = { ...incoming, state: { ...incoming.state, ...existing.state } };
-        for (const field of ['schedules', 'grades', 'gradeYears', 'gradeTypes', 'gradeRules']) incoming.state[field] = union(existing.state[field], (raw as Obj).state[field]);
-        if (Array.isArray(existing.state.periodPresets) || Array.isArray((raw as Obj).state.periodPresets)) {
-          incoming.state.periodPresets = union(existing.state.periodPresets ?? [], (raw as Obj).state.periodPresets ?? []);
-        }
-        incoming.state.courseTasks = union(normalizeCourseTasks(existing.state.courseTasks), normalizeCourseTasks((raw as Obj).state.courseTasks), 3000);
-      } else if (key === 'dark-study-whale-memory') {
-        incoming = { ...incoming, state: { ...incoming.state, ...existing.state } };
-        for (const [field, limit] of [
-          ['messages', 200], ['memory', 200], ['petMessages', 200],
-          ['facts', 100], ['episodes', 50], ['openLoops', 20], ['reflections', 24],
+        const remote = incoming.state;
+        const local = object(existing.state) ? existing.state : {};
+        incoming = { ...incoming, state: { ...remote, ...local } };
+        for (const [field, label, active] of [
+          ['schedules', '课表', 'activeScheduleId'],
+          ['grades', '成绩', null],
+          ['gradeYears', '学年', 'activeGradeYearId'],
+          ['gradeTypes', '成绩类别', null],
+          ['gradeRules', '绩点规则', 'activeGradeRuleId'],
+          ['periodPresets', '作息方案', 'defaultPeriodPresetId'],
+          ['courseTasks', '课程待办', null],
         ] as const) {
-          if (Array.isArray(existing.state[field]) || Array.isArray((raw as Obj).state[field])) {
-            incoming.state[field] = union(existing.state[field] ?? [], (raw as Obj).state[field] ?? [], limit);
+          if (!Array.isArray(remote[field])) continue;
+          const localRows = Array.isArray(local[field]) ? local[field] : [];
+          const rows = mergeBackupRows(localRows, remote[field], label, conflicts,
+            field === 'courseTasks' ? 3000 : undefined);
+          if (active && !rows.length && (localRows.length || remote[field].length)) {
+            conflicts.add(label + '至少保留一项');
+            rows.push(localRows[0] ?? remote[field][0]);
+          }
+          incoming.state[field] = rows;
+          if (active && rows.length && !rows.some(row => row.id === incoming.state[active])) {
+            incoming.state[active] = rows[0].id;
           }
         }
-        for (const field of ['messages', 'memory', 'petMessages']) incoming.state[field].sort((a: Obj, b: Obj) => a.timestamp - b.timestamp);
+        incoming.state.courseTasks = normalizeCourseTasks(incoming.state.courseTasks);
+        if (Array.isArray(local.taskFarmRewards) || Array.isArray(remote.taskFarmRewards)) {
+          incoming.state.taskFarmRewards = union(local.taskFarmRewards ?? [], remote.taskFarmRewards ?? []);
+        }
+      } else if (key === 'dark-study-whale-memory') {
+        const remote = incoming.state;
+        const local = object(existing.state) ? existing.state : {};
+        incoming = { ...incoming, state: { ...remote, ...local } };
+        for (const field of ['messages', 'memory', 'petMessages']) {
+          incoming.state[field] = union(Array.isArray(local[field]) ? local[field] : [], remote[field])
+            .sort((a: Obj, b: Obj) => a.timestamp - b.timestamp || a.id.localeCompare(b.id))
+            .slice(-200);
+        }
+        for (const [field, limit] of [
+          ['facts', 100], ['episodes', 50], ['openLoops', 20], ['reflections', 24],
+        ] as const) {
+          if (Array.isArray(local[field]) || Array.isArray(remote[field])) {
+            incoming.state[field] = union(local[field] ?? [], remote[field] ?? [], limit);
+          }
+        }
       } else if (key === 'dark-study-study-progress') {
         const existingState = existing.state ?? {};
         const incomingState = incoming.state ?? {};

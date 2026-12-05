@@ -3,12 +3,17 @@ const path = require("node:path");
 const { withAndroidManifest, withMainApplication, withDangerousMod } = require("@expo/config-plugins");
 
 const OVERLAY_ATLASES = [
-  "pet-idle-v2.png",
-  "pet-actions-v2.png",
-  "pet-hurt-v1.png",
-  "pet-dance-v2.png",
-  "pet-spin-v2.png",
-  "pet-lively-v1.png",
+  "pet-idle-v3.png",
+  "pet-walk-v3.png",
+  "pet-greet-v3.png",
+  "pet-care-v3.png",
+  "pet-rest-v3.png",
+  "pet-danceidol-v3.png",
+  "pet-dancewiggle-v3.png",
+  "pet-dancewaltz-v3.png",
+  "pet-spin-v3.png",
+  "pet-emote-v3.png",
+  "pet-chill-v3.png",
 ];
 
 function writeAtlasLoader(app, variant, pkg, body) {
@@ -95,6 +100,12 @@ module.exports = function withWhaleOverlay(config) {
       // Debug can run from Metro without embedded drawable resources.
       const assets = path.join(app, "src/debug/assets/whale-overlay");
       fs.mkdirSync(assets, { recursive: true });
+      const expectedSet = new Set(OVERLAY_ATLASES);
+      for (const existing of fs.readdirSync(assets)) {
+        if (!expectedSet.has(existing)) {
+          fs.rmSync(path.join(assets, existing), { force: true });
+        }
+      }
       for (const name of OVERLAY_ATLASES) {
         const src = path.join(cfg.modRequest.projectRoot, "assets/whale", name);
         fs.copyFileSync(src, path.join(assets, name));

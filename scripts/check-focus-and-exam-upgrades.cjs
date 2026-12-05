@@ -236,7 +236,7 @@ async function run() {
   freshStore.getState().setFocusAmbient(false);
   assert.equal(freshStore.getState().activeFocusSession.ambientOn, false);
 
-  // Finish after full remaining 13m -> completed: true, preserves notificationId until settled, & atomic settlement awards 32 dark币
+  // Finish after full remaining 13m -> completed: true, preserves notificationId until settled, & atomic settlement awards 16 dark币
   const endTime = resumeTime + 13 * 60 * 1000 + 500;
   const doneSync = freshStore.getState().tickOrSyncFocusSession(endTime);
   assert.equal(doneSync.completed, true);
@@ -256,7 +256,7 @@ async function run() {
     .completeActiveFocusSession({ now: endTime, early: false });
   assert.equal(completion.mode, "focus");
   assert.equal(completion.minutes, 25);
-  assert.equal(completion.reward.coins, 32);
+  assert.equal(completion.reward.coins, 16);
   assert.equal(freshStore.getState().activeFocusSession, null);
   assert.equal(freshStore.getState().focusLogs.length, 1);
   assert.equal(freshStore.getState().pendingFarmRewards.length, 1);

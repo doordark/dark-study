@@ -17,6 +17,7 @@ import {
 import { useSettings } from "@/store/useSettings";
 import { useStudyProgress } from "@/store/useStudyProgress";
 import { rgba } from "@/theme/hct";
+import { beginOverlayRouteHandoff } from "@/theme/navigationMotion";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
 import type { Course, Schedule } from "@/types";
@@ -28,9 +29,11 @@ import {
 } from "@/utils/studyProgress";
 
 export interface ScheduleQuickCourseModalProps {
+  visible?: boolean;
   course: Course;
   schedule: Schedule;
   onClose: () => void;
+  onExited?: () => void;
   onOpenStudy: (course: Course, tab: "focus" | "attendance") => void;
   onOpenExceptionEdit: (course: Course) => void;
   onDuplicateCourse: (draft: Partial<Omit<Course, "id">>) => void;
@@ -39,9 +42,11 @@ export interface ScheduleQuickCourseModalProps {
 }
 
 export function ScheduleQuickCourseModal({
+  visible = true,
   course,
   schedule,
   onClose,
+  onExited,
   onOpenStudy,
   onOpenExceptionEdit,
   onDuplicateCourse,
@@ -66,6 +71,7 @@ export function ScheduleQuickCourseModal({
 
   /** 快速将某门课的下一次上课推送到系统闹钟或系统日历（Android） */
   const pushSystemReminder = async (kind: "alarm" | "calendar") => {
+    beginOverlayRouteHandoff();
     onClose();
     const nextOcc = upcomingWidgetCourses(
       { ...schedule, courses: [course] },
@@ -118,7 +124,7 @@ export function ScheduleQuickCourseModal({
   );
 
   return (
-    <PrismSheet visible onClose={onClose} title={course.name}>
+    <PrismSheet visible={visible} onClose={onClose} onExited={onExited} title={course.name}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
@@ -169,6 +175,7 @@ export function ScheduleQuickCourseModal({
             chevron
             onPress={() => {
               const preferAttendance = attendance.riskLevel !== "safe";
+              beginOverlayRouteHandoff();
               onClose();
               onOpenStudy(
                 course,
@@ -181,6 +188,7 @@ export function ScheduleQuickCourseModal({
             title="临时调课 / 停课 / 补课"
             chevron
             onPress={() => {
+              beginOverlayRouteHandoff();
               onClose();
               onOpenExceptionEdit(course);
             }}
@@ -190,6 +198,7 @@ export function ScheduleQuickCourseModal({
             title="复制到其他时段"
             chevron
             onPress={() => {
+              beginOverlayRouteHandoff();
               onClose();
               onDuplicateCourse({
                 name: course.name,
@@ -212,6 +221,7 @@ export function ScheduleQuickCourseModal({
             title="添加作业 / 考试"
             chevron
             onPress={() => {
+              beginOverlayRouteHandoff();
               onClose();
               onOpenAddTask(course);
             }}
@@ -221,6 +231,7 @@ export function ScheduleQuickCourseModal({
             title="编辑完整信息 / 删除"
             chevron
             onPress={() => {
+              beginOverlayRouteHandoff();
               onClose();
               onOpenFullEdit(course);
             }}

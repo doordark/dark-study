@@ -19,6 +19,7 @@ class DockContentLensView(context: Context, appContext: AppContext) : ExpoView(c
   var dispersionEnabled = false
 
   private var shader: RuntimeShader? = null
+  private var shaderFailed = false
 
   init {
     clipChildren = false
@@ -33,8 +34,34 @@ class DockContentLensView(context: Context, appContext: AppContext) : ExpoView(c
     // Fabric positions the tab slots. LinearLayout would lay them out a second time.
   }
 
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (slotGeometry == null || slotGeometry!!.isEmpty()) {
+      updateLens()
+    }
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    if (lensFrame != null && !shaderFailed) {
+      updateLens()
+    }
+  }
+
+  override fun onDetachedFromWindow() {
+    super.onDetachedFromWindow()
+    if (Build.VERSION.SDK_INT >= 33) {
+      runCatching { setRenderEffect(null) }
+    }
+    shader = null
+  }
+
   fun updateLens() {
     if (Build.VERSION.SDK_INT < 33) return
+    if (shaderFailed) {
+      runCatching { setRenderEffect(null) }
+      return
+    }
     val frame = lensFrame
     if (frame == null || frame.size != 5 || !frame.all { it.isFinite() } ||
       frame[2] <= 0f || frame[3] <= 0f
@@ -50,23 +77,29 @@ class DockContentLensView(context: Context, appContext: AppContext) : ExpoView(c
     }
     val bleed = geo?.get(4) ?: 16f
     val lift = frame[4].coerceIn(0f, 1f)
-    val effectShader = shader ?: RuntimeShader(DOCK_CONTENT_AGSL).also { shader = it }
-    effectShader.setFloatUniform("lensCenterDp", frame[0] + frame[2] / 2, frame[1] + frame[3] / 2)
-    effectShader.setFloatUniform("lensHalfDp", frame[2] / 2, frame[3] / 2)
-    if (geo != null) {
-      effectShader.setFloatUniform("slotMetrics", geo[0], geo[1], geo[2], geo[3])
-    } else {
-      val trackWidth = (width / density - 2 * bleed).coerceAtLeast(0f)
-      val trackHeight = (height / density - 2 * bleed).coerceAtLeast(0f)
-      effectShader.setFloatUniform("slotMetrics", trackWidth / 2, 0f, 1f, trackHeight)
+    try {
+      val effectShader = shader ?: RuntimeShader(DOCK_CONTENT_AGSL).also { shader = it }
+      effectShader.setFloatUniform("lensCenterDp", frame[0] + frame[2] / 2, frame[1] + frame[3] / 2)
+      effectShader.setFloatUniform("lensHalfDp", frame[2] / 2, frame[3] / 2)
+      if (geo != null) {
+        effectShader.setFloatUniform("slotMetrics", geo[0], geo[1], geo[2], geo[3])
+      } else {
+        val trackWidth = (width / density - 2 * bleed).coerceAtLeast(0f)
+        val trackHeight = (height / density - 2 * bleed).coerceAtLeast(0f)
+        effectShader.setFloatUniform("slotMetrics", trackWidth / 2, 0f, 1f, trackHeight)
+      }
+      effectShader.setFloatUniform("bleedDp", bleed)
+      effectShader.setFloatUniform("density", density)
+      effectShader.setFloatUniform("lift", lift)
+      effectShader.setFloatUniform("warpEnabled", if (dispersionEnabled) 1f else 0f)
+      effectShader.setFloatUniform("contentBrightness", 1f + if (isDark) 0.33f * lift else 0f)
+      effectShader.setColorUniform("inkColor", inkColor)
+      setRenderEffect(RenderEffect.createRuntimeShaderEffect(effectShader, "artwork"))
+    } catch (_: Throwable) {
+      shaderFailed = true
+      shader = null
+      runCatching { setRenderEffect(null) }
     }
-    effectShader.setFloatUniform("bleedDp", bleed)
-    effectShader.setFloatUniform("density", density)
-    effectShader.setFloatUniform("lift", lift)
-    effectShader.setFloatUniform("warpEnabled", if (dispersionEnabled) 1f else 0f)
-    effectShader.setFloatUniform("contentBrightness", 1f + if (isDark) 0.33f * lift else 0f)
-    effectShader.setColorUniform("inkColor", inkColor)
-    setRenderEffect(RenderEffect.createRuntimeShaderEffect(effectShader, "artwork"))
   }
 }
 

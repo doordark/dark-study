@@ -1,7 +1,8 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
+
+import { Collapse } from "@/components/Collapse";
 
 import {
   PrismButton,
@@ -86,7 +87,6 @@ export function ExportScopeGroup({
 }: ExportScopeGroupProps) {
   const { colorScheme } = usePrismTheme();
   const insetFill = usePrismNestedFill("inset");
-  const reducedMotion = useReducedMotion();
 
   const [semesterOpen, setSemesterOpen] = useState(false);
   const [weekGridOpen, setWeekGridOpen] = useState(false);
@@ -147,11 +147,8 @@ export function ExportScopeGroup({
         }
       />
 
-      {canSwitchSemester && semesterOpen ? (
-        <Animated.View
-          entering={reducedMotion ? undefined : FadeIn.duration(160)}
-          style={[styles.expandedPanel, { backgroundColor: insetFill }]}
-        >
+      <Collapse open={canSwitchSemester && semesterOpen}>
+        <View style={[styles.expandedPanel, { backgroundColor: insetFill }]}>
           {schedules.map((item, idx) => {
             const isSelected = item.id === selectedSchedule.id;
             const itemCount = countDistinctCourses(item.courses);
@@ -186,8 +183,8 @@ export function ExportScopeGroup({
               </React.Fragment>
             );
           })}
-        </Animated.View>
-      ) : null}
+        </View>
+      </Collapse>
 
       {/* 课表范围（单周 / 学期总课表） */}
       {showScopeModeControl && onChangeAllWeeks ? (
@@ -300,11 +297,8 @@ export function ExportScopeGroup({
         />
       ) : null}
 
-      {effectiveShowWeek && weekGridOpen ? (
-        <Animated.View
-          entering={reducedMotion ? undefined : FadeIn.duration(160)}
-          style={styles.weekGridBlock}
-        >
+      <Collapse open={Boolean(effectiveShowWeek && weekGridOpen)}>
+        <View style={styles.weekGridBlock}>
           <View style={styles.weekGridHeader}>
             <Text style={{ fontSize: hintSize, color: colorScheme.onSurfaceVariant }}>
               点击快捷跳转周次
@@ -375,8 +369,8 @@ export function ExportScopeGroup({
               );
             })}
           </View>
-        </Animated.View>
-      ) : null}
+        </View>
+      </Collapse>
 
       {/* 显示天数范围 */}
       {showWeekendControl && onChangeShowWeekend ? (

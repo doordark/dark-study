@@ -189,14 +189,12 @@ assert.ok(
   persistenceSrc.includes("@/store/useStudyProgress"),
   "useFarmPersistence.ts must import useStudyProgress",
 );
-assert.ok(
-  persistenceSrc.includes("claimPendingFarmRewards("),
-  "useFarmPersistence.ts must invoke claimPendingFarmRewards()",
-);
-assert.ok(
-  persistenceSrc.includes("applyPendingRewardsToFarmCoins("),
-  "useFarmPersistence.ts must settle rewards with applyPendingRewardsToFarmCoins()",
-);
+const farmSaveHook = fs.readFileSync(path.join(root, "src/components/farm/useFarmSave.ts"), "utf8");
+assert.ok(persistenceSrc.includes("useFarmSave(") && farmSaveHook.includes("planStudyRewardSettlement("),
+  "farm save lifecycle must deduplicate durable reward receipts");
+const farmSaveSrc = fs.readFileSync(path.join(root, "src/services/farmSaveStorage.ts"), "utf8");
+assert.ok(farmSaveSrc.indexOf("writer.flush().then") < farmSaveSrc.indexOf("acknowledgeFarmRewards("),
+  "farm rewards must be acknowledged after the farm save");
 assert.ok(
   persistenceSrc.includes("consumeStarDewBlessing("),
   "useFarmPersistence.ts must consume Star-Dew blessing",

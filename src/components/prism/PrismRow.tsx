@@ -21,11 +21,13 @@ export interface PrismRowProps {
   value?: string;
   trailing?: React.ReactNode;
   chevron?: boolean;
-  /** 选中态仅在右侧显示主色勾选标记，保持行背景色不变 */
+  /** 选中态仅在右侧显示主色勾选标记，保持行背景色不变；highlight 模式改为整行主题色浅底高亮（不打勾） */
   selected?: boolean;
+  selectionVariant?: "check" | "highlight";
   /** 危险操作（iOS systemRed） */
   destructive?: boolean;
   onPress?: () => void;
+  onPressIn?: () => void;
   onLongPress?: () => void;
   disabled?: boolean;
   minHeight?: number;
@@ -47,8 +49,10 @@ export function PrismRow({
   trailing,
   chevron = false,
   selected = false,
+  selectionVariant = "check",
   destructive = false,
   onPress,
+  onPressIn,
   onLongPress,
   disabled = false,
   minHeight = 52,
@@ -58,18 +62,21 @@ export function PrismRow({
   accessibilityLabel,
   accessibilityRole = "button",
 }: PrismRowProps) {
-  const { colorScheme } = usePrismTheme();
+  const { colorScheme, isDark } = usePrismTheme();
   const titleSize = useScaledFont(16);
   const subtitleSize = useScaledFont(13);
   const valueSize = useScaledFont(15);
 
   const accessibilityState = accessibilityRole === "button" ? { disabled, selected } : { disabled, checked: selected };
   const interactive = Boolean(onPress || onLongPress) && !disabled;
+  const isHighlightSelected = selectionVariant === "highlight" && selected;
   const titleColor = disabled
     ? rgba(colorScheme.onSurface, 0.38)
     : destructive
       ? colorScheme.destructive
-      : colorScheme.onSurface;
+      : isHighlightSelected
+        ? colorScheme.primary
+        : colorScheme.onSurface;
   const secondaryColor = disabled
     ? rgba(colorScheme.onSurface, 0.38)
     : colorScheme.onSurfaceVariant;
@@ -83,6 +90,9 @@ export function PrismRow({
           minHeight,
           paddingHorizontal,
           paddingVertical: subtitle ? 11 : 10,
+          backgroundColor: isHighlightSelected
+            ? rgba(colorScheme.primary, isDark ? 0.2 : 0.12)
+            : undefined,
         },
         style,
       ]}
@@ -95,7 +105,7 @@ export function PrismRow({
           style={{
             fontSize: titleSize,
             lineHeight: Math.round(titleSize * 1.32),
-            fontWeight: "500",
+            fontWeight: isHighlightSelected ? "700" : "500",
             color: titleColor,
           }}
         >
@@ -116,7 +126,7 @@ export function PrismRow({
         ) : null}
       </View>
 
-      {value || trailing || selected || chevron ? (
+      {value || trailing || (selected && selectionVariant === "check") || chevron ? (
         <View style={styles.trailingWrap}>
           {value ? (
             <Text
@@ -131,7 +141,7 @@ export function PrismRow({
             </Text>
           ) : null}
           {trailing}
-          {selected ? <SelectionCheck size={20} /> : null}
+          {selected && selectionVariant === "check" ? <SelectionCheck size={20} /> : null}
           {chevron ? (
             <Ionicons
               name="chevron-forward"
@@ -169,6 +179,7 @@ export function PrismRow({
             }
           : undefined
       }
+      onPressIn={onPressIn}
       onLongPress={onLongPress}
       style={styles.pressable}
     >

@@ -221,6 +221,32 @@ async function run() {
   assert(reminderSyncSrc.includes("liveClassNotification"), "CourseReminderSync subscribes to liveClassNotification");
   assert(reminderSyncSrc.includes("syncLiveClassNotification"), "CourseReminderSync invokes syncLiveClassNotification");
   assert(reminderSyncSrc.includes("60_000") || reminderSyncSrc.includes("60000"), "CourseReminderSync runs 60s foreground interval");
+  assert(reminderSyncSrc.includes("CourseSystemTimeChanged"), "CourseReminderSync listens for system time changes");
+
+  const foregroundClockSrc = fs.readFileSync(
+    path.resolve(__dirname, "..", "src/hooks/useForegroundClock.ts"),
+    "utf8",
+  );
+  assert(foregroundClockSrc.includes("CourseSystemTimeChanged"), "useForegroundClock listens for system time changes");
+
+  const manifestSrc = fs.readFileSync(
+    path.resolve(__dirname, "..", "android/app/src/main/AndroidManifest.xml"),
+    "utf8",
+  );
+  assert(manifestSrc.includes("android.intent.action.DATE_CHANGED"), "AndroidManifest registers DATE_CHANGED");
+  assert(
+    manifestSrc.includes("android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED"),
+    "AndroidManifest registers SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
+  );
+
+  for (const [label, kt] of [
+    ["plugins/course-widget/CourseWidget.kt", pluginKt],
+    ["android/.../CourseWidget.kt", androidKt],
+  ]) {
+    assert(kt.includes("object LiveClassNotificationEngine"), `${label} includes LiveClassNotificationEngine`);
+    assert(kt.includes("fun syncLiveNotification("), `${label} exposes syncLiveNotification`);
+    assert(kt.includes("class LowLatencySfxModule"), `${label} exposes LowLatencySfxModule`);
+  }
 
   // 4. buildLiveClassBanner pure state tests
   const events = [];

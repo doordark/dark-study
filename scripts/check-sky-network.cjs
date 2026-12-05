@@ -1,16 +1,8 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const Module = require("node:module");
-const ts = require("typescript");
-const filename = path.resolve(__dirname, "../src/services/deepseek.ts");
-const domain = new Module(filename, module);
-const coordinator = require('./load-project-ts.cjs')()('src/utils/requestCoordinator.ts');
-domain.require = (id) => id === "../utils/requestCoordinator" ? coordinator : id === "@/utils/base64" ? { extractJson: JSON.parse } : require(id);
-domain._compile(ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-}).outputText, filename);
-const { chat } = domain.exports;
+const load = require("./load-project-ts.cjs")({
+  "@/store/useSettings": { useSettings: { getState: () => ({ canUseAiApiKey: () => true }) } },
+});
+const { chat } = load("src/services/deepseek.ts");
 const originalFetch = global.fetch;
 const messages = [{ role: "user", content: "test letter" }];
 async function main() {

@@ -386,6 +386,7 @@ export const BloodMoonRealm = memo(function BloodMoonRealm({
   const [whisperBanner, setWhisperBanner] = useState("");
   const [owlWhisper, setOwlWhisper] = useState("");
   const [activeArrayFlash, setActiveArrayFlash] = useState(false);
+  const [backgroundSettled, setBackgroundSettled] = useState(false);
 
   const realmOpacity = useSharedValue(0);
   const vignettePulse = useSharedValue(0.3);
@@ -426,12 +427,18 @@ export const BloodMoonRealm = memo(function BloodMoonRealm({
       );
       return () => cancelAnimation(realmOpacity);
     }
-    realmOpacity.value = withTiming(1, {
-      duration: reduceMotion ? 140 : 420,
-      easing: Easing.out(Easing.cubic),
+    if (!backgroundSettled) return;
+    const frame = requestAnimationFrame(() => {
+      realmOpacity.value = withTiming(1, {
+        duration: reduceMotion ? 140 : 300,
+        easing: Easing.out(Easing.cubic),
+      });
     });
-    return () => cancelAnimation(realmOpacity);
-  }, [exiting, onExited, realmOpacity, reduceMotion]);
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimation(realmOpacity);
+    };
+  }, [backgroundSettled, exiting, onExited, realmOpacity, reduceMotion]);
 
   useEffect(() => {
     if (!motion) {
@@ -689,6 +696,7 @@ export const BloodMoonRealm = memo(function BloodMoonRealm({
         source={BLOOD_MOON_BG}
         resizeMode="cover"
         fadeDuration={0}
+        onLoadEnd={() => setBackgroundSettled(true)}
         style={[styles.absFill, { width: w, height: h }]}
       />
 

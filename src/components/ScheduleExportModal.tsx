@@ -1,6 +1,6 @@
 import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Modal,
   Platform,
@@ -12,6 +12,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useReducedMotion } from "react-native-reanimated";
 import Svg, {
   Circle,
   ClipPath,
@@ -79,7 +80,7 @@ export interface ScheduleExportModalProps {
 
 type ExportTab = "schedule" | "grades";
 
-function WallpaperPosterCard({
+const WallpaperPosterCard = React.memo(function WallpaperPosterCard({
   schedule,
   week,
   styleState,
@@ -107,6 +108,7 @@ function WallpaperPosterCard({
         bgImageUri: styleState.bgImageUri,
         bgImageDim: styleState.bgImageDim,
         cardStyle: styleState.cardStyle,
+        showAccentBar: styleState.showAccentBar,
         showClassroom: styleState.showClassroom,
         showTeacher: styleState.showTeacher,
         showPeriodTime: styleState.showPeriodTime,
@@ -122,7 +124,13 @@ function WallpaperPosterCard({
   const glow1Id = `wpGlow1-${uidPrefix}`;
   const glow2Id = `wpGlow2-${uidPrefix}`;
   const glow3Id = `wpGlow3-${uidPrefix}`;
+  const bubbleDomeId = `wpBubbleDome-${uidPrefix}`;
+  const bubbleBounceId = `wpBubbleBounce-${uidPrefix}`;
+  const prismSheenId = `wpPrismSheen-${uidPrefix}`;
   const headerBaseY = layout.badge.y + 30;
+  const isFlatStyle = layout.cardStyle === "flat";
+  const courseTextPrimary = isFlatStyle ? "#FFFFFF" : layout.inkPrimary;
+  const courseTextMuted = isFlatStyle ? "rgba(255,255,255,0.88)" : layout.inkMuted;
 
   return (
     <View
@@ -185,6 +193,35 @@ function WallpaperPosterCard({
               stopOpacity={0}
             />
           </RadialGradient>
+          <SvgLinearGradient id={bubbleDomeId} x1="50%" y1="0%" x2="50%" y2="100%">
+            <Stop
+              offset="0%"
+              stopColor="#FFFFFF"
+              stopOpacity={layout.posterDark ? 0.34 : 0.76}
+            />
+            <Stop
+              offset="48%"
+              stopColor="#FFFFFF"
+              stopOpacity={layout.posterDark ? 0.06 : 0.16}
+            />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+          </SvgLinearGradient>
+          <SvgLinearGradient id={bubbleBounceId} x1="50%" y1="0%" x2="50%" y2="100%">
+            <Stop offset="0%" stopColor="#FFFFFF" stopOpacity={0} />
+            <Stop
+              offset="100%"
+              stopColor="#FFFFFF"
+              stopOpacity={layout.posterDark ? 0.14 : 0.44}
+            />
+          </SvgLinearGradient>
+          <SvgLinearGradient id={prismSheenId} x1="0%" y1="0%" x2="90%" y2="90%">
+            <Stop
+              offset="0%"
+              stopColor="#FFFFFF"
+              stopOpacity={layout.posterDark ? 0.18 : 0.52}
+            />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+          </SvgLinearGradient>
           {layout.courses.map((course) => (
             <ClipPath
               key={`${course.clipId}-${uidPrefix}`}
@@ -443,7 +480,7 @@ function WallpaperPosterCard({
 
         {/* 课程色块 */}
         {layout.courses.map((course) => {
-          const textX = course.x + 17;
+          const textX = layout.showAccentBar ? course.x + 17 : course.x + 11;
           const firstLineY = course.y + 12 + course.nameFontSize;
           const metaY =
             firstLineY + course.nameLines.length * course.nameLineHeight + 4;
@@ -453,32 +490,128 @@ function WallpaperPosterCard({
               key={`${course.clipId}-${uidPrefix}`}
               clipPath={`url(#${course.clipId}-${uidPrefix})`}
             >
-              <Rect
-                x={course.x}
-                y={course.y}
-                width={course.width}
-                height={course.height}
-                rx={course.rx}
-                ry={course.rx}
-                fill={course.accentColor}
-                fillOpacity={course.fillOpacity}
-                stroke={course.accentColor}
-                strokeOpacity={course.strokeOpacity}
-                strokeWidth={2}
-              />
-              <Rect
-                x={course.x}
-                y={course.y}
-                width={8}
-                height={course.height}
-                fill={course.accentColor}
-              />
+              {isFlatStyle ? (
+                <Rect
+                  x={course.x}
+                  y={course.y}
+                  width={course.width}
+                  height={course.height}
+                  rx={course.rx}
+                  ry={course.rx}
+                  fill={course.solidFill}
+                  fillOpacity={0.96}
+                />
+              ) : layout.cardStyle === "frosted" ? (
+                <>
+                  <Rect
+                    x={course.x}
+                    y={course.y}
+                    width={course.width}
+                    height={course.height}
+                    rx={course.rx}
+                    ry={course.rx}
+                    fill={
+                      layout.posterDark
+                        ? "rgba(24,33,49,0.68)"
+                        : "rgba(255,255,255,0.68)"
+                    }
+                  />
+                  <Rect
+                    x={course.x}
+                    y={course.y}
+                    width={course.width}
+                    height={course.height}
+                    rx={course.rx}
+                    ry={course.rx}
+                    fill={course.accentColor}
+                    fillOpacity={course.fillOpacity}
+                    stroke={
+                      layout.posterDark
+                        ? "rgba(255,255,255,0.24)"
+                        : "rgba(255,255,255,0.88)"
+                    }
+                    strokeWidth={2}
+                  />
+                </>
+              ) : layout.cardStyle === "glass" ? (
+                <>
+                  <Rect
+                    x={course.x}
+                    y={course.y}
+                    width={course.width}
+                    height={course.height}
+                    rx={course.rx}
+                    ry={course.rx}
+                    fill={course.accentColor}
+                    fillOpacity={course.fillOpacity}
+                    stroke={course.accentColor}
+                    strokeOpacity={course.strokeOpacity}
+                    strokeWidth={2.2}
+                  />
+                  <Rect
+                    x={course.x + 3}
+                    y={course.y + 2}
+                    width={Math.max(0, course.width - 6)}
+                    height={Math.max(12, course.height * 0.45)}
+                    rx={Math.max(4, course.rx - 2)}
+                    ry={Math.max(4, course.rx - 2)}
+                    fill={`url(#${bubbleDomeId})`}
+                  />
+                  <Rect
+                    x={course.x + 6}
+                    y={course.y + course.height * 0.77}
+                    width={Math.max(0, course.width - 12)}
+                    height={Math.max(8, course.height * 0.22)}
+                    rx={Math.max(3, course.rx - 4)}
+                    ry={Math.max(3, course.rx - 4)}
+                    fill={`url(#${bubbleBounceId})`}
+                  />
+                </>
+              ) : (
+                <>
+                  <Rect
+                    x={course.x}
+                    y={course.y}
+                    width={course.width}
+                    height={course.height}
+                    rx={course.rx}
+                    ry={course.rx}
+                    fill={course.accentColor}
+                    fillOpacity={course.fillOpacity}
+                    stroke={
+                      layout.posterDark
+                        ? "rgba(255,255,255,0.28)"
+                        : "rgba(255,255,255,0.76)"
+                    }
+                    strokeWidth={2}
+                  />
+                  <Rect
+                    x={course.x}
+                    y={course.y}
+                    width={course.width}
+                    height={course.height}
+                    rx={course.rx}
+                    ry={course.rx}
+                    fill={`url(#${prismSheenId})`}
+                  />
+                </>
+              )}
+              {layout.showAccentBar ? (
+                <Rect
+                  x={course.x + 4}
+                  y={course.y + 8}
+                  width={5.5}
+                  height={Math.max(12, course.height - 16)}
+                  rx={2.75}
+                  fill={isFlatStyle ? "rgba(255,255,255,0.74)" : course.accentColor}
+                />
+              ) : null}
               {course.nameLines.map((line, lineIdx) => (
                 <SvgText
                   key={lineIdx}
                   x={textX}
                   y={firstLineY + lineIdx * course.nameLineHeight}
-                  fill={layout.inkPrimary}
+                  fill={courseTextPrimary}
                   fontSize={course.nameFontSize}
                   fontWeight="700"
                 >
@@ -489,7 +622,7 @@ function WallpaperPosterCard({
                 <SvgText
                   x={textX}
                   y={metaY}
-                  fill={layout.inkMuted}
+                  fill={courseTextMuted}
                   fontSize={course.metaFontSize}
                   fontWeight="600"
                 >
@@ -501,7 +634,7 @@ function WallpaperPosterCard({
                 <SvgText
                   x={textX}
                   y={teacherY}
-                  fill={layout.inkMuted}
+                  fill={courseTextMuted}
                   fontSize={Math.max(16, course.metaFontSize - 2)}
                   fontWeight="500"
                 >
@@ -537,7 +670,7 @@ function WallpaperPosterCard({
       </Svg>
     </View>
   );
-}
+});
 
 export function ScheduleExportModal(props: ScheduleExportModalProps) {
   return <ScheduleExportModalInner {...props} />;
@@ -560,6 +693,8 @@ function ScheduleExportModalInner({
   const appBgEffect = useSettings((s) => s.backgroundEffect);
   const appBgImage = useSettings((s) => s.backgroundImage);
   const appBgDim = useSettings((s) => s.backgroundDim);
+  const appMaterial = useSettings((s) => s.material);
+  const appShowAccentBar = useSettings((s) => s.showCourseAccentBar);
   const appShowWeekend = useSettings((s) => s.showWeekend);
 
   const customized = useWallpaperExportSettings((s) => s.customized);
@@ -568,6 +703,7 @@ function ScheduleExportModalInner({
   const syncFromAppTheme = useWallpaperExportSettings((s) => s.syncFromAppTheme);
 
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const [tab, setTab] = useState<ExportTab>("schedule");
   const [textFormat, setTextFormat] = useState<ScheduleTextFormat>("agenda");
   const [selectedScheduleId, setSelectedScheduleId] = useState(schedule.id);
@@ -615,6 +751,8 @@ function ScheduleExportModalInner({
         backgroundEffect: appBgEffect,
         backgroundImage: appBgImage,
         backgroundDim: appBgDim,
+        material: appMaterial,
+        showCourseAccentBar: appShowAccentBar,
         showWeekend: appShowWeekend,
         posterDark: isDark ?? themeDark,
       }),
@@ -624,6 +762,8 @@ function ScheduleExportModalInner({
       appBgEffect,
       appBgImage,
       appBgDim,
+      appMaterial,
+      appShowAccentBar,
       appShowWeekend,
       isDark,
       themeDark,
@@ -631,6 +771,10 @@ function ScheduleExportModalInner({
   );
 
   const styleState = customized ? persistedStyle : appThemeStyle;
+  const styleStateRef = useRef(styleState);
+  useEffect(() => {
+    styleStateRef.current = styleState;
+  }, [styleState]);
   const isAllWeeks = Boolean(styleState.showAllWeeks);
 
   const icsOptions = useMemo(
@@ -673,9 +817,12 @@ function ScheduleExportModalInner({
     setWallpaperMsg("");
   };
 
-  const patchStyle = (patch: Partial<WallpaperPosterStyleState>) => {
-    storePatchStyle(patch, styleState);
-  };
+  const patchStyle = useCallback(
+    (patch: Partial<WallpaperPosterStyleState>) => {
+      storePatchStyle(patch, styleStateRef.current);
+    },
+    [storePatchStyle],
+  );
 
   const handleSyncAppTheme = () => {
     selectHaptic();
@@ -716,6 +863,7 @@ function ScheduleExportModalInner({
         bgImageUri: styleState.bgImageUri,
         bgImageDim: styleState.bgImageDim,
         cardStyle: styleState.cardStyle,
+        showAccentBar: styleState.showAccentBar,
         showClassroom: styleState.showClassroom,
         showTeacher: styleState.showTeacher,
         showPeriodTime: styleState.showPeriodTime,
@@ -841,7 +989,8 @@ function ScheduleExportModalInner({
       <Modal
         visible
         transparent
-        animationType="fade"
+        statusBarTranslucent
+        animationType={reducedMotion ? "none" : "fade"}
         onRequestClose={() => setCleanPreview(false)}
       >
         <Pressable
@@ -1019,6 +1168,7 @@ function ScheduleExportSheetBody({
   const titleSize = useScaledFont(15);
   const subSize = useScaledFont(12);
   const hintSize = useScaledFont(11.5);
+  const deferredStyleState = useDeferredValue(styleState);
   const scopeLabel = styleState.showAllWeeks ? "学期总课表" : `第 ${clampedWeek} 周`;
 
   return (
@@ -1062,7 +1212,7 @@ function ScheduleExportSheetBody({
                 <WallpaperPosterCard
                   schedule={targetSchedule}
                   week={clampedWeek}
-                  styleState={styleState}
+                  styleState={deferredStyleState}
                   svgRef={posterSvgRef}
                   borderRadius={22}
                 />

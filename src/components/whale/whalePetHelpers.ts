@@ -17,12 +17,11 @@ import { renderPersonaText } from "@/utils/whalePersona";
 export type PetFrame = PetAnimationKind;
 export type PetMsg = ChatMessage;
 
-export interface PanelAnchor {
-  left: number;
-  top: number;
-  above: boolean;
-  originOffsetX: number;
-  pointerLeft: number;
+export type PetSheetDetent = "compact" | "expanded";
+
+export interface SheetMetrics {
+  compactH: number;
+  expandedH: number;
 }
 
 export const BASE_SIZE = 84;
@@ -31,9 +30,13 @@ export const RATIO = 1.35;
 export const EDGE = 10;
 /** 底部操作栏预留：桌宠落地时停在胶囊栏上方，不挡按钮 */
 export const FLOOR_RESERVE = 72;
-/** 互动浮层除对话列表外的固定纵高预算（顶栏 + 养护卡 + 3×2 快捷网格 + 底栏提示 + 紧凑输入框） */
-export const POPOVER_CHROME_H = 286;
-export const PANEL_SPRING = { damping: 19, stiffness: 275, mass: 0.78 };
+/** 底部抽屉弹簧、舞台间距与小灰条手势阈值 */
+export const SHEET_SPRING = { damping: 22, stiffness: 290, mass: 0.8 };
+export const SHEET_STAGE_GAP = 12;
+export const SHEET_FULLSCREEN_PULL_THRESHOLD = 72;
+export const SHEET_CLOSE_PULL_THRESHOLD = 64;
+export const SHEET_VELOCITY_THRESHOLD = 460;
+export const SHEET_CLOSE_VELOCITY_THRESHOLD = 780;
 
 export const IDLE_DELAY_MIN = 6_500;
 export const IDLE_DELAY_MAX = 12_500;
@@ -47,16 +50,21 @@ export const ACTION_LINES: Record<PetActionKind, string> = {
   dance: "♪ 扭一扭～{{user}}看好了！",
   spin: "转圈圈——晕了晕了…",
   eat: "团子！嗷呜——好吃！",
+  drink: "吨吨吨…海盐奶盖珍珠真好喝！",
   study: "我陪你写，不吵你。",
   sleep: "那我也眯一小会儿…",
   jump: "嘿咻！",
   wave: "{{user}}～我在这儿呢",
   cuddle: "嘿嘿…蹭蹭{{user}}～",
+  heart: "biu～接住我的小爱心！",
+  pout: "哼！气鼓鼓跺脚给你看！",
+  play_tail: "尾巴软乎乎的，自己抱一会儿～",
+  stretch: "唔——伸个大懒腰好舒服！",
 };
 
-/** 浮层去重整合后的快捷互动胶囊（零重复，按高频互动排序） */
+/** 浮层去重整合后的快捷互动胶囊（3×3 对称排列，覆盖高频与全新互动动作） */
 export interface PetQuickActionDef {
-  id: "feed" | "pat" | "dance" | "study" | "spin" | "wave";
+  id: "feed" | "pat" | "drink" | "study" | "dance" | "heart" | "spin" | "stretch" | "wave";
   label: string;
   hungryLabel?: string;
   icon: keyof typeof Ionicons.glyphMap;
@@ -66,10 +74,13 @@ export interface PetQuickActionDef {
 export const PET_QUICK_ACTIONS: readonly PetQuickActionDef[] = [
   { id: "pat", label: "摸摸头", icon: "heart-outline", accent: "#EC4899" },
   { id: "feed", label: "抛团子", hungryLabel: "抛白饭", icon: "restaurant-outline", accent: "#F59E0B" },
-  { id: "study", label: "陪我学习", icon: "book-outline", accent: "#6366F1" },
+  { id: "drink", label: "喝奶茶", icon: "cafe-outline", accent: "#06B6D4" },
+  { id: "study", label: "陪学习", icon: "book-outline", accent: "#6366F1" },
   { id: "dance", label: "跳支舞", icon: "musical-notes-outline", accent: "#0EA5E9" },
+  { id: "heart", label: "比个心", icon: "sparkles-outline", accent: "#F43F5E" },
   { id: "spin", label: "转个圈", icon: "refresh-outline", accent: "#10B981" },
-  { id: "wave", label: "打个招呼", icon: "hand-left-outline", accent: "#38BDF8" },
+  { id: "stretch", label: "伸懒腰", icon: "sunny-outline", accent: "#8B5CF6" },
+  { id: "wave", label: "打招呼", icon: "hand-left-outline", accent: "#38BDF8" },
 ];
 
 /** 本地动作口令：无 Key 时零延迟直接播 */
@@ -78,17 +89,22 @@ export const LOCAL_ACTIONS: { re: RegExp; action: PetActionKind; reply: string }
   {
     re: /跳舞|扭一扭|扭两下|来一段|dance/i,
     action: "dance",
-    reply: "嘿嘿，那我扭两下，别笑我。",
+    reply: "嘿嘿，今天换一支新舞跳给你看！",
   },
+  { re: /奶茶|喝水|喝点|珍珠|下午茶|boba/i, action: "drink", reply: "耶！海盐珍珠奶茶最棒啦～" },
   { re: /吃|饭|团子|饿|零食/, action: "eat", reply: "团子我可不客气啦！" },
   {
     re: /学习|写作业|陪你(写|学)|一起学/,
     action: "study",
-    reply: "好，我坐这儿陪你，不吵你。",
+    reply: "好，我拿小本本陪你一起记笔记～",
   },
-  { re: /睡|困|晚安|休息/, action: "sleep", reply: "那我也眯一会儿…你也别熬太晚。" },
+  { re: /睡|困|晚安|休息/, action: "sleep", reply: "那我抱上小鲸鱼枕眯一会儿…" },
   { re: /蹦|跳一下|跳跳/, action: "jump", reply: "嘿咻！" },
   { re: /打招呼|招手|^hi$|^hello$/i, action: "wave", reply: "{{user}}～我在这儿呢" },
+  { re: /比心|爱心|喜欢你|爱你|么么/, action: "heart", reply: "biu～大肥鱼把心心送给{{user}}！" },
+  { re: /生气|气鼓鼓|跺脚|哼|傲娇/, action: "pout", reply: "哼！再欺负我我就跺脚啦！" },
+  { re: /尾巴|摸尾巴|玩尾巴/, action: "play_tail", reply: "我的大尾巴是不是超可爱～" },
+  { re: /伸懒腰|累了|活动一下|腰酸/, action: "stretch", reply: "站起来一起伸个懒腰放松一下吧！" },
   { re: /摸摸|摸头|蹭蹭|贴贴|抱抱/, action: "cuddle", reply: "嘿嘿…再蹭一小会儿～" },
 ];
 
@@ -99,6 +115,7 @@ export const SCHEDULE_TYPES = new Set([
   "create_schedule",
   "merge_schedule",
   "add_task",
+  "undo_schedule_change",
 ]);
 
 export const isScheduleAction = (a: AssistantAction): a is ScheduleAction =>
@@ -175,29 +192,31 @@ export function careHint(care: WhaleCare): string {
   return lines.join("，");
 }
 
-export function computePanelAnchor(params: {
-  px: number;
-  py: number;
-  petSize: number;
-  petHeight: number;
-  panelW: number;
-  panelH: number;
-  width: number;
+export function computeSheetMetrics(params: {
   height: number;
   insetTop: number;
   insetBottom: number;
-}): PanelAnchor {
-  const { px, py, petSize, petHeight, panelW, panelH, width, height, insetTop, insetBottom } = params;
-  const petCenterX = px + petSize / 2;
-  const left = clampNumber(petCenterX - panelW / 2, 12, width - panelW - 12);
-  const aboveTop = py - panelH - 12;
-  const above = aboveTop > insetTop + 8;
-  const top = above
-    ? aboveTop
-    : clampNumber(py + petHeight + 12, insetTop + 8, height - panelH - insetBottom - 10);
-  const originOffsetX = clampNumber(petCenterX - (left + panelW / 2), -panelW * 0.36, panelW * 0.36);
-  const pointerLeft = clampNumber(petCenterX - left - 7, 24, panelW - 38);
-  return { left, top, above, originOffsetX, pointerLeft };
+  petHeight: number;
+}): SheetMetrics {
+  const { height, insetTop, insetBottom, petHeight } = params;
+  const safeBottom = Math.max(insetBottom, 8);
+  const maxAllowedExpanded = Math.max(360, height - insetTop - petHeight - 34);
+  const compactMin = Math.min(346 + safeBottom, Math.max(300, maxAllowedExpanded - 72));
+  const compactMax = Math.min(372 + safeBottom, Math.max(300, maxAllowedExpanded - 72));
+  const compactH = clampNumber(
+    Math.round(height * 0.4) + safeBottom,
+    Math.min(compactMin, compactMax),
+    compactMax,
+  );
+  let expandedH = clampNumber(
+    Math.round(height * 0.65),
+    Math.min(456, maxAllowedExpanded),
+    maxAllowedExpanded,
+  );
+  if (maxAllowedExpanded >= compactH + 72 && expandedH < compactH + 72) {
+    expandedH = compactH + 72;
+  }
+  return { compactH, expandedH };
 }
 
 export const whalePetStyles = StyleSheet.create({
@@ -211,7 +230,7 @@ export const whalePetStyles = StyleSheet.create({
     borderColor: "#38BDF8",
     alignItems: "center",
     justifyContent: "center",
-    zIndex: 19,
+    zIndex: 28,
     boxShadow: [
       { offsetX: 0, offsetY: 3, blurRadius: 8, color: "rgba(56,189,248,0.28)" },
     ],
@@ -263,31 +282,90 @@ export const whalePetStyles = StyleSheet.create({
   scrim: {
     zIndex: 25,
   },
-  popoverOuter: {
+  sheetOuter: {
     position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
     zIndex: 30,
   },
-  pointerClip: {
-    position: "absolute",
-    width: 20,
-    height: 8,
-    overflow: "hidden",
-  },
-  pointerDiamond: {
-    position: "absolute",
-    left: 4,
-    width: 12,
-    height: 12,
-    borderRadius: 2.5,
-    transform: [{ rotate: "45deg" }],
-  },
-  popoverCard: {
-    borderRadius: 26,
+  sheetCard: {
+    flex: 1,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
     borderCurve: "continuous",
-    paddingTop: 12,
-    paddingBottom: 3,
     overflow: "hidden",
+    borderTopWidth: 1,
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderBottomWidth: 0,
+  },
+  grabberZone: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingTop: 9,
+    paddingBottom: 7,
+  },
+  grabberPill: {
+    width: 38,
+    height: 4.5,
+    borderRadius: 999,
+  },
+  pullHintPill: {
+    marginTop: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
     borderWidth: 1,
+  },
+  pullHintText: {
+    fontSize: 10.5,
+    fontWeight: "700",
+    includeFontPadding: false,
+  },
+  expandChatBar: {
+    marginTop: 7,
+    marginHorizontal: 12,
+    height: 28,
+    borderRadius: 12,
+    borderCurve: "continuous",
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+  },
+  expandChatBarText: {
+    fontSize: 11,
+    fontWeight: "600",
+    includeFontPadding: false,
+  },
+  quickStripScroll: {
+    marginTop: 6,
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  quickStripContent: {
+    paddingHorizontal: 12,
+    gap: 6,
+    alignItems: "center",
+  },
+  quickStripPill: {
+    height: 30,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 10,
   },
   headerRow: {
     flexDirection: "row",
@@ -458,19 +536,19 @@ export const whalePetStyles = StyleSheet.create({
   },
   quickGrid: {
     paddingHorizontal: 12,
-    paddingTop: 8,
-    gap: 6,
+    paddingTop: 7,
+    gap: 5,
     flexShrink: 0,
   },
   quickGridRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 5,
   },
   quickPill: {
     flex: 1,
     minWidth: 0,
-    height: 32,
+    height: 30,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",

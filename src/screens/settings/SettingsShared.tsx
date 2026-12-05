@@ -1,5 +1,6 @@
+import { PageHeader } from "@/components/PageHeader";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import React, { type ReactNode } from "react";
+import React, { useEffect, type ReactNode } from "react";
 import {
   ActivityIndicator,
   ScrollView,
@@ -28,7 +29,7 @@ import {
 } from "@/services/updater";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
-import { useUpdateTask } from "@/store/useUpdateTask";
+import { useUpdateTask, watchNativeUpdate } from "@/store/useUpdateTask";
 import { rgba } from "@/theme/hct";
 import { usePrismGlassMode, usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
@@ -159,7 +160,9 @@ export function UpdateCard() {
   const check = useUpdateTask((s) => s.check);
   const download = useUpdateTask((s) => s.download);
   const cancelDownload = useUpdateTask((s) => s.cancelDownload);
+  const discard = useUpdateTask((s) => s.discard);
   const install = useUpdateTask((s) => s.install);
+  useEffect(watchNativeUpdate, []);
 
   const version = currentVersion();
   const bodySize = useScaledFont(13);
@@ -363,10 +366,31 @@ export function UpdateCard() {
                 </Text>
               ) : null}
               <PrismButton
-                label={`下载更新${info.apkSize ? `（${formatBytes(info.apkSize)}）` : ""}`}
+                label={progress > 0
+                  ? `继续下载（${Math.round(progress * 100)}%）`
+                  : `下载更新${info.apkSize ? `（${formatBytes(info.apkSize)}）` : ""}`}
                 onPress={download}
                 fullWidth
               />
+              <View style={styles.updateSecondaryRow}>
+                <PrismButton
+                  label="重新检查"
+                  variant="text"
+                  size="compact"
+                  onPress={check}
+                />
+                {progress > 0 ? (
+                  <PrismButton
+                    label="放弃当前进度"
+                    variant="text"
+                    size="compact"
+                    tintColor={colorScheme.onSurfaceVariant}
+                    onPress={() => {
+                      void discard();
+                    }}
+                  />
+                ) : null}
+              </View>
             </View>
           ) : null}
 
@@ -444,10 +468,27 @@ export function UpdateCard() {
                     color: colorScheme.onSuccessContainer,
                   }}
                 >
-                  安装包准备就绪！
+                  安装包准备就绪！{info?.version ? `（v${info.version}）` : ""}
                 </Text>
               </View>
               <PrismButton label="立即安装" onPress={install} fullWidth />
+              <View style={styles.updateSecondaryRow}>
+                <PrismButton
+                  label="重新检查"
+                  variant="text"
+                  size="compact"
+                  onPress={check}
+                />
+                <PrismButton
+                  label="清除安装包"
+                  variant="text"
+                  size="compact"
+                  tintColor={colorScheme.onSurfaceVariant}
+                  onPress={() => {
+                    void discard();
+                  }}
+                />
+              </View>
               <Text
                 style={{
                   fontSize: hintSize,
@@ -544,9 +585,9 @@ function OverviewStat({
 
 /** 顶部概览：统一使用 getSemesterStatus 与去重门数/真实节数 */
 export function SettingsOverview() {
-  const { colorScheme } = usePrismTheme();
+  const { colorScheme, minimalMode } = usePrismTheme();
   const blockBg = usePrismNestedFill("block");
-  const useGlass = usePrismGlassMode() !== "none";
+  const useGlass = usePrismGlassMode() !== "none" || Boolean(minimalMode);
   const schedule = useActiveSchedule();
   const grades = useStore((s) => s.grades);
   const now = useForegroundClock();
@@ -727,7 +768,6 @@ export function SettingsPage({
   bottomClearance?: number;
   omitBackdrop?: boolean;
 }) {
-  const { colorScheme } = usePrismTheme();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const floatingNavBar = useSettings((s) => s.floatingNavBar);
@@ -735,61 +775,12 @@ export function SettingsPage({
   const resolvedClearance =
     bottomClearance ?? getDockBottomClearance(floatingNavBar, insets.bottom);
   const hasBack = showBack ?? Boolean(onBack);
-  const largeTitleSize = useScaledFont(30);
-  const subTitleSize = useScaledFont(22);
 
   const ScreenBackground = omitBackdrop ? View : Backdrop;
 
   return (
     <ScreenBackground style={{ flex: 1 }}>
-      {hasBack && onBack ? (
-        <View
-          style={[
-            styles.subHeader,
-            { paddingHorizontal: listInsets.margin },
-          ]}
-        >
-          <PrismButton
-            variant="glass"
-            size="bar"
-            icon="chevron-back"
-            accessibilityLabel="返回"
-            onPress={onBack}
-          />
-          <Text
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={{
-              flex: 1,
-              fontSize: subTitleSize,
-              fontWeight: "700",
-              color: colorScheme.onSurface,
-            }}
-          >
-            {title}
-          </Text>
-        </View>
-      ) : (
-        <View
-          style={[
-            styles.rootHeader,
-            { paddingHorizontal: listInsets.margin },
-          ]}
-        >
-          <Text
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={{
-              fontSize: largeTitleSize,
-              fontWeight: "800",
-              letterSpacing: -0.4,
-              color: colorScheme.onSurface,
-            }}
-          >
-            {title}
-          </Text>
-        </View>
-      )}
+      <PageHeader title={title} large={!hasBack} onBack={hasBack ? onBack : undefined} />
 
       <ScrollView
         style={styles.scroll}
@@ -810,17 +801,6 @@ export function SettingsPage({
 const styles = StyleSheet.create({
   scroll: {
     flex: 1,
-  },
-  rootHeader: {
-    paddingTop: 10,
-    paddingBottom: 8,
-  },
-  subHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingTop: 8,
-    paddingBottom: 10,
   },
   sectionGap: {
     marginTop: 14,
@@ -892,6 +872,12 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
+  },
+  updateSecondaryRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 16,
   },
   overviewTopRow: {
     flexDirection: "row",

@@ -3,10 +3,11 @@ import React, { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
+import { Collapse } from "@/components/Collapse";
 import { PrismButton } from "@/components/prism/PrismButton";
 import { PrismChip } from "@/components/prism/PrismChip";
 import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
-import { PrismSheet } from "@/components/prism/PrismSheet";
+import { PrismSheet, useSheetPresence } from "@/components/prism/PrismSheet";
 import { rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
@@ -90,7 +91,13 @@ function buildMonthCells(
  * 主题同款液态玻璃日期选择器：
  * 遵循 HCT 动态色板与悬浮玻璃层级，支持年月快切、今天快捷定位与平滑切月动效。
  */
-export function PrismDatePickerSheet({
+export function PrismDatePickerSheet(props: PrismDatePickerSheetProps) {
+  const sheet = useSheetPresence(props.visible);
+  if (!sheet.present) return null;
+  return <PrismDatePickerSheetBody {...props} onExited={sheet.onExited} />;
+}
+
+function PrismDatePickerSheetBody({
   visible,
   value,
   title = "选择日期",
@@ -98,7 +105,8 @@ export function PrismDatePickerSheet({
   maxDate,
   onConfirm,
   onClose,
-}: PrismDatePickerSheetProps) {
+  onExited,
+}: PrismDatePickerSheetProps & { onExited: () => void }) {
   const { isDark, colorScheme } = usePrismTheme();
   const blockFill = usePrismNestedFill("block");
   const insetFill = usePrismNestedFill("inset");
@@ -194,7 +202,7 @@ export function PrismDatePickerSheet({
   const monthKey = `${viewYear}-${viewMonth}`;
 
   return (
-    <PrismSheet visible={visible} onClose={onClose} title={title}>
+    <PrismSheet visible={visible} onClose={onClose} onExited={onExited} title={title}>
       <View style={styles.root}>
         {/* 选中日期总览卡 */}
         <View
@@ -296,11 +304,8 @@ export function PrismDatePickerSheet({
           </Pressable>
         </View>
 
-        {yearGridOpen ? (
-          <Animated.View
-            entering={reducedMotion ? undefined : FadeIn.duration(180)}
-            style={[styles.pickerWell, { backgroundColor: insetFill }]}
-          >
+        <Collapse open={yearGridOpen}>
+          <View style={[styles.pickerWell, { backgroundColor: insetFill }]}>
             <Text
               style={[
                 styles.quickSectionTitle,
@@ -372,8 +377,9 @@ export function PrismDatePickerSheet({
                 );
               })}
             </View>
-          </Animated.View>
-        ) : (
+          </View>
+        </Collapse>
+        <Collapse open={!yearGridOpen}>
           <View style={[styles.calendarBox, { backgroundColor: insetFill }]}>
             <View style={styles.weekRow}>
               {WEEKDAY_HEADERS.map((w) => (
@@ -446,7 +452,7 @@ export function PrismDatePickerSheet({
               })}
             </Animated.View>
           </View>
-        )}
+        </Collapse>
 
         <View style={styles.footerRow}>
           <PrismButton

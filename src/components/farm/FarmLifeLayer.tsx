@@ -1,20 +1,34 @@
-import { FARM_BODY_FONT, FarmIllustration, FarmPortraitFrame, FarmText as Text } from './FarmSkin';
-import { memo, useEffect, useState, useSyncExternalStore } from 'react';
+import { FARM_BODY_FONT, FARM_PALETTE, FarmChip, FarmIconTabs, FarmPortraitFrame, FarmPressable, FarmSheetHeader, FarmText as Text } from './FarmSkin';
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { playSfx } from '@/services/soundEffects';
 import { useSettings } from '@/store/useSettings';
 import { useSoundEffects } from '@/store/useSoundEffects';
-import { Modal, Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
+import { ScrollView, TextInput, View } from 'react-native';
+import { PrismSwitch } from '@/components/prism';
+import { makeMutable, type SharedValue } from 'react-native-reanimated';
+import { Collapse } from '@/components/Collapse';
+import { useSheetPresence } from '@/components/prism/PrismSheet';
+import { beginOverlayRouteHandoff } from '@/theme/navigationMotion';
+import { FarmNPCSheet } from './FarmNPCSheet';
+import { FarmBoardIcon, FarmUiIcon } from './CropSprite';
 import { FarmPersonSprite } from './FarmPersonSprite';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AUTOMATIC_LIFE_INTERVAL_REASON, FARM_TOPICS, MODE_NAMES, PRESETS, RESIDENT_IDS, RESIDENTS, SETTING_RANGES, SHORT_TALK_MAX, getNextAutomaticLifeRequest, lifeRequestBlockReason, normalizeLifeUsage, type NumericLifeSetting, type ResidentConversation, type ResidentId, type LifeMode } from '@/utils/farmLife';
 import { describeFarmEmotion, type FarmEmotionPose } from '@/utils/farmEmotion';
 import { getResidentEmotion, type FarmMemories } from '@/utils/farmMemory';
 import type { FarmResidentsController } from '@/hooks/useFarmResidents';
 import { FarmResident } from './FarmResident';
-import { FarmSpeechOverlay } from './FarmSpeechLayer';
-import type { FarmPoint } from '@/constants/farmMap';
+import { FarmSpeechOverlay, type FarmResidentPosition } from './FarmSpeechLayer';
+import { WAYPOINTS, type FarmPoint } from '@/constants/farmMap';
 import type { NightSoloEvent } from '@/utils/farmSleep';
+import {
+  resolveSleepDeprivationStatus,
+  type FarmVisitorState,
+  type SleepDeprivationSeverity,
+  type SleepDeprivationStatus,
+} from '@/utils/farmVisitors';
+import type { ResidentWorldPresence } from '@/utils/farmWorldPresence';
 import { residentWeatherStatus, type FarmPeriod, type FarmWeather } from '@/utils/farmTown';
+import type { FarmResetSummary } from './FarmResetModal';
 import { RENDER_QUALITY, type RenderQuality } from '@/utils/renderQuality';
 
 const ink = '#59432E';
@@ -34,29 +48,32 @@ function Button({
   accessibilityLabel?: string;
 }) {
   return (
-    <Pressable
+    <FarmPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={{ selected }}
       onPress={onPress}
       android_ripple={{ color: '#87916A30' }}
       style={{
-        minHeight: 40,
-        minWidth: 40,
-        paddingHorizontal: stepper ? 0 : 12,
+        minHeight: 38,
+        minWidth: stepper ? 38 : 60,
+        paddingHorizontal: stepper ? 0 : 14,
         justifyContent: 'center',
         alignItems: 'center',
         overflow: 'hidden',
         borderRadius: stepper ? 10 : 18,
-        borderWidth: 1,
-        borderColor: selected ? '#96A979' : '#E1D5C6',
-        backgroundColor: selected ? '#DCE7CA' : '#F5EBE0',
+        borderWidth: 1.2,
+        borderBottomWidth: 2,
+        borderColor: selected ? '#8CA66C' : '#D9C8B0',
+        backgroundColor: selected ? '#DCE7CA' : '#F8EFE2',
+        flexShrink: 0,
       }}
+      pressedStyle={{ opacity: 0.8 }}
     >
-      <Text style={{ fontSize: stepper ? 19 : 12.5, fontWeight: '700', textAlign: 'center', color: selected ? '#3E542B' : ink }}>
+      <Text style={{ fontSize: stepper ? 18 : 12.5, fontWeight: '800', textAlign: 'center', color: selected ? '#344B22' : ink }}>
         {label}
       </Text>
-    </Pressable>
+    </FarmPressable>
   );
 }
 
@@ -91,13 +108,14 @@ function SettingSwitchRow({
         <Text style={{ color: ink, fontSize: 13.5, fontWeight: '700' }}>{title}</Text>
         <Text style={{ color: muted, fontSize: 11, lineHeight: 16, marginTop: 2 }}>{hint}</Text>
       </View>
-      <Switch
+      <PrismSwitch
         accessibilityLabel={title}
         disabled={disabled}
         value={value}
         onValueChange={onChange}
-        trackColor={{ false: '#DED3C7', true: '#B8C79F' }}
-        thumbColor={value ? '#667F50' : '#FFF8EF'}
+        inactiveTrackColor="#DED3C7"
+        activeTrackColor="#7C9664"
+        thumbColor="#FFFDF8"
       />
     </View>
   );
@@ -192,6 +210,10 @@ const FarmResidentActors = memo(function FarmResidentActors({
   followedId,
   sleepingResidents,
   sleepDeprived,
+  sleepStatus,
+  visitorState,
+  worldPresence,
+  day = 1,
   nightSoloEvent,
   memories,
   emotionSpritesEnabled = true,
@@ -213,6 +235,10 @@ const FarmResidentActors = memo(function FarmResidentActors({
   followedId?: ResidentId | null;
   sleepingResidents?: readonly ResidentId[];
   sleepDeprived?: boolean;
+  sleepStatus?: SleepDeprivationStatus;
+  visitorState?: FarmVisitorState;
+  worldPresence?: Partial<Record<ResidentId, ResidentWorldPresence>>;
+  day?: number;
   nightSoloEvent?: NightSoloEvent | null;
   memories?: FarmMemories;
   emotionSpritesEnabled?: boolean;
@@ -224,8 +250,29 @@ const FarmResidentActors = memo(function FarmResidentActors({
   onPressBubble?: (resident: ReturnType<FarmResidentsController['getResidents']>[number]) => void;
 }) {
   const residents = useSyncExternalStore(subscribeResidents, getResidents, getResidents);
+  const [positions] = useState(() => Object.fromEntries(RESIDENT_IDS.map((id): [ResidentId, FarmResidentPosition] => {
+    const point = getResidents().find(resident => resident.id === id)?.logicalPosition;
+    const x: SharedValue<number> = makeMutable(point?.x ?? 0);
+    const y: SharedValue<number> = makeMutable(point?.y ?? 0);
+    return [id, { x, y }];
+  })) as Record<ResidentId, FarmResidentPosition>);
   const sleepingSet = new Set(sleepingResidents ?? []);
-  const visibleResidents = residents.filter(r => !sleepingSet.has(r.id));
+  const visibleResidents = residents.filter(r => {
+    if (sleepingSet.has(r.id)) return false;
+    const presence = worldPresence?.[r.id];
+    if (!presence) return true;
+    if (presence.location === 'outdoor') return true;
+    // Allow indoor-bound NPCs to finish walking to houseDoor while outdoors before stepping inside.
+    return (
+      awake &&
+      !presence.sleeping &&
+      Boolean(r.motion) &&
+      Math.hypot(
+        r.logicalPosition.x - WAYPOINTS.houseDoor.x,
+        r.logicalPosition.y - WAYPOINTS.houseDoor.y,
+      ) > 16
+    );
+  });
   return (
     <>
       {visibleResidents.map(resident => {
@@ -233,15 +280,25 @@ const FarmResidentActors = memo(function FarmResidentActors({
         const desc = em ? describeFarmEmotion(em, now) : null;
         const pose: FarmEmotionPose = emotionSpritesEnabled && desc ? desc.pose : 'neutral';
         const weatherStatus = residentWeatherStatus(resident.id, weather, rainbow, period);
+        const perResidentSleep = visitorState
+          ? resolveSleepDeprivationStatus(visitorState, now, day, em?.energy)
+          : sleepStatus;
+        const sleepSeverity: SleepDeprivationSeverity = perResidentSleep
+          ? perResidentSleep.severity
+          : sleepDeprived
+            ? 'mild'
+            : 'none';
         return (
           <FarmResident
             key={resident.id}
             resident={resident}
+            positionValues={positions[resident.id]}
             scale={scale}
             active={awake && (autonomous || Boolean(resident.task) || resident.conversationSize > 0)}
             reducedMotion={reducedMotion}
             followed={followedId === resident.id}
-            sleepDeprived={Boolean(sleepDeprived)}
+            sleepDeprived={sleepSeverity !== 'none'}
+            sleepDeprivedSeverity={sleepSeverity}
             soloBadge={nightSoloEvent?.resident === resident.id ? nightSoloEvent.badge : undefined}
             weatherBadge={weatherStatus.badge}
             weatherBadgeKind={weatherStatus.badgeKind}
@@ -253,6 +310,7 @@ const FarmResidentActors = memo(function FarmResidentActors({
       })}
       <FarmSpeechOverlay
         residents={visibleResidents}
+        positions={positions}
         scale={scale}
         playerPosition={playerPosition}
         topBlockedHeight={topBlockedHeight}
@@ -284,6 +342,10 @@ export function FarmLifeLayer({
   followedId,
   sleepingResidents,
   sleepDeprived,
+  sleepStatus,
+  visitorState,
+  worldPresence,
+  day,
   nightSoloEvent,
   memories,
   whaleSyncEnabled = true,
@@ -297,7 +359,9 @@ export function FarmLifeLayer({
   period = 'noon',
   interruptedRequests,
   hasApiKey,
-  at
+  at,
+  resetSummary,
+  onRequestReset,
 }: {
   scale: number;
   controller: FarmResidentsController;
@@ -319,6 +383,10 @@ export function FarmLifeLayer({
   followedId?: ResidentId | null;
   sleepingResidents?: readonly ResidentId[];
   sleepDeprived?: boolean;
+  sleepStatus?: SleepDeprivationStatus;
+  visitorState?: FarmVisitorState;
+  worldPresence?: Partial<Record<ResidentId, ResidentWorldPresence>>;
+  day?: number;
   nightSoloEvent?: NightSoloEvent | null;
   memories?: FarmMemories;
   whaleSyncEnabled?: boolean;
@@ -332,8 +400,9 @@ export function FarmLifeLayer({
   period?: FarmPeriod;
   interruptedRequests: ResidentConversation[];
   at: number;
+  resetSummary?: FarmResetSummary;
+  onRequestReset?: () => void;
 }) {
-  const insets = useSafeAreaInsets();
   const quality = useSettings(s => s.renderQuality);
   const setQuality = useSettings(s => s.setRenderQuality);
   const farmWebSearch = useSettings(s => s.farmWebSearch);
@@ -354,6 +423,10 @@ export function FarmLifeLayer({
   const [person, setPerson] = useState<ResidentId | 'all'>('all');
   const [count, setCount] = useState(20);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const pendingResetRef = useRef(false);
+  useEffect(() => {
+    if (panelOpen) pendingResetRef.current = false;
+  }, [panelOpen]);
 
   const { settings, history } = controller;
   const usage = normalizeLifeUsage(controller.usage, at);
@@ -362,8 +435,9 @@ export function FarmLifeLayer({
   const automaticAIStatus = aiStatus === AUTOMATIC_LIFE_INTERVAL_REASON
     ? `约 ${waitMinutes} 分钟后可发起新的联网闲聊`
     : aiStatus || '下一次符合条件的偶遇可联网';
-  const continued = panelOpen ? new Set([...history, ...interruptedRequests].map(record => record.resumedFrom)) : undefined;
-  const records = panelOpen
+  const panelOpenSheet = useSheetPresence(panelOpen);
+  const continued = panelOpenSheet.present ? new Set([...history, ...interruptedRequests].map(record => record.resumedFrom)) : undefined;
+  const records = panelOpenSheet.present
     ? [...history, ...interruptedRequests]
         .filter(c =>
           reportsOnly
@@ -394,6 +468,10 @@ export function FarmLifeLayer({
         followedId={followedId}
         sleepingResidents={sleepingResidents}
         sleepDeprived={sleepDeprived}
+        sleepStatus={sleepStatus}
+        visitorState={visitorState}
+        worldPresence={worldPresence}
+        day={day}
         nightSoloEvent={nightSoloEvent}
         memories={memories}
         emotionSpritesEnabled={emotionSpritesEnabled}
@@ -405,82 +483,58 @@ export function FarmLifeLayer({
         onPressBubble={onPressBubble}
       />
 
-      {panelOpen ? (
-        <Modal visible transparent statusBarTranslucent navigationBarTranslucent animationType="slide" onRequestClose={onClosePanel}>
-          <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,.55)' }}>
-            <Pressable accessibilityLabel="关闭农场设置" onPress={onClosePanel} style={{ position: 'absolute', width: '100%', height: '100%' }} />
-            <View style={{ maxHeight: '90%', backgroundColor: '#FFF8EF', borderTopLeftRadius: 24, borderTopRightRadius: 24, overflow: 'hidden' }}>
-              {/* 顶部固定标题与三页签栏 */}
-              <View style={{ paddingHorizontal: 18, paddingTop: 14, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#EDE1D0', gap: 10 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <Text variant="title" style={{ color: ink, fontFamily: FARM_BODY_FONT, fontSize: 19, fontWeight: '800' }}>
-                      {reportsOnly ? '居民委托汇报' : '农场设置与记录'}
-                    </Text>
-                    {!reportsOnly ? (
-                      <Text style={{ color: muted, fontSize: 11.5, marginTop: 2 }}>
-                        当前预设：{MODE_NAMES[settings.mode]} · 今日 AI {usage.count}/{settings.dailyLimit}
-                      </Text>
-                    ) : null}
-                  </View>
-                  {!reportsOnly ? <Button label="归来小结" onPress={onOpenRecap} /> : null}
-                  <Button label="收起" onPress={onClosePanel} />
-                </View>
-
-                {!reportsOnly ? (
-                  <View style={{ flexDirection: 'row', backgroundColor: '#F1E7D8', borderRadius: 14, padding: 3, gap: 4 }}>
-                    {([
-                      ['life', '生活与联动'],
-                      ['ai', 'AI 与联网'],
-                      ['logs', `交流记录(${history.length})`],
-                    ] as const).map(([key, label]) => {
-                      const active = settingsTab === key;
-                      return (
-                        <Pressable
-                          key={key}
-                          accessibilityRole="tab"
-                          accessibilityState={{ selected: active }}
-                          onPress={() => setSettingsTab(key)}
-                          style={{
-                            flex: 1,
-                            minHeight: 36,
-                            borderRadius: 11,
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            backgroundColor: active ? '#FFFDF8' : 'transparent',
-                            borderWidth: active ? 1 : 0,
-                            borderColor: '#DFD0B8',
-                          }}
-                        >
-                          <Text style={{ fontSize: 12, fontWeight: active ? '800' : '600', color: active ? '#4F663A' : muted }}>
-                            {label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                ) : null}
-              </View>
+      {panelOpenSheet.present ? (
+        <FarmNPCSheet
+          visible={panelOpen}
+          onClose={onClosePanel}
+          onExited={() => {
+            panelOpenSheet.onExited();
+            if (pendingResetRef.current) {
+              pendingResetRef.current = false;
+              onRequestReset?.();
+            }
+          }}
+          dismissLabel="关闭农场设置"
+        >
+            <View style={{ flex: 1 }}>
+              {/* 统一标题栏 + 图标页签 */}
+              <FarmSheetHeader
+                icon={reportsOnly ? <FarmBoardIcon name="report" size={24} /> : <FarmUiIcon name="settings" size={24} />}
+                title={reportsOnly ? '委托汇报' : '农场设置'}
+                subtitle={!reportsOnly ? `${MODE_NAMES[settings.mode]} · 今日 AI ${usage.count}/${settings.dailyLimit}` : undefined}
+                right={!reportsOnly ? <FarmChip label="归来小结" onPress={onOpenRecap} /> : undefined}
+                onClose={onClosePanel}
+                closeLabel="关闭农场设置"
+              />
+              {!reportsOnly ? (
+                <FarmIconTabs
+                  value={settingsTab}
+                  onChange={setSettingsTab}
+                  tabs={[
+                    { key: 'life', label: '生活联动', icon: <FarmBoardIcon name="mood" size={22} /> },
+                    { key: 'ai', label: 'AI 联网', icon: <FarmUiIcon name="settings" size={22} /> },
+                    { key: 'logs', label: '交流记录', icon: <FarmBoardIcon name="chat" size={22} />, badge: history.length || undefined },
+                  ]}
+                />
+              ) : (
+                <View style={{ height: 1, backgroundColor: FARM_PALETTE.line, marginHorizontal: 12 }} />
+              )}
 
               <ScrollView
+                style={{ flex: 1 }}
                 keyboardShouldPersistTaps="handled"
                 contentContainerStyle={{
                   paddingHorizontal: 18,
                   paddingTop: 14,
-                  paddingBottom: insets.bottom + 24,
+                  paddingBottom: 24,
                   gap: 13,
                 }}
               >
                 {!reportsOnly && settingsTab === 'life' ? (
                   <>
-                    <FarmIllustration theme="orchard" />
-
                     {/* 活跃度预设卡片 */}
-                    <View style={{ padding: 13, borderRadius: 16, backgroundColor: '#F5EDE0', borderWidth: 1, borderColor: '#E5D7C2', gap: 9 }}>
-                      <Text style={{ color: ink, fontSize: 14, fontWeight: '800' }}>农场生活节奏预设</Text>
-                      <Text style={{ color: muted, fontSize: 11.5, lineHeight: 17 }}>
-                        一键切换居民散步、偶遇聊天与 AI 联网频率，也可以在下方细调。
-                      </Text>
+                    <View style={{ padding: 13, borderRadius: 14, backgroundColor: '#FAF2E3', borderWidth: 1, borderColor: FARM_PALETTE.line, gap: 9 }}>
+                      <Text style={{ color: ink, fontSize: 13, fontWeight: '800' }}>生活节奏</Text>
                       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 7 }}>
                         {(Object.keys(PRESETS) as Exclude<LifeMode, 'custom'>[]).map(mode => (
                           <Button key={mode} label={MODE_NAMES[mode]} selected={settings.mode === mode} onPress={() => controller.applyPreset(mode)} />
@@ -576,6 +630,56 @@ export function FarmLifeLayer({
                         </View>
                       </View>
                     </View>
+
+                    {onRequestReset ? (
+                      <View
+                        style={{
+                          padding: 14,
+                          borderRadius: 16,
+                          backgroundColor: '#FAF0EC',
+                          borderWidth: 1,
+                          borderColor: '#E5C3B9',
+                          gap: 9,
+                        }}
+                      >
+                        <View style={{ gap: 3 }}>
+                          <Text style={{ color: '#7D3528', fontSize: 13.5, fontWeight: '800' }}>
+                            重置农场进度
+                          </Text>
+                          <Text style={{ color: '#8A5D54', fontSize: 11.5, lineHeight: 17 }}>
+                            清空当前全部田地、背包、金币、建筑升级与居民回忆，直接回到第 1 天开局
+                            {resetSummary
+                              ? `（当前第 ${resetSummary.day} 天 · Lv.${resetSummary.level} · ${resetSummary.coins} dark币）。`
+                              : '。'}
+                          </Text>
+                        </View>
+                        <FarmPressable
+                          accessibilityRole="button"
+                          accessibilityLabel="重置农场到起点"
+                          onPress={() => {
+                            pendingResetRef.current = true;
+                            onClosePanel();
+                          }}
+                          android_ripple={{ color: '#B85A4B28' }}
+                          style={{
+                            minHeight: 40,
+                            borderRadius: 12,
+                            borderWidth: 1.2,
+                            borderBottomWidth: 2.2,
+                            borderColor: '#D69A8E',
+                            backgroundColor: '#F5DAD2',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            paddingHorizontal: 14,
+                          }}
+                          pressedStyle={{ opacity: 0.82 }}
+                        >
+                          <Text style={{ color: '#7F2E22', fontSize: 13, fontWeight: '800' }}>
+                            重置农场到起点
+                          </Text>
+                        </FarmPressable>
+                      </View>
+                    ) : null}
                   </>
                 ) : null}
 
@@ -635,17 +739,18 @@ export function FarmLifeLayer({
 
                     {/* 高级参数折叠卡 */}
                     <View style={{ padding: 13, borderRadius: 16, backgroundColor: '#F5EDE0', borderWidth: 1, borderColor: '#E5D7C2', gap: 8 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <View style={{ flex: 1, minWidth: 0 }}>
                           <Text style={{ color: ink, fontSize: 13.5, fontWeight: '800' }}>高级参数自定义</Text>
-                          <Text style={{ color: muted, fontSize: 11, marginTop: 2 }}>
+                          <Text style={{ color: muted, fontSize: 11, lineHeight: 16, marginTop: 2 }}>
                             微调间隔、冷却、每日上限与夜间活跃度（会自动切至自定义模式）
                           </Text>
                         </View>
-                        <Button label={advanced ? '收起' : '展开'} onPress={() => setAdvanced(!advanced)} />
+                        <Button label={advanced ? '收起' : '展开'} selected={advanced} onPress={() => setAdvanced(!advanced)} />
                       </View>
-                      {advanced
-                        ? (Object.keys(SETTING_RANGES) as NumericLifeSetting[])
+                      <Collapse open={advanced}>
+                        <View style={{ gap: 8 }}>
+                          {(Object.keys(SETTING_RANGES) as NumericLifeSetting[])
                             .filter(field => field !== 'rounds' || !settings.naturalTalks)
                             .map(field => (
                               <NumberSetting
@@ -656,8 +761,9 @@ export function FarmLifeLayer({
                                 value={settings[field]}
                                 onChange={value => controller.updateSettings({ [field]: value })}
                               />
-                            ))
-                        : null}
+                            ))}
+                        </View>
+                      </Collapse>
                     </View>
 
                     {controller.notice ? (
@@ -745,6 +851,8 @@ export function FarmLifeLayer({
                               ) : null}
                             </View>
                           ) : null}
+                          <Collapse open>
+                          <View style={{ gap: 6 }}>
                           {(reportsOnly || filter === 'request') && record.lines.length > 0 && expandedId !== record.id ? null : !record.lines.length ? (
                             <Text style={{ color: muted, fontSize: 12 }}>
                               {record.endedAt === null ? '正在想一句招呼…' : '这次交流已结束，还没来得及开口。'}
@@ -767,12 +875,14 @@ export function FarmLifeLayer({
                               </View>
                             ))
                           )}
+                          </View>
+                          </Collapse>
                           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                             {record.lines.length > 8 || ((reportsOnly || filter === 'request') && record.lines.length > 0) ? (
                               <Button label={expandedId === record.id ? '收起原文' : `展开全部 (${record.lines.length}句)`} onPress={() => setExpandedId(expandedId === record.id ? null : record.id)} />
                             ) : null}
                             {onJoinGroup && record.participants.length >= 2 ? (
-                              <Button label="加入这组群聊" onPress={() => { onClosePanel(); onJoinGroup(record); }} />
+                              <Button label="加入这组群聊" onPress={() => { beginOverlayRouteHandoff(); onClosePanel(); onJoinGroup(record); }} />
                             ) : null}
                           </View>
                         </View>
@@ -783,8 +893,7 @@ export function FarmLifeLayer({
                 ) : null}
               </ScrollView>
             </View>
-          </View>
-        </Modal>
+        </FarmNPCSheet>
       ) : null}
     </>
   );

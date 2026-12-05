@@ -1,3 +1,4 @@
+import { PAGE_HEADER_TOP, usePageHeaderHeight } from "@/components/PageHeader";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
 import React, { useEffect } from "react";
@@ -19,7 +20,6 @@ import {
 } from "@/theme/PrismThemeProvider";
 import { resolveSurfaceColor } from "@/theme/prismTokens";
 
-import { useAssistantOriginExit } from "./AssistantOriginTransition";
 import { PRESS_SPRING, assistantStyles as styles } from "./assistantStyles";
 
 export interface AssistantHeaderProps {
@@ -63,12 +63,10 @@ export function AssistantHeader({
   onBack,
 }: AssistantHeaderProps) {
   const { colorScheme } = usePrismTheme();
+  const pageHeaderHeight = usePageHeaderHeight();
   const titleFontSize = useScaledFont(18.5);
   const subtitleFontSize = useScaledFont(11);
   const moodFontSize = useScaledFont(9.5);
-  const originExit = useAssistantOriginExit();
-  const handleBack = onBack ?? originExit;
-  const canGoBack = Boolean(handleBack) || router.canGoBack();
 
   const avatarBtnScale = useSharedValue(1);
 
@@ -87,30 +85,29 @@ export function AssistantHeader({
   const pillBg = rgba(colorScheme.primary, isDark ? 0.16 : 0.11);
 
   return (
-    <View style={styles.headerWrap}>
+    <View style={[styles.headerWrap, { paddingTop: PAGE_HEADER_TOP }]}>
       <SurfaceScope level="page">
-        <View style={[styles.headerRow, { paddingHorizontal: 4, paddingVertical: 4 }]}>
-          {canGoBack ? (
-            <PrismButton
-              icon="chevron-back"
-              variant="glass"
-              size="bar"
-              accessibilityLabel="返回"
-              onPress={() => {
-                if (handleBack) handleBack();
-                else router.back();
-              }}
-              style={{ marginRight: 8 }}
-            />
-          ) : null}
+        <View style={[styles.headerRow, { paddingHorizontal: 4, alignItems: "flex-start" }]}>
+          <PrismButton
+            icon="chevron-back"
+            variant="glass"
+            size="bar"
+            accessibilityLabel="返回"
+            onPress={() => {
+              if (onBack) onBack();
+              else if (router.canGoBack()) router.back();
+              else router.replace("/");
+            }}
+            style={{ marginRight: 8, marginTop: (pageHeaderHeight - 44) / 2 }}
+          />
 
-          <View style={[styles.headerTitleCol, !canGoBack ? { paddingLeft: 4 } : null]}>
-            <View style={styles.headerTitleRow}>
+          <View style={styles.headerTitleCol}>
+            <View style={[styles.headerTitleRow, { minHeight: pageHeaderHeight }]}>
               <Text
                 numberOfLines={1}
                 style={[
                   styles.headerTitle,
-                  { fontSize: titleFontSize, color: colorScheme.onSurface },
+                  { fontSize: titleFontSize, color: colorScheme.onSurface, includeFontPadding: false },
                 ]}
               >
                 {whale ? personaName : "课程表助手"}
@@ -153,7 +150,7 @@ export function AssistantHeader({
           </View>
 
           {/* 右侧控制组：随主题变化的语音与设置按钮 + 极简圆形大肥鱼头像 */}
-          <View style={styles.headerActions}>
+          <View style={[styles.headerActions, { minHeight: pageHeaderHeight }]}>
             {whale ? (
               <>
                 <PrismButton

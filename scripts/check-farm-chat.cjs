@@ -3,7 +3,7 @@ const filename=path.resolve(__dirname,'../src/services/farmChat.ts'),m=new Modul
 const loadTs = require('./load-project-ts.cjs')();
 const coordinator = loadTs('src/utils/requestCoordinator.ts');
 const replyClean = loadTs('src/utils/farmReplyClean.ts');
-m.require=name=>name==='../utils/requestCoordinator'?coordinator:name==='../utils/farmReplyClean'?replyClean:name==='./deepseek'?{TEXT_MODEL:'mock-model'}:require(name);
+m.require=name=>name==='../utils/requestCoordinator'?coordinator:name==='../utils/farmReplyClean'?replyClean:name==='./deepseek'?{getRuntimeConfig:()=>({baseUrl:'https://api.deepseek.com/v1',textModel:'mock-model',requiresApiKey:true,supportsServerTools:true}),assertAiRuntimeCurrent:()=>{},buildAuthHeaders:(key)=>({Authorization:'Bearer '+key,'Content-Type':'application/json'})}:require(name);
 m._compile(ts.transpileModule(fs.readFileSync(filename,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,filename);
 const {farmChat}=m.exports;const saved=global.fetch;
 async function main(){

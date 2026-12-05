@@ -26,7 +26,7 @@ function load(file) {
   const mod = { exports: {} }; modules.set(file, mod);
   const req = name => {
     if (name === 'react') return react;
-    if (name === 'react-native') return { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } };
+    if (name === 'react-native') return { Platform: { OS: 'android' }, AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } };
     if (name === 'react-native-reanimated') return { useReducedMotion: () => false };
     if (name === '@react-native-async-storage/async-storage') return { __esModule: true, default: storage };
     if (name === '@/services/farmChat') return {
@@ -49,6 +49,28 @@ function load(file) {
   return mod.exports;
 }
 async function main() {
+  const { beginFarmHandoff, cancelFarmHandoff, farmHandoffBlessing, finishFarmHandoff } = load('src/utils/farmHandoff.ts');
+  const revealed = [];
+  const cancelled = beginFarmHandoff(() => revealed.push('cancelled'));
+  cancelFarmHandoff(cancelled);
+  finishFarmHandoff(cancelled);
+  const old = beginFarmHandoff(() => revealed.push('old'));
+  let finishBlessingWrite;
+  const blessingWrite = new Promise(resolve => { finishBlessingWrite = resolve; });
+  const current = beginFarmHandoff(() => revealed.push('current'), blessingWrite);
+  assert.equal(farmHandoffBlessing(old), undefined);
+  const pendingWrite = farmHandoffBlessing(current);
+  assert.equal(pendingWrite, blessingWrite);
+  finishFarmHandoff(old);
+  cancelFarmHandoff(old);
+  assert.deepEqual(revealed, []);
+  finishFarmHandoff(current);
+  finishFarmHandoff(current);
+  assert.deepEqual(revealed, ['current'], 'only the matching handoff closes the sky once');
+  assert.equal(farmHandoffBlessing(current), undefined, 'revealing clears the handoff');
+  finishBlessingWrite();
+  await pendingWrite;
+
   const realNow = Date.now;
   let clock = realNow();
   Date.now = () => clock;

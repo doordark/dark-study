@@ -1,17 +1,15 @@
 import { useState } from "react";
-import {
-  KeyboardAvoidingView,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
 
+import {
+  PrismButton,
+  PrismChip,
+  PrismSheet,
+  PrismTextField,
+} from "@/components/prism";
 import { useSettings } from "@/store/useSettings";
 import { useStore } from "@/store/useStore";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import type { Course, GradeDraft, Period, Schedule, SemesterKind } from "@/types";
 import { normalizeCoursePatch, validClock } from "@/utils/courseEditing";
 import {
@@ -40,7 +38,9 @@ function parseWeeks(input: string, maximum: number): number[] {
   const weeks = new Set<number>();
   const trimmed = input.trim();
   if (!trimmed) {
-    throw new Error(`周次请输入 1–${maximum} 范围内的数字或区间，例如 1-8,10 或 1-16单。`);
+    throw new Error(
+      `周次请输入 1–${maximum} 范围内的数字或区间，例如 1-8,10 或 1-16单。`,
+    );
   }
   for (const rawPart of trimmed.split(/[,，、\s]+/)) {
     if (!rawPart) continue;
@@ -133,39 +133,73 @@ function credits(text: string) {
   return value;
 }
 
+export interface ImportRowEditorProps {
+  target: Target | null;
+  pages?: number[];
+  visible?: boolean;
+  onClose: () => void;
+  onExited?: () => void;
+}
+
 export function ImportRowEditor({
   target,
   pages,
+  visible,
   onClose,
-}: {
-  target: Target;
-  pages?: number[];
-  onClose: () => void;
-}) {
+  onExited,
+}: ImportRowEditorProps) {
+  const { colorScheme } = usePrismTheme();
+  const sourceSize = useScaledFont(12);
+  const labelSize = useScaledFont(12);
+  const errorSize = useScaledFont(12);
   const gradeTypes = useStore((s) => s.gradeTypes);
   const gpaScale = useSettings((s) => s.gpaScale);
-  const fields = initialFields(target);
+
+  const resolvedVisible = visible ?? Boolean(target);
+  const [lastTarget, setLastTarget] = useState<Target | null>(target);
+  const [prevTarget, setPrevTarget] = useState<Target | null>(target);
+
+  const initialTarget = target ?? lastTarget;
   const [values, setValues] = useState<string[]>(() =>
-    fields.map((field) => field.value),
+    initialTarget ? initialFields(initialTarget).map((f) => f.value) : [],
   );
   const [semester, setSemester] = useState<SemesterKind>(
-    target.type === "grade" ? target.grade.semester : "fall",
+    initialTarget?.type === "grade" ? initialTarget.grade.semester : "fall",
   );
   const [gradeType, setGradeType] = useState<string>(
-    target.type === "grade"
-      ? target.grade.type
+    initialTarget?.type === "grade"
+      ? initialTarget.grade.type
       : (gradeTypes[0]?.id ?? "required"),
   );
   const [error, setError] = useState("");
 
+  if (target !== prevTarget) {
+    setPrevTarget(target);
+    if (target) {
+      setLastTarget(target);
+      setValues(initialFields(target).map((field) => field.value));
+      setSemester(target.type === "grade" ? target.grade.semester : "fall");
+      setGradeType(
+        target.type === "grade"
+          ? target.grade.type
+          : (gradeTypes[0]?.id ?? "required"),
+      );
+      setError("");
+    }
+  }
+
+  const activeTarget = target ?? lastTarget;
+  const fields = activeTarget ? initialFields(activeTarget) : [];
+
   const save = () => {
+    if (!activeTarget) return;
     try {
       const trimmed = values.map((value) => value.trim());
       let saved: boolean;
-      if (target.type === "course") {
+      if (activeTarget.type === "course") {
         const [name, teacher, weekday, start, end, weeks, classroom, credit] =
           trimmed;
-        const { course, schedule } = target;
+        const { course, schedule } = activeTarget;
         const periodPatch =
           Number(start) === course.startPeriod &&
           Number(end) === course.endPeriod
@@ -184,8 +218,8 @@ export function ImportRowEditor({
           },
           schedule,
         );
-        saved = target.save({ ...course, ...patch });
-      } else if (target.type === "period") {
+        saved = activeTarget.save({ ...course, ...patch });
+      } else if (activeTarget.type === "period") {
         const [label, rawStart, rawEnd] = trimmed;
         const startTime = normalizeClockInput(rawStart);
         const endTime = normalizeClockInput(rawEnd);
@@ -195,17 +229,17 @@ export function ImportRowEditor({
         if (timeToMinutes(endTime) <= timeToMinutes(startTime)) {
           throw new Error("结束时间必须晚于开始时间。");
         }
-        saved = target.save({
-          ...target.period,
-          label: label || `第${target.period.index}节`,
+        saved = activeTarget.save({
+          ...activeTarget.period,
+          label: label || `第${activeTarget.period.index}节`,
           startTime,
           endTime,
         });
       } else {
         const [name, credit, score, gpa] = trimmed;
         const scoreType =
-          score === target.grade.score
-            ? target.grade.scoreType
+          score === activeTarget.grade.score
+            ? activeTarget.grade.scoreType
             : detectScoreType(score);
         if (
           score &&
@@ -222,10 +256,10 @@ export function ImportRowEditor({
         ) {
           throw new Error("绩点应在 0 到 5 之间。");
         }
-        const oldGpa = String(target.grade.gpa ?? "");
+        const oldGpa = String(activeTarget.grade.gpa ?? "");
         const draft = normalizeGradeInput(
           {
-            ...target.grade,
+            ...activeTarget.grade,
             name,
             credit: credits(credit),
             score,
@@ -233,13 +267,15 @@ export function ImportRowEditor({
             semester,
             type: gradeType,
             gpa:
-              score !== target.grade.score && gpa === oldGpa ? undefined : gpa,
+              score !== activeTarget.grade.score && gpa === oldGpa
+                ? undefined
+                : gpa,
           },
           { scale: gpaScale, types: gradeTypes },
         );
         if (!draft) throw new Error("请填写课程名称，以及成绩或绩点。");
-        saved = target.save({
-          ...target.grade,
+        saved = activeTarget.save({
+          ...activeTarget.grade,
           ...draft,
           semester,
           type: gradeType,
@@ -253,142 +289,168 @@ export function ImportRowEditor({
   };
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-        className="flex-1 justify-center bg-black/50 px-5"
-      >
-        <View className="max-h-[88%] gap-3 rounded-3xl bg-white p-5 dark:bg-slate-900">
-          <Text
-            accessibilityRole="header"
-            className="text-lg font-bold text-slate-900 dark:text-white"
-          >
-            修正识别结果
-          </Text>
+    <PrismSheet
+      visible={resolvedVisible && Boolean(activeTarget)}
+      onClose={onClose}
+      onExited={onExited}
+      title="修正识别结果"
+    >
+      {activeTarget ? (
+        <View style={styles.container}>
           {pages?.length ? (
-            <Text className="text-xs text-slate-500 dark:text-slate-400">
+            <Text
+              style={[
+                styles.sourceText,
+                { fontSize: sourceSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
               来源：第 {pages.join("、")} 张图片
             </Text>
           ) : null}
+
           <ScrollView
-            style={{ flexGrow: 0, flexShrink: 1 }}
+            style={styles.scroll}
+            contentContainerStyle={styles.scrollContent}
             keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
           >
             {fields.map((field, index) => (
-              <View className="mb-3 gap-1" key={field.label}>
-                <Text className="text-xs text-slate-600 dark:text-slate-300">
-                  {field.label}
-                </Text>
-                <TextInput
-                  accessibilityLabel={field.label}
-                  value={values[index]}
-                  keyboardType={
-                    "keyboard" in field ? field.keyboard : "default"
-                  }
-                  onChangeText={(value) =>
-                    setValues((previous) =>
-                      previous.map((old, i) => (index === i ? value : old)),
-                    )
-                  }
-                  className="min-h-11 rounded-xl bg-slate-100 px-3 text-slate-900 dark:bg-slate-800 dark:text-white"
-                />
-              </View>
+              <PrismTextField
+                key={field.label}
+                label={field.label}
+                value={values[index] ?? ""}
+                keyboardType={
+                  "keyboard" in field ? field.keyboard : "default"
+                }
+                onChangeText={(value) =>
+                  setValues((previous) =>
+                    previous.map((old, i) => (index === i ? value : old)),
+                  )
+                }
+              />
             ))}
 
-            {target.type === "grade" ? (
+            {activeTarget.type === "grade" ? (
               <>
-                <View className="mb-3 gap-1.5">
-                  <Text className="text-xs text-slate-600 dark:text-slate-300">
+                <View style={styles.section}>
+                  <Text
+                    style={[
+                      styles.sectionLabel,
+                      {
+                        fontSize: labelSize,
+                        color: colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
                     所属学期
                   </Text>
-                  <View className="flex-row gap-2">
-                    {GRADE_SEMESTERS.map((s) => {
-                      const on = semester === s.kind;
-                      return (
-                        <Pressable
-                          key={s.kind}
-                          onPress={() => setSemester(s.kind)}
-                          className={`flex-1 items-center rounded-xl py-2 ${
-                            on
-                              ? "bg-sky-500"
-                              : "bg-slate-100 dark:bg-slate-800"
-                          }`}
-                        >
-                          <Text
-                            className={`text-xs font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-700 dark:text-slate-200"
-                            }`}
-                          >
-                            {s.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
+                  <View style={styles.chipRow}>
+                    {GRADE_SEMESTERS.map((s) => (
+                      <PrismChip
+                        key={s.kind}
+                        label={s.label}
+                        selected={semester === s.kind}
+                        accessibilityRole="radio"
+                        onPress={() => setSemester(s.kind)}
+                      />
+                    ))}
                   </View>
                 </View>
 
-                <View className="mb-2 gap-1.5">
-                  <Text className="text-xs text-slate-600 dark:text-slate-300">
+                <View style={styles.section}>
+                  <Text
+                    style={[
+                      styles.sectionLabel,
+                      {
+                        fontSize: labelSize,
+                        color: colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
                     课程类型
                   </Text>
-                  <View className="flex-row flex-wrap gap-2">
-                    {gradeTypes.map((t) => {
-                      const on = gradeType === t.id;
-                      return (
-                        <Pressable
-                          key={t.id}
-                          onPress={() => setGradeType(t.id)}
-                          className={`rounded-full px-3 py-1.5 ${
-                            on
-                              ? "bg-sky-500"
-                              : "bg-slate-100 dark:bg-slate-800"
-                          }`}
-                        >
-                          <Text
-                            className={`text-xs font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-700 dark:text-slate-200"
-                            }`}
-                          >
-                            {t.name}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
+                  <View style={styles.chipRow}>
+                    {gradeTypes.map((t) => (
+                      <PrismChip
+                        key={t.id}
+                        label={t.name}
+                        selected={gradeType === t.id}
+                        accessibilityRole="radio"
+                        onPress={() => setGradeType(t.id)}
+                      />
+                    ))}
                   </View>
                 </View>
               </>
             ) : null}
           </ScrollView>
+
           {error ? (
             <Text
               accessibilityLiveRegion="polite"
-              className="text-xs text-rose-600 dark:text-rose-300"
+              style={{
+                fontSize: errorSize,
+                lineHeight: Math.round(errorSize * 1.4),
+                color: colorScheme.error,
+              }}
             >
               {error}
             </Text>
           ) : null}
-          <View className="flex-row justify-end gap-4">
-            <Pressable
-              accessibilityRole="button"
-              className="rounded-xl px-4 py-2"
+
+          <View style={styles.actionsRow}>
+            <PrismButton
+              label="取消"
+              variant="tonal"
+              size="section"
               onPress={onClose}
-            >
-              <Text className="text-slate-700 dark:text-slate-200">取消</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              className="rounded-xl bg-sky-600 px-4 py-2"
+            />
+            <PrismButton
+              label="保存到预览"
+              variant="filled"
+              size="section"
               onPress={save}
-            >
-              <Text className="font-semibold text-white">保存到预览</Text>
-            </Pressable>
+            />
           </View>
         </View>
-      </KeyboardAvoidingView>
-    </Modal>
+      ) : null}
+    </PrismSheet>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    gap: 12,
+    flexShrink: 1,
+  },
+  sourceText: {
+    fontWeight: "500",
+  },
+  scroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  scrollContent: {
+    gap: 12,
+    paddingBottom: 4,
+  },
+  section: {
+    gap: 6,
+  },
+  sectionLabel: {
+    fontWeight: "600",
+  },
+  chipRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  actionsRow: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: 10,
+    paddingTop: 4,
+  },
+});

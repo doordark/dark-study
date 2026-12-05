@@ -156,23 +156,34 @@ function extractOle2WorkbookStream(bytes: Uint8Array): Uint8Array {
 
   const sectorOffset = (sid: number): number => (sid + 1) * sectorSize;
 
-  // 1) 收集所有 FAT 扇区编号（Header DIFAT[109] + 扩展 DIFAT 链）
+  // 1) 收集所有 FAT 扇区编号（Header DIFAT[109] + 扩展 DIFAT 链），受文件实际扇区数上限约束
+  const maxFatSectors = Math.max(1, Math.ceil(bytes.length / sectorSize));
   const fatSectorIds: number[] = [];
-  for (let i = 0; i < 109; i++) {
+  for (let i = 0; i < 109 && fatSectorIds.length < maxFatSectors; i++) {
     const sid = view.getUint32(76 + i * 4, true);
     if (sid <= MAXREGSECT) fatSectorIds.push(sid);
   }
 
   let difatSid = firstDifatSector;
   const difatVisited = new Set<number>();
-  const difatLimit = Math.min(numDifatSectors, 4096);
+  const difatLimit = Math.min(numDifatSectors, maxFatSectors, 4096);
   const entriesPerSector = sectorSize >>> 2;
-  for (let step = 0; step < difatLimit && difatSid <= MAXREGSECT; step++) {
+  for (
+    let step = 0;
+    step < difatLimit &&
+    difatSid <= MAXREGSECT &&
+    fatSectorIds.length < maxFatSectors;
+    step++
+  ) {
     if (difatVisited.has(difatSid)) break;
     difatVisited.add(difatSid);
     const off = sectorOffset(difatSid);
-    if (off + sectorSize > bytes.length) break;
-    for (let i = 0; i < entriesPerSector - 1; i++) {
+    if (off < 0 || off + sectorSize > bytes.length) break;
+    for (
+      let i = 0;
+      i < entriesPerSector - 1 && fatSectorIds.length < maxFatSectors;
+      i++
+    ) {
       const sid = view.getUint32(off + i * 4, true);
       if (sid <= MAXREGSECT) fatSectorIds.push(sid);
     }

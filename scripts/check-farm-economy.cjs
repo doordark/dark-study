@@ -25,6 +25,24 @@ const market = load('src/utils/farmMarket.ts');
 const today = new Date(2026, 10, 3, 12).getTime();
 const tomorrow = new Date(2026, 10, 4, 12).getTime();
 
+const gearForPurchase = market.restoreGear();
+const shopInput = {
+  vendor: 'farmer', offerId: 'radish', renderedAt: today, at: today,
+  level: 9, coins: 1000, seeds: e.cropRecord(), gear: gearForPurchase,
+  inventory: e.restoreInventory(), compost: 0, bagCap: market.BAG_SLOTS[0],
+  quote: base => base - 1,
+};
+const radishOffer = market.marketOffers('farmer', today).find(offer => offer.id === 'radish');
+const purchase = market.planMarketPurchase(shopInput);
+assert.equal(purchase.price, radishOffer.price - 1);
+assert.equal(purchase.seeds.radish, 1);
+assert.equal(purchase.gear.purchased['farmer:radish'], 1);
+assert.equal(shopInput.seeds.radish, 0, 'purchase planning does not mutate the saved bag');
+assert.equal(market.planMarketPurchase({ ...shopInput, at: tomorrow }), null, 'ignore a stale offer across stock windows');
+assert.equal(market.planMarketPurchase({ ...shopInput, coins: 0 }), null);
+assert.equal(market.planMarketPurchase({ ...shopInput, bagCap: 0 }), null);
+
+
 assert.equal(e.migrateCoins(3, 999999), 120, 'old money resets');
 assert.equal(e.migrateCoins(undefined, 1000000), 120, 'legacy save resets');
 assert.equal(e.migrateCoins(4, 283), 283, 'reload never resets earned money');
@@ -54,9 +72,19 @@ for (const kind of e.CROP_KINDS) {
     assert.equal(result.regrow, round < meta.rounds - 1, 'last harvest frees plot');
   }
   assert(total * meta.sell > meta.price, 'full crop lifetime is profitable even out of season at base price');
+  assert((meta.yield + 1) * meta.rounds * meta.sell > Math.round(meta.price * 1.12), 'in-season crop is profitable even at max market seed price');
   assert.equal(e.marketRate(kind, today), e.marketRate(kind, today));
   assert(e.unitPrice(kind, true, today) > e.unitPrice(kind, false, today));
 }
+
+const charmHarvest = e.harvestResult('radish', false, 0, 0, { luckyCharm: true, luckyRoll: 0.05 });
+assert.equal(charmHarvest.premium, true);
+assert.equal(charmHarvest.charmTriggered, true);
+const noCharmHarvest = e.harvestResult('radish', false, 0, 0, { luckyCharm: false, luckyRoll: 0.05 });
+assert.equal(noCharmHarvest.premium, false);
+assert.equal(noCharmHarvest.charmTriggered, false);
+assert.equal(e.computeDailyMaintenance({ irrigation: 0, kitchen: false }, {}, 1).total, 0, 'Lv.1 exempt from daily land tax');
+assert.equal(e.computeDailyMaintenance({ irrigation: 0, kitchen: false }, {}, 2).total, e.DAILY_BASE_UPKEEP);
 
 let game = e.restoreEconomy(undefined, today);
 const order = e.dailyOrder('radish', today);
@@ -89,6 +117,12 @@ assert.equal(e.consume(stock.wheat, 6), null);
 assert.equal(e.consume(stock.wheat, -1), null);
 assert.equal(e.consume(stock.wheat, 0.5), null);
 assert.equal(e.stockValue('wheat', { normal: 2, premium: 1 }, today), e.unitPrice('wheat', false, today) * 2 + e.unitPrice('wheat', true, today));
+const premStock = e.restoreInventory({ wheat: { normal: 0, premium: 3 } });
+const premCraft = e.craftWithBonus(premStock, e.RECIPES[0], 10);
+assert(premCraft && premCraft.premiumUsed === 3 && premCraft.sell > e.RECIPES[0].sell, 'premium ingredients yield bonus dish price');
+assert(market.bagHarvestWear(5) <= market.bagHarvestWear(0));
+assert(market.canWaterRust(5) < market.canWaterRust(0));
+assert(market.toolRepairCost('bagRepair', { bag: 5, bagWear: 50, rust: 0, hoe: 40 }, 0) <= market.toolRepairCost('bagRepair', { bag: 0, bagWear: 50, rust: 0, hoe: 40 }, 0));
 
 const gear = market.restoreGear();
 const stacks = market.bagStacks({ ...e.cropRecord(), radish: 129 }, e.restoreInventory({ radish: { normal: 65, premium: 1 } }), gear.extras, 2);
@@ -125,8 +159,8 @@ for (let day = 0; day < 365; day++) {
       if (!market.rareOffer(offer)) continue;
       dailyRare.add(offer.id);
       assert.equal(offer.stock, 1);
-      assert(market.offerLevel(offer) >= 6);
-      assert(offer.price >= Math.round(e.CROP_META[offer.crop].price * 1.9));
+      assert(market.offerLevel(offer) >= 4);
+      assert(offer.price >= Math.round(e.CROP_META[offer.crop].price * 0.94) && offer.price <= Math.round(e.CROP_META[offer.crop].price * 1.15));
       const used = market.restoreGear({ rarePurchases: { day: progress.realDate(at), count: 1 } });
       assert.equal(market.offerRemaining(offer, 'traveler', used, at), 0, 'refresh cannot bypass daily cap');
       assert.equal(market.offerRemaining(offer, 'traveler', market.restoreGear(JSON.parse(JSON.stringify(used))), at), 0);
@@ -139,5 +173,5 @@ for (let day = 0; day < 365; day++) {
 }
 assert(collectionDays > 15 && collectionDays < 65, 'collection arrivals remain scarce');
 assert(legendaryDays > 70 && legendaryDays < 160);
-assert.equal(market.offerLevel({ crop: 'star' }), 9);
+assert.equal(market.offerLevel({ crop: 'star' }), 6);
 console.log('Farm economy checks passed: 12 crops, stacking, gear migration, stock rotation, pests, persistent requests, processing and irrigation.');

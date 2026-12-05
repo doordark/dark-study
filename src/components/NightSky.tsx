@@ -2,7 +2,9 @@
    Reanimated 共享值（fade/flightClock/travel/pureAnim/dragCoords/dragActive 等）
    本质是跨渲染、跨线程可变的容器，在 effect 与回调中赋值是官方标准用法，React 编译器的不可变假设不适用 */
 
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
+import { useFocusEffect } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { BackHandler, Image, Pressable, Text, View, useWindowDimensions } from "react-native";
@@ -15,13 +17,11 @@ import Animated, {
   useSharedValue,
   withDelay,
   withSequence,
-  withSpring,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Defs, G, Path, RadialGradient, Stop } from "react-native-svg";
 
-import { AtlasSprite } from "@/components/AtlasSprite";
 import {
   FireflySwarm,
   MeteorShower,
@@ -45,7 +45,6 @@ import {
   HarpStarNode,
   INITIAL_DRAG_COORDS,
   Moon,
-  NIGHT_SPRITES,
   NightMotion,
   ShootingStar,
   SkyPanCanvas,
@@ -53,18 +52,20 @@ import {
   Twinkle,
   WishMeteor,
 } from "@/components/nightSky/NightSkyPrimitives";
-import { NIGHT_GLASS_EDGE, NIGHT_GLASS_FILL, nightSkyStyles } from "@/components/nightSky/NightSkyStyles";
+import { nightSkyStyles } from "@/components/nightSky/NightSkyStyles";
+import { WhaleSkyBubble } from "@/components/nightSky/WhaleSkyBubble";
 import { useNightSkyState } from "@/components/nightSky/useNightSkyState";
 import { rgba, shiftColorTone } from "@/theme/hct";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { SCENE_FADE } from "@/theme/sceneMotion";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { playSfx, playStarScaleNote, risingRate } from "@/services/soundEffects";
 import { useSettings } from "@/store/useSettings";
+import { beginFarmHandoff, cancelFarmHandoff, finishFarmHandoff } from "@/utils/farmHandoff";
 import { successHaptic, tapHaptic, thumpHaptic } from "@/utils/haptics";
 import { glassModeToRenderQuality } from "@/utils/renderQuality";
 import {
   DEFAULT_NIGHT_CHRONICLE,
-  NIGHT_CONSTELLATIONS,
   TOTAL_STARS,
   writeStarDewBlessing,
   type MoonPhaseInfo,
@@ -97,7 +98,7 @@ export type BloodMoonPhase = "idle" | "entering" | "active" | "exiting";
 export interface NightSkyProps {
   onClose: () => void;
   /** 夜空最深处的那条小径 */
-  onEnterFarm?: () => void;
+  onEnterFarm?: (handoff: string) => void;
   /** 课表里的课程名：会去重轮播变成流星尾巴上的小标签 */
   courseNames?: string[];
   /** 今日真实课程节数：用于猫头鹰语境共情与夜空暖心提示 */
@@ -114,7 +115,6 @@ export function NightSky({
   const insets = useSafeAreaInsets();
   const { isDark, colorScheme } = usePrismTheme();
   const nightAccent = isDark ? colorScheme.primary : shiftColorTone(colorScheme.primary, 35);
-  const nightActionFill = (pressed: boolean) => pressed ? rgba(nightAccent, 0.24) : NIGHT_GLASS_FILL;
   const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const qualityMode = glassModeToRenderQuality(liquidGlassMode);
 
@@ -127,12 +127,13 @@ export function NightSky({
   const bloodMoonRealmMounted = bloodMoonPhase === "active" || bloodMoonPhase === "exiting";
   const allowRichDecor = !reduceMotion && qualityMode !== "smooth";
   const allowFullDecor = !reduceMotion && qualityMode === "beautiful";
-  const motionEnabled = awake && !reduceMotion && !farmHandoffActive && bloodMoonPhase === "idle";
+  const motionEnabled = awake && !reduceMotion && bloodMoonPhase === "idle";
   const bloodMoonMotionEnabled = awake && !reduceMotion && !farmHandoffActive;
 
   const sky = useNightSkyState({
     w, h, insetTop: insets.top, insetBottom: insets.bottom, qualityMode,
-    courseNames, todayCourseCount, motionEnabled, reduceMotion, allowRichDecor, allowFullDecor,
+    courseNames, todayCourseCount, motionEnabled: motionEnabled && !farmHandoffActive,
+    reduceMotion, allowRichDecor, allowFullDecor,
   });
 
   const {
@@ -146,15 +147,12 @@ export function NightSky({
   } = sky;
 
   const flightClock = useSharedValue(0);
-  const travel = useSharedValue(0);
   const fade = useSharedValue(0);
   const pureAnim = useSharedValue(0);
   const dragCoords = useSharedValue<number[]>(INITIAL_DRAG_COORDS);
   const dragActive = useSharedValue(0);
-  const whaleBubbleAnim = useSharedValue(0);
   const whaleTrackX = useSharedValue(w * 0.3);
   const whaleTrackY = useSharedValue(insets.top + (compact ? 186 : 204));
-  const whaleBubbleW = useSharedValue(220);
   const bloodMoonShakeX = useSharedValue(0);
   const bloodMoonShakeY = useSharedValue(0);
   const bloodMoonShock = useSharedValue(0);
@@ -167,10 +165,13 @@ export function NightSky({
   const bloodMoonTransitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bloodMoonHapticTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const constellationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const farmHandoffId = useRef<string | null>(null);
+  const farmBlessingWrite = useRef<Promise<void> | undefined>(undefined);
 
   const allowDragTrail = allowRichDecor && !done;
 
   useEffect(() => () => {
+    if (farmHandoffId.current !== null) cancelFarmHandoff(farmHandoffId.current);
     if (constellationTimer.current) clearTimeout(constellationTimer.current);
     if (bloodMoonTransitionTimer.current) clearTimeout(bloodMoonTransitionTimer.current);
     if (bloodMoonHapticTimer.current) clearTimeout(bloodMoonHapticTimer.current);
@@ -202,7 +203,6 @@ export function NightSky({
         : "arriving";
 
   const landOwl = useCallback(() => setOwlLanded(true), [setOwlLanded]);
-  const travelStyle = useAnimatedStyle(() => ({ opacity: travel.value }));
 
   useEffect(() => {
     if (!done || owlLanded || reduceMotion || isClosing()) return;
@@ -225,19 +225,12 @@ export function NightSky({
     return () => cancelAnimation(pureAnim);
   }, [pureAnim, pureMode, reduceMotion]);
 
+  const dismissWhaleBubble = sky.dismissWhaleBubble;
   useEffect(() => {
-    if (!sky.whaleBubble) {
-      whaleBubbleAnim.value = 0;
-      return;
+    if (pureMode) {
+      dismissWhaleBubble();
     }
-    if (reduceMotion) {
-      whaleBubbleAnim.value = 1;
-      return;
-    }
-    whaleBubbleAnim.value = 0;
-    whaleBubbleAnim.value = withSpring(1, { damping: 13, stiffness: 185 });
-    return () => cancelAnimation(whaleBubbleAnim);
-  }, [reduceMotion, sky.whaleBubble, whaleBubbleAnim]);
+  }, [dismissWhaleBubble, pureMode]);
 
   useEffect(() => {
     if (done || !allowRichDecor) {
@@ -248,11 +241,9 @@ export function NightSky({
 
   useEffect(() => () => {
     cancelAnimation(flightClock);
-    cancelAnimation(travel);
     cancelAnimation(pureAnim);
     cancelAnimation(dragActive);
     cancelAnimation(dragCoords);
-    cancelAnimation(whaleBubbleAnim);
     cancelAnimation(bloodMoonShakeX);
     cancelAnimation(bloodMoonShakeY);
     cancelAnimation(bloodMoonShock);
@@ -260,14 +251,14 @@ export function NightSky({
     cancelAnimation(bloodMoonVeil);
   }, [
     bloodMoonShakeX, bloodMoonShakeY, bloodMoonShock, bloodMoonSweep, bloodMoonVeil,
-    dragActive, dragCoords, flightClock, pureAnim, travel, whaleBubbleAnim,
+    dragActive, dragCoords, flightClock, pureAnim,
   ]);
 
   const fadeStyle = useAnimatedStyle(() => ({ opacity: fade.value }));
   const sceneStyle = useAnimatedStyle(() => ({
     transform: [
-      { scale: reduceMotion ? 1 : 1.045 - fade.value * 0.045 + travel.value * 0.06 },
-      { translateX: (reduceMotion ? 0 : -travel.value * 14) + bloodMoonShakeX.value },
+      { scale: reduceMotion ? 1 : 1.045 - fade.value * 0.045 },
+      { translateX: bloodMoonShakeX.value },
       { translateY: bloodMoonShakeY.value },
     ],
   }));
@@ -288,28 +279,10 @@ export function NightSky({
     ],
   }));
   const bloodVeilStyle = useAnimatedStyle(() => ({ opacity: bloodMoonVeil.value }));
-  const whaleBubbleStyle = useAnimatedStyle(() => {
-    const bw = whaleBubbleW.value;
-    const maxLeft = Math.max(14, w - bw - 14);
-    const left = Math.max(14, Math.min(maxLeft, whaleTrackX.value - bw / 2));
-    const edgeFade =
-      whaleTrackX.value < -24 || whaleTrackX.value > w + 24 ? 0.25 : 1;
+  const mistStyle = useAnimatedStyle(() => {
+    const enterOpacity = Math.max(0, (fade.value - 0.2) / 0.8);
     return {
-      opacity: whaleBubbleAnim.value * edgeFade,
-      transform: [
-        { translateX: left },
-        { translateY: whaleTrackY.value + 2 + (1 - whaleBubbleAnim.value) * -6 },
-        { scale: 0.9 + whaleBubbleAnim.value * 0.1 },
-      ],
-    };
-  });
-  const whaleTailStyle = useAnimatedStyle(() => {
-    const bw = whaleBubbleW.value;
-    const maxLeft = Math.max(14, w - bw - 14);
-    const left = Math.max(14, Math.min(maxLeft, whaleTrackX.value - bw / 2));
-    const relTail = Math.max(22, Math.min(bw - 22, whaleTrackX.value - left)) - 10;
-    return {
-      transform: [{ translateX: relTail }],
+      opacity: enterOpacity * (1 - pureAnim.value),
     };
   });
   const panelStyle = useAnimatedStyle(() => {
@@ -338,7 +311,7 @@ export function NightSky({
     cancelAnimation(flightClock);
     fade.value = withTiming(
       0,
-      { duration: reduceMotion ? 150 : 420, easing: Easing.inOut(Easing.cubic) },
+      reduceMotion ? { ...SCENE_FADE, duration: 150 } : SCENE_FADE,
       (finished) => { if (finished) runOnJS(onClose)(); },
     );
   }, [fade, flightClock, markClosing, onClose, reduceMotion]);
@@ -362,7 +335,19 @@ export function NightSky({
     }
   }, [owlStage, resetMoonTaps, showOwlHint, showSkyBanner]);
 
-  useEffect(() => {
+  useFocusEffect(useCallback(() => {
+    // If the farm is dismissed before it paints, the sky is still the visible surface.
+    const id = farmHandoffId.current;
+    if (id === null) return;
+    fade.value = withTiming(
+      0,
+      reduceMotion ? { duration: 0 } : SCENE_FADE,
+      (finished) => { if (finished) runOnJS(finishFarmHandoff)(id); },
+    );
+    return () => cancelAnimation(fade);
+  }, [fade, reduceMotion]));
+
+  useFocusEffect(useCallback(() => {
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (bloodMoonPhaseRef.current === "entering" || bloodMoonPhaseRef.current === "exiting") return true;
       if (bloodMoonPhaseRef.current === "active") {
@@ -377,34 +362,32 @@ export function NightSky({
       return true;
     });
     return () => subscription.remove();
-  }, [atlasOpen, close, handleRequestExitBloodMoon, pureMode, setAtlasOpen, setPureMode, setWishOpen, wishOpen]);
+  }, [atlasOpen, close, handleRequestExitBloodMoon, pureMode, setAtlasOpen, setPureMode, setWishOpen, wishOpen]));
 
-  const openFarm = useCallback(() => {
-    if (!onEnterFarm) { onClose(); return; }
-    setFarmHandoffActive(true);
-    onEnterFarm();
-    fade.value = withDelay(600, withTiming(0, { duration: 0 }, (finished) => {
-      if (finished) runOnJS(onClose)();
-    }));
-  }, [fade, onClose, onEnterFarm]);
+  useEffect(() => {
+    if (!farmHandoffActive || !onEnterFarm || farmHandoffId.current !== null) return;
+    // Keep the sky moving underneath while the farm prepares its first frame.
+    const frame = requestAnimationFrame(() => {
+      const id = beginFarmHandoff(onClose, farmBlessingWrite.current);
+      farmHandoffId.current = id;
+      onEnterFarm(id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [farmHandoffActive, onClose, onEnterFarm]);
 
   const enterFarm = useCallback(() => {
+    if (!onEnterFarm) { close(); return; }
     if (!markClosing()) return;
     setOwlHint("");
     setFollowingOwl(true);
-    if (done) void writeStarDewBlessing(activeConstellation);
+    if (done) farmBlessingWrite.current = writeStarDewBlessing(activeConstellation);
     markOwlPathUnlocked();
-    flightClock.value = 0;
     if (!reduceMotion) {
+      flightClock.value = 0;
       flightClock.value = withTiming(DEPARTURE_MS, { duration: DEPARTURE_MS, easing: Easing.linear });
     }
-    travel.value = withDelay(
-      reduceMotion ? 0 : DEPARTURE_MS - 190,
-      withTiming(1, { duration: reduceMotion ? 150 : 430, easing: Easing.inOut(Easing.cubic) }, (finished) => {
-        if (finished) runOnJS(openFarm)();
-      }),
-    );
-  }, [activeConstellation, done, flightClock, markClosing, markOwlPathUnlocked, openFarm, reduceMotion, setFollowingOwl, setOwlHint, travel]);
+    setFarmHandoffActive(true);
+  }, [activeConstellation, close, done, flightClock, markClosing, markOwlPathUnlocked, onEnterFarm, reduceMotion, setFollowingOwl, setOwlHint]);
 
   const handleMoonInspect = useCallback((info: MoonPhaseInfo) => {
     if (isClosing()) return;
@@ -444,10 +427,10 @@ export function NightSky({
         bloodMoonVeil.value = withSequence(
           withTiming(0.48, { duration: 160 }), withTiming(0.14, { duration: 180 }),
           withTiming(0.76, { duration: 170 }), withTiming(0.32, { duration: 220 }),
-          withTiming(0.96, { duration: 680, easing: Easing.inOut(Easing.cubic) }),
+          withTiming(0.52, { duration: 680, easing: Easing.inOut(Easing.cubic) }),
         );
       } else {
-        bloodMoonVeil.value = 0.85;
+        bloodMoonVeil.value = 0.32;
       }
 
       if (bloodMoonTransitionTimer.current) clearTimeout(bloodMoonTransitionTimer.current);
@@ -460,7 +443,7 @@ export function NightSky({
         bloodMoonShakeY.value = 0;
         bloodMoonShock.value = 0;
         bloodMoonSweep.value = 0;
-        bloodMoonVeil.value = 0;
+        bloodMoonVeil.value = withTiming(0, { duration: 220, easing: Easing.out(Easing.cubic) });
       }, transitionMs);
       return;
     }
@@ -498,8 +481,12 @@ export function NightSky({
           style={nightSkyStyles.fill}
         />
 
-        {!bloodMoonRealmMounted ? (
-          <Animated.View style={[nightSkyStyles.fill, skyShakeStyle]}>
+          <Animated.View
+            pointerEvents={bloodMoon || farmHandoffActive ? "none" : "auto"}
+            accessibilityElementsHidden={bloodMoon || farmHandoffActive}
+            importantForAccessibility={bloodMoon || farmHandoffActive ? "no-hide-descendants" : "auto"}
+            style={[nightSkyStyles.fill, skyShakeStyle]}
+          >
             <Animated.Image
               pointerEvents="none"
               source={require("../../assets/images/night-forest-v2.webp")}
@@ -577,12 +564,12 @@ export function NightSky({
                 {!done && sky.pickedTrailPoints.length > 1 ? (
                   <Path
                     d={sky.pickedTrailPoints.map((s, i) => `${i ? "L" : "M"}${s.x * w} ${sky.starY(s.y)}`).join(" ")}
-                    stroke="rgba(186,211,255,0.36)" strokeWidth="1.1" strokeDasharray="3 6" fill="none"
+                    stroke="rgba(226, 232, 240, 0.34)" strokeWidth="1.1" strokeDasharray="3 6" fill="none"
                   />
                 ) : null}
                 {!done
                   ? sky.pickedTrailPoints.map((s, idx) => (
-                      <Circle key={`trail-${idx}`} cx={s.x * w} cy={sky.starY(s.y)} r="2.6" fill="#FDE9B2" />
+                      <Circle key={`trail-${idx}`} cx={s.x * w} cy={sky.starY(s.y)} r="2.6" fill="#FFF3D1" />
                     ))
                   : null}
               </Svg>
@@ -612,9 +599,17 @@ export function NightSky({
             ) : null}
             {sky.showWhaleCameo ? (
               <WhaleSkyCameo
-                visible={sky.showWhaleCameo} w={w} top={insets.top + (compact ? 94 : 110)}
-                motion={motionEnabled} onTap={sky.handleWhaleTap}
-                trackX={whaleTrackX} trackY={whaleTrackY}
+                visible={sky.showWhaleCameo}
+                w={w}
+                top={insets.top + (compact ? 94 : 110)}
+                motion={motionEnabled}
+                paused={sky.whaleBubbleVisible && !pureMode}
+                mood={sky.whaleBubble?.mood}
+                tapCount={sky.whaleBubble?.tapCount ?? 0}
+                moonAvoidLeft={w - sky.moonRight - sky.moonSize - 16}
+                onTap={sky.handleWhaleTap}
+                trackX={whaleTrackX}
+                trackY={whaleTrackY}
               />
             ) : null}
 
@@ -631,81 +626,81 @@ export function NightSky({
                   nightSkyStyles.moonCard,
                   {
                     top: sky.moonTop + 8,
-                    right: sky.moonRight + sky.moonSize + 10,
-                    maxWidth: Math.max(140, w - sky.moonRight - sky.moonSize - 34),
-                    borderColor: "rgba(233,210,178,0.34)",
+                    right: sky.moonRight + sky.moonSize + 12,
+                    maxWidth: Math.max(140, w - sky.moonRight - sky.moonSize - 36),
                   },
                 ]}
               >
-                <Text style={[nightSkyStyles.moonCardTitle, { color: "#FDE68A" }]}>
-                  {`${sky.moonCard.name} · 月龄 ${sky.moonCard.ageDays} 天 · 光度 ${Math.round(sky.moonCard.illumination * 100)}%`}
+                <Text style={nightSkyStyles.moonCardTitle}>
+                  {sky.moonCard.name}
                 </Text>
-                <Text style={nightSkyStyles.moonCardNote}>{`「${sky.moonCard.note}」`}</Text>
+                <Text style={nightSkyStyles.moonCardNote}>{sky.moonCard.note}</Text>
               </View>
             ) : null}
 
-            <View style={[nightSkyStyles.headerWrap, { top: insets.top + 24, maxWidth: sky.headerMaxWidth }]}>
+            <View style={[nightSkyStyles.headerWrap, { top: insets.top + 14, maxWidth: sky.headerMaxWidth }]}>
               <View style={nightSkyStyles.headerRow}>
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={pureMode ? "退出纯净观星模式" : "切换纯净观星模式"}
+                  accessibilityLabel="返回课表"
                   disabled={closing}
                   hitSlop={8}
-                  onPress={sky.handleTogglePureMode}
-                  style={({ pressed }) => ({ opacity: pressed ? 0.68 : pureMode ? 0.56 : 1 })}
+                  onPress={() => {
+                    tapHaptic();
+                    close();
+                  }}
+                  style={({ pressed }) => [
+                    nightSkyStyles.topIconBtn,
+                    { backgroundColor: pressed ? rgba(nightAccent, 0.24) : "rgba(12, 20, 40, 0.32)" },
+                  ]}
                 >
-                  <Text style={nightSkyStyles.nocturneText}>NOCTURNE</Text>
+                  <Ionicons name="chevron-back" size={18} color="rgba(226, 232, 240, 0.88)" />
                 </Pressable>
                 {!pureMode ? (
                   <>
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel="打开星愿胶囊，写下或召唤许愿流星"
+                      accessibilityLabel="写给今夜的心愿"
                       disabled={closing}
                       hitSlop={8}
                       onPress={sky.openWishComposer}
                       style={({ pressed }) => [
-                        nightSkyStyles.wishChip,
-                        { backgroundColor: nightActionFill(pressed) },
+                        nightSkyStyles.topIconBtn,
+                        { backgroundColor: pressed ? rgba(nightAccent, 0.24) : "rgba(12, 20, 40, 0.32)" },
                       ]}
                     >
-                      <Text style={[nightSkyStyles.wishChipText, { color: nightAccent }]}>✦ 许愿</Text>
+                      <Ionicons name="sparkles-outline" size={16} color={nightAccent} />
                     </Pressable>
-                    {celestial.badge ? (
-                      <View pointerEvents="none" style={nightSkyStyles.celestialBadge}>
-                        <Text style={nightSkyStyles.celestialBadgeText}>{celestial.badge}</Text>
-                      </View>
+                    {chronicle ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`打开星图录，已点亮 ${sky.unlockedCount} 个星座`}
+                        disabled={closing}
+                        hitSlop={8}
+                        onPress={sky.handleOpenAtlas}
+                        style={({ pressed }) => [
+                          nightSkyStyles.topIconBtn,
+                          { backgroundColor: pressed ? rgba(nightAccent, 0.24) : "rgba(12, 20, 40, 0.32)" },
+                        ]}
+                      >
+                        <Ionicons name="planet-outline" size={16} color="rgba(226, 232, 240, 0.86)" />
+                      </Pressable>
                     ) : null}
                   </>
                 ) : null}
               </View>
 
-              {!pureMode ? (
-                <View style={nightSkyStyles.chronicleRow}>
-                  <Text style={nightSkyStyles.chronicleText}>
-                    {chronicle ? `第 ${chronicle.visits} 次夜航 ·` : "夜航星图加载中…"}
-                  </Text>
-                  {chronicle ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`打开星图录，已点亮 ${sky.unlockedCount} 个星座`}
-                      disabled={closing}
-                      hitSlop={8}
-                      onPress={sky.handleOpenAtlas}
-                      style={({ pressed }) => [
-                        nightSkyStyles.atlasChip,
-                        { backgroundColor: nightActionFill(pressed) },
-                      ]}
-                    >
-                      <Text style={[nightSkyStyles.atlasChipText, { color: nightAccent }]}>
-                        {`星图 ${sky.unlockedCount}/${NIGHT_CONSTELLATIONS.length}`}
-                      </Text>
-                    </Pressable>
-                  ) : null}
-                </View>
+              {!pureMode && celestial.badge ? (
+                <Text pointerEvents="none" style={nightSkyStyles.celestialQuietText}>
+                  {celestial.badge}
+                </Text>
               ) : null}
 
-              {sky.wishText ? <Text style={nightSkyStyles.wishStatusText}>{sky.wishText}</Text> : null}
+              {sky.wishText ? (
+                <Text pointerEvents="none" style={nightSkyStyles.wishStatusText}>
+                  {sky.wishText.replace(/^✦\s*/, "")}
+                </Text>
+              ) : null}
             </View>
 
             {sky.skyBanner ? (
@@ -716,46 +711,19 @@ export function NightSky({
               </View>
             ) : null}
 
-            {sky.whaleBubble ? (
-              <Animated.View
-                pointerEvents="none"
-                style={[
-                  nightSkyStyles.whaleBubbleWrap,
-                  whaleBubbleStyle,
-                ]}
-              >
-                <Animated.View style={[nightSkyStyles.whaleBubblePointer, whaleTailStyle]}>
-                  <Svg width={20} height={11} viewBox="0 0 20 11">
-                    <Path
-                      d="M1 11 C5 11, 8 3, 10 1.5 C12 3, 15 11, 19 11 Z"
-                      fill="rgba(16, 30, 62, 0.88)"
-                    />
-                    <Path
-                      d="M1.5 10.5 C5.5 10.5, 8 3.2, 10 1.5 C12 3.2, 14.5 10.5, 18.5 10.5"
-                      fill="none"
-                      stroke="rgba(186, 230, 253, 0.42)"
-                      strokeWidth={1.1}
-                      strokeLinecap="round"
-                    />
-                  </Svg>
-                </Animated.View>
-                <View
-                  onLayout={(e) => {
-                    whaleBubbleW.value = e.nativeEvent.layout.width;
-                  }}
-                  style={[nightSkyStyles.whaleBubbleOuter, { maxWidth: Math.min(256, w - 36) }]}
-                >
-                  <LinearGradient
-                    colors={[rgba(nightAccent, 0.22), "rgba(15, 29, 60, 0.86)", "rgba(11, 21, 46, 0.90)"]}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 1, y: 1 }}
-                    style={nightSkyStyles.whaleBubbleGradient}
-                  >
-                    <Text style={nightSkyStyles.whaleBubbleText}>{sky.whaleBubble}</Text>
-                  </LinearGradient>
-                </View>
-              </Animated.View>
-            ) : null}
+            <WhaleSkyBubble
+              bubble={sky.whaleBubble}
+              visible={sky.whaleBubbleVisible && !pureMode}
+              w={w}
+              insetTop={insets.top}
+              moonRight={sky.moonRight}
+              moonSize={sky.moonSize}
+              reduceMotion={Boolean(reduceMotion)}
+              trackX={whaleTrackX}
+              trackY={whaleTrackY}
+              onDismiss={sky.dismissWhaleBubble}
+              onExitComplete={sky.clearWhaleBubbleAfterExit}
+            />
 
             {done ? (
               <>
@@ -807,175 +775,162 @@ export function NightSky({
             ) : null}
 
             {pureMode ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="展开底部星笺面板"
-                disabled={closing}
-                hitSlop={10}
-                onPress={sky.handleExitPureMode}
-                style={({ pressed }) => [
-                  nightSkyStyles.pureRestorePill,
-                  {
-                    bottom: insets.bottom + (compact ? 14 : 22),
-                    backgroundColor: nightActionFill(pressed),
-                  },
+              <View
+                pointerEvents="box-none"
+                style={[
+                  nightSkyStyles.pureRestoreWrap,
+                  { bottom: insets.bottom + (compact ? 14 : 22) },
                 ]}
               >
-                <Text style={nightSkyStyles.pureRestoreText}>展开星笺 ✦</Text>
-              </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="展开底部星笺"
+                  disabled={closing}
+                  hitSlop={10}
+                  onPress={sky.handleExitPureMode}
+                  style={({ pressed }) => [
+                    nightSkyStyles.pureRestorePill,
+                    {
+                      backgroundColor: pressed
+                        ? rgba(nightAccent, 0.22)
+                        : "rgba(10, 16, 34, 0.45)",
+                    },
+                  ]}
+                >
+                  <Text style={nightSkyStyles.pureRestoreText}>轻展星笺</Text>
+                </Pressable>
+              </View>
             ) : null}
+
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                nightSkyStyles.bottomMistWrap,
+                { height: Math.max(250, stablePanelHeight + insets.bottom + 72) },
+                mistStyle,
+              ]}
+            >
+              <LinearGradient
+                colors={["transparent", "rgba(4, 8, 22, 0.48)", "rgba(3, 6, 16, 0.86)"]}
+                locations={[0, 0.45, 1]}
+                style={nightSkyStyles.fill}
+              />
+            </Animated.View>
 
             <Animated.View
               pointerEvents={pureMode ? "none" : "auto"}
               onLayout={sky.handlePanelLayout}
               style={[
                 nightSkyStyles.panelWrap,
-                { left: w < 380 ? 14 : 22, right: w < 380 ? 14 : 22, bottom: insets.bottom + (compact ? 12 : 22) },
+                {
+                  left: w < 380 ? 18 : 26,
+                  right: w < 380 ? 18 : 26,
+                  bottom: insets.bottom + (compact ? 12 : 20),
+                },
                 panelStyle,
               ]}
             >
-              <View
-                style={[
-                  nightSkyStyles.panelCard,
-                  { paddingHorizontal: compact ? 15 : 19, paddingVertical: compact ? 12 : 15 },
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`当前星象${activeConstellation.name}，轻点打开星图录`}
+                disabled={closing}
+                hitSlop={8}
+                onPress={sky.handleOpenAtlas}
+                style={({ pressed }) => [
+                  nightSkyStyles.constellationLead,
+                  { opacity: pressed ? 0.65 : 1 },
                 ]}
               >
-                <Image
-                  pointerEvents="none"
-                  source={require("../../assets/images/night-letter-bg.webp")}
-                  resizeMode="cover"
-                  fadeDuration={0}
-                  style={nightSkyStyles.panelBgImage}
-                />
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={[rgba(nightAccent, 0.08), NIGHT_GLASS_FILL]}
-                  style={nightSkyStyles.fill}
-                />
-
-                <View className="flex-row items-center justify-between">
-                  <View style={nightSkyStyles.letterHeaderLeft}>
-                    <Text style={nightSkyStyles.letterTitle}>STARRY LETTER</Text>
-                    <Text style={nightSkyStyles.letterConstellation}>· {activeConstellation.name}</Text>
+                <Text numberOfLines={1} style={nightSkyStyles.constellationLeadName}>
+                  {activeConstellation.name}
+                </Text>
+                {done ? (
+                  <View style={nightSkyStyles.constellationDoneLine} />
+                ) : (
+                  <View style={nightSkyStyles.constellationDotsRow}>
+                    {Array.from({ length: TOTAL_STARS }).map((_, i) => (
+                      <View
+                        key={i}
+                        style={[
+                          nightSkyStyles.constellationDot,
+                          picked[i]
+                            ? nightSkyStyles.constellationDotLit
+                            : nightSkyStyles.constellationDotDim,
+                        ]}
+                      />
+                    ))}
                   </View>
-                  <View className="flex-row items-center" style={{ gap: 6 }}>
-                    <View className="flex-row items-center" style={{ gap: 5 }}>
-                      {Array.from({ length: TOTAL_STARS }).map((_, i) => (
-                        <AtlasSprite
-                          key={i} source={NIGHT_SPRITES} columns={3} rows={2}
-                          column={picked[i] ? 0 : 1} row={0} width={14}
-                        />
-                      ))}
-                    </View>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="收起星笺进入纯净观星模式"
-                      disabled={closing}
-                      hitSlop={8}
-                      onPress={sky.handleEnterPureMode}
-                      style={({ pressed }) => [
-                        nightSkyStyles.pureCollapseBtn,
-                        { backgroundColor: pressed ? "rgba(186,211,255,0.22)" : "rgba(186,211,255,0.08)" },
-                      ]}
-                    >
-                      <Text style={nightSkyStyles.pureCollapseIcon}>⌄</Text>
-                    </Pressable>
-                  </View>
-                </View>
+                )}
+              </Pressable>
 
-                <Suspense fallback={null}>
-                  <NightSkyMessage closing={closing} />
-                </Suspense>
-
-                <View style={nightSkyStyles.achievementRow}>
-                  {done ? (
+              <Suspense fallback={null}>
+                <NightSkyMessage
+                  closing={closing}
+                  extraActions={
                     <>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="查看夜航星图录"
-                        disabled={closing}
-                        onPress={sky.handleOpenAtlas}
-                        hitSlop={6}
-                        style={({ pressed }) => [
-                          nightSkyStyles.achievementBadge,
-                          { backgroundColor: pressed ? "rgba(252,211,77,0.22)" : "rgba(252,211,77,0.12)" },
-                        ]}
-                      >
-                        <Text numberOfLines={1} style={nightSkyStyles.achievementBadgeText}>
-                          {`✦ ${activeConstellation.name} · ${activeConstellation.subtitle} (${sky.unlockedCount}/${NIGHT_CONSTELLATIONS.length})`}
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel="切换下一组星象重新拾星"
-                        disabled={closing}
-                        onPress={sky.handleNextConstellation}
-                        hitSlop={6}
-                        style={({ pressed }) => [
-                          nightSkyStyles.redrawBtn,
-                          { backgroundColor: pressed ? "rgba(186,211,255,0.2)" : "rgba(186,211,255,0.1)" },
-                        ]}
-                      >
-                        <Text style={nightSkyStyles.redrawText}>再绘星图 ↻</Text>
-                      </Pressable>
-                    </>
-                  ) : (
-                    <Text numberOfLines={1} style={nightSkyStyles.constellationHint}>
-                      {`今夜星象 · ${activeConstellation.name}（${activeConstellation.subtitle}）`}
-                    </Text>
-                  )}
-                </View>
+                      {done ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="切换下一组星象重新拾星"
+                          disabled={closing}
+                          hitSlop={8}
+                          onPress={sky.handleNextConstellation}
+                          style={({ pressed }) => [
+                            nightSkyStyles.iconActionBtn,
+                            pressed ? nightSkyStyles.iconActionBtnPressed : null,
+                          ]}
+                        >
+                          <Ionicons
+                            name="refresh-outline"
+                            size={16}
+                            color="rgba(226, 232, 240, 0.68)"
+                          />
+                        </Pressable>
+                      ) : null}
 
-                <View className="flex-row items-center justify-between" style={{ marginTop: 10, gap: 8 }}>
-                  <Text numberOfLines={2} style={nightSkyStyles.footerHint}>
-                    {done
-                      ? owlStage === "perched"
-                        ? `${activeConstellation.motto} 轻点星点可弹音阶，戳猫头鹰聊聊`
-                        : owlStage === "leaving"
-                          ? "跟着猫头鹰，沿着夜色去doordoor农场"
-                          : "星光点亮了枝头 · 有个小家伙正在飞来"
-                      : lit === 0
-                        ? sky.scheduleMoodNote
-                          ? `${sky.scheduleMoodNote} · 轻点或划连拾星`
-                          : "轻点或滑动连结星光 · 长按夜空可许愿"
-                        : `拾起散落的星 · ${lit} / ${TOTAL_STARS}`}
-                  </Text>
-                  <View style={nightSkyStyles.footerActions}>
-                    {done && chronicle?.owlPathUnlocked && onEnterFarm ? (
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel="沿夜色小径前往doordoor农场"
+                        accessibilityLabel="收起星笺进入纯净观星模式"
                         disabled={closing}
-                        onPress={() => {
-                          thumpHaptic();
-                          playSfx("owl_hoot", { volume: 0.74, ignoreCooldown: true });
-                          enterFarm();
-                        }}
+                        hitSlop={8}
+                        onPress={sky.handleEnterPureMode}
                         style={({ pressed }) => [
-                          nightSkyStyles.goFarmBtn,
-                          { backgroundColor: pressed ? "rgba(253,230,138,0.24)" : "rgba(253,230,138,0.14)" },
+                          nightSkyStyles.iconActionBtn,
+                          pressed ? nightSkyStyles.iconActionBtnPressed : null,
                         ]}
                       >
-                        <Text style={nightSkyStyles.goFarmText}>去doordoor农场 →</Text>
+                        <Ionicons
+                          name="eye-off-outline"
+                          size={16}
+                          color="rgba(226, 232, 240, 0.56)"
+                        />
                       </Pressable>
-                    ) : null}
-                    <Pressable
-                      accessibilityRole="button"
-                      disabled={closing}
-                      onPress={() => {
-                        tapHaptic();
-                        close();
-                      }}
-                      style={({ pressed }) => [nightSkyStyles.closeBtn, { backgroundColor: nightActionFill(pressed), borderColor: NIGHT_GLASS_EDGE }]}
-                    >
-                      <Text style={nightSkyStyles.closeBtnText}>回到现实</Text>
-                    </Pressable>
-                  </View>
-                </View>
-              </View>
+
+                      {done && chronicle?.owlPathUnlocked && onEnterFarm ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="沿夜色小径前往农场"
+                          disabled={closing}
+                          hitSlop={8}
+                          onPress={() => {
+                            thumpHaptic();
+                            playSfx("owl_hoot", { volume: 0.74, ignoreCooldown: true });
+                            enterFarm();
+                          }}
+                          style={({ pressed }) => [
+                            nightSkyStyles.goFarmTextBtn,
+                            { opacity: pressed ? 0.6 : 1 },
+                          ]}
+                        >
+                          <Text style={nightSkyStyles.goFarmText}>前往农场 ›</Text>
+                        </Pressable>
+                      ) : null}
+                    </>
+                  }
+                />
+              </Suspense>
             </Animated.View>
           </Animated.View>
-        ) : null}
 
         {/* 血月降临 1.5s 转场演出层 */}
         {bloodMoonPhase === "entering" ? (
@@ -1012,11 +967,13 @@ export function NightSky({
                 <Circle cx="50" cy="50" r="50" fill="url(#eclipseSweep)" />
               </Svg>
             </Animated.View>
-            <Animated.View
-              pointerEvents="none"
-              style={[nightSkyStyles.fill, { backgroundColor: "#140206" }, bloodVeilStyle]}
-            />
           </View>
+        ) : null}
+        {bloodMoon ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[nightSkyStyles.fill, { backgroundColor: "#140206", zIndex: 26 }, bloodVeilStyle]}
+          />
         ) : null}
 
         {/* 独立恐怖血月界面（懒加载，未激活时零挂载、零解码血月 WebP 贴图） */}
@@ -1031,8 +988,6 @@ export function NightSky({
             />
           </Suspense>
         ) : null}
-
-        <Animated.View pointerEvents="none" style={[nightSkyStyles.travelVeil, travelStyle]} />
 
         {atlasOpen ? (
           <Suspense fallback={null}>

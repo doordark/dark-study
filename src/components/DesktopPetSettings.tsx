@@ -1,12 +1,29 @@
-import { generatePrismColorScheme, rgba } from "@/theme/hct";
-import { usePrismTheme } from "@/theme/PrismThemeProvider";
-import { PrismButton, PrismCard, PrismChip, PrismListGroup, PrismRow, PrismSwitch, usePrismNestedFill } from "@/components/prism";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppState, Platform, Pressable, Text, View } from "react-native";
+import {
+  AppState,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useReducedMotion } from "react-native-reanimated";
-import { PetAnimation, type PetAnimationKind } from "@/components/PetAnimation";
+
+import {
+  PetAnimation,
+  getPetMotionDurationMs,
+  type PetAnimationKind,
+} from "@/components/PetAnimation";
+import {
+  PrismButton,
+  PrismChip,
+  PrismListGroup,
+  PrismRow,
+  PrismSegmentedControl,
+  PrismSwitch,
+} from "@/components/prism";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { buildDesktopPetPayload } from "@/hooks/useDesktopPetSync";
 import {
@@ -25,27 +42,29 @@ import {
   type DesktopPanelTheme,
   type DesktopTapAction,
 } from "@/store/useDesktopPet";
-import { useActiveSchedule } from "@/store/useStore";
-import { useWhaleMemory } from "@/store/useWhaleMemory";
-import { useWhalePersona } from "@/store/useWhalePersona";
 import { useWhalePet } from "@/store/useWhalePet";
+import { generatePrismColorScheme, rgba } from "@/theme/hct";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
 import { tapHaptic } from "@/utils/haptics";
-import { findUpcomingCourse } from "@/utils/whaleBehavior";
-import { describeWhaleEmotion } from "@/utils/whaleEmotion";
 
 const SCALE_OPTIONS = [
-  { label: "小巧", hint: "85%", value: 0.85 },
-  { label: "标准", hint: "100%", value: 1.0 },
-  { label: "偏大", hint: "120%", value: 1.2 },
+  { key: 0.85, label: "小巧" },
+  { key: 1.0, label: "标准" },
+  { key: 1.2, label: "偏大" },
 ] as const;
 
 const OPACITY_OPTIONS = [
-  { label: "轻透", hint: "65%", value: 0.65 },
-  { label: "柔和", hint: "82%", value: 0.82 },
-  { label: "清晰", hint: "100%", value: 1.0 },
+  { key: 0.65, label: "轻透" },
+  { key: 0.82, label: "柔和" },
+  { key: 1.0, label: "清晰" },
 ] as const;
 
-const PANEL_THEME_OPTIONS: readonly { key: DesktopPanelTheme; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
+const PANEL_THEME_OPTIONS: readonly {
+  key: DesktopPanelTheme;
+  label: string;
+  icon: keyof typeof Ionicons.glyphMap;
+}[] = [
   { key: "auto", label: "跟随系统", icon: "contrast-outline" },
   { key: "dark", label: "深海玻璃", icon: "moon-outline" },
   { key: "light", label: "冰晶浅色", icon: "sunny-outline" },
@@ -54,43 +73,36 @@ const PANEL_THEME_OPTIONS: readonly { key: DesktopPanelTheme; label: string; ico
 const TAP_ACTION_OPTIONS: readonly {
   key: DesktopTapAction;
   label: string;
-  desc: string;
   icon: keyof typeof Ionicons.glyphMap;
 }[] = [
-  {
-    key: "interact",
-    label: "摸头 / 戳戳互动",
-    desc: "单击摸头或戳肚，双击 / 长按开互动卡片",
-    icon: "heart-outline",
-  },
-  {
-    key: "panel",
-    label: "单击直开互动卡片",
-    desc: "单手轻点立刻展开玻璃菜单，适合频繁喂饭查课表",
-    icon: "sparkles-outline",
-  },
+  { key: "interact", label: "摸头互动", icon: "heart-outline" },
+  { key: "panel", label: "直开面板", icon: "sparkles-outline" },
 ];
 
-function oemKeepAliveTip(manufacturer: string): string {
-  const m = manufacturer.toLowerCase();
-  if (/xiaomi|redmi|poco/.test(m)) {
-    return "检测到小米 / HyperOS：建议在应用详情开启「自启动」、省电策略设为「无限制」，并在多任务界面下拉锁定 Dark Study。";
-  }
-  if (/oppo|oneplus|realme/.test(m)) {
-    return "检测到 OPPO / ColorOS：建议开启「允许后台运行 / 自启动」，并在最近任务卡片右上角点击锁定应用。";
-  }
-  if (/vivo|iqoo/.test(m)) {
-    return "检测到 vivo / OriginOS：建议在电池设置中允许「后台高耗电」，并在多任务界面下拉锁定应用。";
-  }
-  if (/huawei|honor/.test(m)) {
-    return "检测到华为 / 荣耀：建议在「应用启动管理」中关闭自动管理，手动勾选允许后台活动。";
-  }
-  return "为避免系统清理后台桌宠，建议允许忽略电池优化，并在多任务界面锁定 Dark Study。";
+function IconBadge({ icon }: { icon: keyof typeof Ionicons.glyphMap }) {
+  const { colorScheme, isDark } = usePrismTheme();
+  return (
+    <View
+      style={[
+        styles.iconBadge,
+        { backgroundColor: rgba(colorScheme.primary, isDark ? 0.2 : 0.12) },
+      ]}
+    >
+      <Ionicons name={icon} size={18} color={colorScheme.primary} />
+    </View>
+  );
 }
 
 export function DesktopPetSettings() {
-  const { colorScheme, isDark: systemDark, primaryColor, effectiveColorStyle } = usePrismTheme();
-  const blockFill = usePrismNestedFill("block");
+  const {
+    colorScheme,
+    isDark: systemDark,
+    primaryColor,
+    effectiveColorStyle,
+  } = usePrismTheme();
+  const labelSize = useScaledFont(13);
+  const hintSize = useScaledFont(11.5);
+  const statusSize = useScaledFont(12);
 
   const running = useDesktopPet((s) => s.running);
   const visible = useDesktopPet((s) => s.visible);
@@ -98,7 +110,6 @@ export function DesktopPetSettings() {
   const ghostMode = useDesktopPet((s) => s.ghostMode);
   const edgeRest = useDesktopPet((s) => s.edgeRest);
   const batteryIgnored = useDesktopPet((s) => s.batteryIgnored);
-  const manufacturer = useDesktopPet((s) => s.manufacturer);
   const autoFollow = useDesktopPet((s) => s.autoFollowBackground);
   const overlayMode = useDesktopPet((s) => s.overlayMode);
   const petScale = useDesktopPet((s) => s.petScale);
@@ -119,42 +130,45 @@ export function DesktopPetSettings() {
   const refresh = useDesktopPet((s) => s.refresh);
 
   const showInAppPet = useWhalePet((s) => s.show);
-  const care = useWhalePet((s) => s.care);
-  const personaName = useWhalePersona((s) => s.persona.name);
-  const emotion = useWhaleMemory((s) => s.emotion);
-  const schedule = useActiveSchedule();
 
   const reduced = useReducedMotion();
   const animationActive = useAnimationActive();
   const pendingPermission = useRef<"always" | "auto" | "grant" | null>(null);
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [previewClip, setPreviewClip] = useState<PetAnimationKind>("idle");
-  const [previewBubble, setPreviewBubble] = useState("点我体验全新液态玻璃互动面板～");
 
-  const emotionDesc = useMemo(() => describeWhaleEmotion(emotion), [emotion]);
-  const upcomingCourse = useMemo(() => findUpcomingCourse(schedule, new Date(), 240), [schedule]);
-
-  const previewDark = panelTheme === "dark" || (panelTheme === "auto" && systemDark);
-  const previewScheme = useMemo(() => generatePrismColorScheme({
-    seedColor: primaryColor, style: effectiveColorStyle, brightness: previewDark ? "dark" : "light",
-  }), [primaryColor, effectiveColorStyle, previewDark]);
+  const previewDark =
+    panelTheme === "dark" || (panelTheme === "auto" && systemDark);
+  const previewScheme = useMemo(
+    () =>
+      generatePrismColorScheme({
+        seedColor: primaryColor,
+        style: effectiveColorStyle,
+        brightness: previewDark ? "dark" : "light",
+      }),
+    [primaryColor, effectiveColorStyle, previewDark],
+  );
 
   useEffect(() => {
     void refresh().catch(() => {});
   }, [refresh]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      pendingPermission.current = null;
       if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
     };
   }, []);
 
   useEffect(() => {
     const sub = AppState.addEventListener("change", (state) => {
-      if (state !== "active") return;
+      if (state !== "active" || !mountedRef.current) return;
       if (!pendingPermission.current) {
         void refresh().catch(() => {});
         return;
@@ -164,46 +178,65 @@ export function DesktopPetSettings() {
       void (async () => {
         try {
           const status = await getDesktopPetStatus();
+          if (!mountedRef.current) return;
           if (!status.permission) {
-            setNotice("还没有悬浮窗权限，允许后才能在手机桌面陪你。");
+            setNotice("尚未授予悬浮窗权限。");
             return;
           }
           if (mode === "grant") {
             await refresh();
-            setNotice("悬浮窗权限已就绪！现在可以随时召唤大肥鱼去桌面了。");
+            if (mountedRef.current) setNotice("悬浮窗权限已就绪。");
             return;
           }
           if (mode === "always") {
             setOverlayMode("always");
             await startDesktopPet(buildDesktopPetPayload(reduced, false));
             await refresh();
-            setNotice("大肥鱼已经常驻到桌面啦！按 Home 键即可体验全新液态玻璃互动卡片。");
+            if (mountedRef.current) setNotice("大肥鱼已常驻桌面。");
           } else {
             setAutoFollow(true);
             setOverlayMode("auto");
             showInAppPet();
             await startDesktopPet(buildDesktopPetPayload(reduced, true));
             await refresh();
-            setNotice("后台自动随行已就绪！切到桌面或其他应用时，她会无缝接力出来陪你。");
+            if (mountedRef.current) setNotice("后台自动随行已开启。");
           }
         } catch (error) {
-          setNotice(error instanceof Error ? error.message : "桌宠未能启动，请重试。");
+          if (mountedRef.current) {
+            setNotice(
+              error instanceof Error ? error.message : "桌宠未能启动，请重试。",
+            );
+          }
         } finally {
-          setBusy(false);
+          if (mountedRef.current) setBusy(false);
         }
       })();
     });
     return () => sub.remove();
   }, [refresh, reduced, setAutoFollow, setOverlayMode, showInAppPet]);
 
-  const triggerPreviewAction = (clip: PetAnimationKind, text: string, duration = 2200) => {
+  const previewCycleRef = useRef(0);
+  const triggerPreviewTap = () => {
     tapHaptic();
     if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
-    setPreviewClip(clip);
-    setPreviewBubble(text);
+    const clips: PetAnimationKind[] = [
+      "cuddle",
+      "heart",
+      "drink",
+      "dance_idol",
+      "dance_wiggle",
+      "dance_waltz",
+      "happy",
+      "stretch",
+      "play_tail",
+    ];
+    const next = clips[previewCycleRef.current % clips.length];
+    previewCycleRef.current += 1;
+    setPreviewClip(next);
+    const duration = next.startsWith("dance_") ? getPetMotionDurationMs(next) * 2 : getPetMotionDurationMs(next);
     previewTimerRef.current = setTimeout(() => {
-      setPreviewClip("idle");
-    }, duration);
+      if (mountedRef.current) setPreviewClip("idle");
+    }, duration + 60);
   };
 
   const requestPermissionOnly = async () => {
@@ -213,11 +246,17 @@ export function DesktopPetSettings() {
     try {
       pendingPermission.current = "grant";
       await requestDesktopPetPermission();
-      setNotice("请在系统页面开启「显示在其他应用上层」，开启后返回这里。");
+      if (mountedRef.current) setNotice("请在系统页面开启悬浮窗权限。");
     } catch (error) {
       pendingPermission.current = null;
-      setBusy(false);
-      setNotice(error instanceof Error ? error.message : "无法打开权限页面，请前往系统设置手动开启。");
+      if (mountedRef.current) {
+        setBusy(false);
+        setNotice(
+          error instanceof Error
+            ? error.message
+            : "无法打开权限页面，请前往系统设置开启。",
+        );
+      }
     }
   };
 
@@ -230,25 +269,28 @@ export function DesktopPetSettings() {
         setOverlayMode("auto");
         await stopDesktopPet();
         await refresh();
-        setNotice("桌面常驻桌宠已收回。");
+        if (mountedRef.current) setNotice("已收回桌面桌宠。");
       } else {
         const status = await getDesktopPetStatus();
+        if (!mountedRef.current) return;
         if (!status.permission) {
           pendingPermission.current = "always";
           await requestDesktopPetPermission();
-          setNotice("请允许「显示在其他应用上层」，然后返回本软件。");
+          if (mountedRef.current) setNotice("请先开启悬浮窗权限。");
           return;
         }
         setOverlayMode("always");
         await startDesktopPet(buildDesktopPetPayload(reduced, false));
         await refresh();
-        setNotice("大肥鱼已经常驻到桌面啦！双击或长按可展开液态玻璃互动卡片。");
+        if (mountedRef.current) setNotice("大肥鱼已常驻桌面。");
       }
     } catch (error) {
       pendingPermission.current = null;
-      setNotice(error instanceof Error ? error.message : "操作失败，请重试。");
+      if (mountedRef.current) {
+        setNotice(error instanceof Error ? error.message : "操作失败，请重试。");
+      }
     } finally {
-      if (!pendingPermission.current) setBusy(false);
+      if (mountedRef.current && !pendingPermission.current) setBusy(false);
     }
   };
 
@@ -261,533 +303,455 @@ export function DesktopPetSettings() {
         await stopDesktopPet().catch(() => {});
         await refresh().catch(() => {});
       }
-      setNotice("已关闭后台自动随行。");
       return;
     }
     if (!desktopPetAvailable) {
       setAutoFollow(true);
       return;
     }
-    const status = await getDesktopPetStatus();
-    if (!status.permission) {
-      setBusy(true);
-      pendingPermission.current = "auto";
-      await requestDesktopPetPermission();
-      setNotice("开启后台自动随行需要悬浮窗权限，允许后返回即可生效。");
-      return;
+    setBusy(true);
+    try {
+      const status = await getDesktopPetStatus();
+      if (!mountedRef.current) return;
+      if (!status.permission) {
+        pendingPermission.current = "auto";
+        await requestDesktopPetPermission();
+        if (mountedRef.current) setNotice("请先开启悬浮窗权限。");
+        return;
+      }
+      setAutoFollow(true);
+      setOverlayMode("auto");
+      showInAppPet();
+      await startDesktopPet(buildDesktopPetPayload(reduced, true));
+      await refresh();
+      if (mountedRef.current) setNotice("后台自动随行已开启。");
+    } catch (error) {
+      pendingPermission.current = null;
+      if (mountedRef.current) {
+        setNotice(
+          error instanceof Error
+            ? error.message
+            : "无法开启后台自动随行，请重试。",
+        );
+      }
+    } finally {
+      if (mountedRef.current && !pendingPermission.current) {
+        setBusy(false);
+      }
     }
-    setAutoFollow(true);
-    setOverlayMode("auto");
-    showInAppPet();
-    await startDesktopPet(buildDesktopPetPayload(reduced, true)).catch(() => {});
-    await refresh().catch(() => {});
-    setNotice("后台自动随行已开启！退到桌面或其他软件时，大肥鱼会自动出来陪你。");
   };
 
   const isAlwaysActive = running && (overlayMode === "always" || visible);
 
   const statusMeta = useMemo(() => {
     if (!desktopPetAvailable) {
-      return { label: Platform.OS === "android" ? "待更新原生包" : "仅应用内支持", dot: colorScheme.onSurfaceVariant };
+      return {
+        label: Platform.OS === "android" ? "待更新原生包" : "仅应用内支持",
+        dot: colorScheme.onSurfaceVariant,
+      };
     }
-    if (!permission) return { label: "待授予悬浮权限", dot: colorScheme.warning };
-    if (running && ghostMode) return { label: "防误触穿透中", dot: colorScheme.primary };
-    if (running && edgeRest) return { label: "贴边安静休息中", dot: colorScheme.primary };
-    if (running && visible) return { label: "桌面陪伴运行中", dot: colorScheme.success };
-    if (running) return { label: "后台随行待命中", dot: colorScheme.primary };
-    return { label: "未在桌面运行", dot: colorScheme.onSurfaceVariant };
+    if (!permission) return { label: "待开启权限", dot: colorScheme.warning };
+    if (running && ghostMode)
+      return { label: "防误触穿透中", dot: colorScheme.primary };
+    if (running && edgeRest)
+      return { label: "贴边休息中", dot: colorScheme.primary };
+    if (running && visible)
+      return { label: "桌面运行中", dot: colorScheme.success };
+    if (running) return { label: "后台待命中", dot: colorScheme.primary };
+    return { label: "未运行", dot: colorScheme.onSurfaceVariant };
   }, [permission, running, visible, ghostMode, edgeRest, colorScheme]);
 
-  const previewPetWidth = Math.round(76 * petScale);
+  const closestScaleKey = useMemo(
+    () =>
+      SCALE_OPTIONS.reduce((best, item) =>
+        Math.abs(petScale - item.key) < Math.abs(petScale - best.key)
+          ? item
+          : best,
+      ).key,
+    [petScale],
+  );
+
+  const closestOpacityKey = useMemo(
+    () =>
+      OPACITY_OPTIONS.reduce((best, item) =>
+        Math.abs(petOpacity - item.key) < Math.abs(petOpacity - best.key)
+          ? item
+          : best,
+      ).key,
+    [petOpacity],
+  );
+
+  const previewPetWidth = Math.round(62 * petScale);
   const previewPetHeight = Math.round(previewPetWidth * 1.33);
 
   return (
-    <View className="gap-4">
-      {/* 1. 实时互动预览舞台 + 一键召唤主卡 */}
-      <PrismListGroup>
-        <View className="p-4">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1 pr-2">
-              <Text className="text-[16px] font-extrabold" style={{ color: colorScheme.onSurface }}>
-                桌面悬浮大肥鱼
-              </Text>
-              <Text className="mt-0.5 text-[11px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                液态玻璃悬浮互动卡片 · 贴边自适应展开
-              </Text>
-            </View>
-            <View className="flex-row items-center rounded-full border px-2.5 py-1" style={{ borderColor: rgba(colorScheme.primary, 0.3), backgroundColor: rgba(colorScheme.primary, 0.1) }}>
-              <View
-                style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: statusMeta.dot }}
-                className="mr-1.5"
-              />
-              <Text className="text-[10.5px] font-bold" style={{ color: colorScheme.onSurface }}>
-                {statusMeta.label}
-              </Text>
-            </View>
-          </View>
-
-          {/* 沉浸式桌面效果实时预览舞台 */}
-          <View className="mt-3.5 overflow-hidden rounded-[22px] border" style={{ borderColor: rgba(colorScheme.primary, 0.3) }}>
-            <LinearGradient
-              colors={
-                [previewScheme.surfaceContainer, previewScheme.primaryContainer, previewScheme.surfaceBright]
-              }
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={{ padding: 14 }}
-            >
-              {/* 模拟悬浮互动玻璃卡片预览 */}
-              <View
-                style={{
-                  borderRadius: 18,
-                  padding: 11,
-                  backgroundColor: previewScheme.surfaceBright,
-                  borderWidth: 1,
-                  borderColor: rgba(previewScheme.primary, 0.22),
-                }}
+    <View style={styles.root}>
+      {/* 1. 紧凑状态预览与召唤入口 */}
+      <View style={styles.groupWrap}>
+        <PrismListGroup header="桌面桌宠" atTop>
+          <View style={styles.groupBlock}>
+            <View style={styles.previewRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="点击预览大肥鱼互动"
+                onPress={triggerPreviewTap}
+                style={styles.previewStageWrap}
               >
-                <View className="flex-row items-center justify-between">
-                  <View className="flex-row items-center">
-                    <Text
-                      style={{ color: previewScheme.onSurface }}
-                      className="text-[12.5px] font-extrabold"
-                    >
-                      {personaName}
-                    </Text>
-                    <View
-                      style={{
-                        backgroundColor: rgba(previewScheme.primary, 0.22),
-                      }}
-                      className="ml-2 rounded-full px-2 py-0.5"
-                    >
-                      <Text
-                        style={{ color: previewScheme.primary }}
-                        className="text-[9.5px] font-bold"
-                      >
-                        ● {emotionDesc.label}
-                      </Text>
-                    </View>
-                  </View>
-                  <Text
-                    style={{ color: previewScheme.onSurfaceVariant }}
-                    className="text-[9.5px] font-semibold"
-                  >
-                    饱食 {Math.round(care.fullness)} · 心情 {Math.round(care.mood)}
-                  </Text>
-                </View>
-
-                {upcomingCourse ? (
-                  <View
-                    style={{
-                      backgroundColor: rgba(previewScheme.primary, 0.22),
-                      borderColor: rgba(previewScheme.primary, 0.22),
-                    }}
-                    className="mt-2 flex-row items-center justify-between rounded-xl border px-2.5 py-1.5"
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={{ color: previewScheme.primary }}
-                      className="flex-1 text-[10px] font-bold"
-                    >
-                      下一节 · {upcomingCourse.name} · {upcomingCourse.minutesUntil}分钟后
-                    </Text>
-                    <Text style={{ color: previewScheme.primary }} className="ml-2 text-[10px] font-bold">
-                      课表 ›
-                    </Text>
-                  </View>
-                ) : null}
-
-                {/* 互动试玩快捷胶囊 */}
-                <View className="mt-2.5 flex-row gap-1.5">
-                  {([
-                    { label: "喂团子", icon: "fast-food-outline" as const, clip: "eat" as const, line: "嗷呜——白饭团子最好吃啦！" },
-                    { label: "摸摸头", icon: "heart-outline" as const, clip: "cuddle" as const, line: "嘿嘿…手好暖，再摸一小会儿～" },
-                    { label: "跳支舞", icon: "musical-notes-outline" as const, clip: "dance" as const, line: "♪ 扭一扭～今天也要加油呀！" },
-                    { label: "贴边探头", icon: "moon-outline" as const, clip: "peek" as const, line: "我靠边歇会儿，不挡你屏幕哦～" },
-                  ]).map((item) => (
-                    <Pressable
-                      key={item.label}
-                      accessibilityRole="button"
-                      onPress={() => triggerPreviewAction(item.clip, item.line)}
-                      style={{
-                        backgroundColor: previewScheme.surfaceBright,
-                        borderColor: rgba(previewScheme.primary, 0.22),
-                      }}
-                      className="flex-1 items-center rounded-xl border py-1.5"
-                    >
-                      <Ionicons name={item.icon} size={13} color={previewScheme.primary} />
-                      <Text
-                        style={{ color: previewScheme.onSurface }}
-                        className="mt-0.5 text-[9.5px] font-bold"
-                      >
-                        {item.label}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-
-              {/* 实时比例 & 透明度角色舞台 + 气泡预览 */}
-              <View className="mt-3 flex-row items-center justify-between px-1">
-                <View className="flex-1 pr-3">
-                  {showBubbles ? (
-                    <View
-                      style={{
-                        backgroundColor: previewScheme.surfaceBright,
-                        borderColor: rgba(previewScheme.primary, 0.22),
-                      }}
-                      className="rounded-2xl border px-3 py-2"
-                    >
-                      <View className="flex-row items-center">
-                        <View className="mr-1.5 h-1.5 w-1.5 rounded-full" style={{ backgroundColor: rgba(previewScheme.primary, 0.14) }} />
-                        <Text
-                          style={{ color: previewScheme.onSurface }}
-                          className="flex-1 text-[11px] leading-4"
-                        >
-                          {previewBubble}
-                        </Text>
-                      </View>
-                    </View>
-                  ) : (
-                    <Text
-                      style={{ color: previewScheme.onSurfaceVariant }}
-                      className="text-[11px] leading-4"
-                    >
-                      自主气泡已静音（主动喂饭/摸头时仍会回应）
-                    </Text>
-                  )}
-                  <Text
-                    style={{ color: previewScheme.primary }}
-                    className="mt-2 text-[10px] font-semibold"
-                  >
-                    当前预览：体型 {Math.round(petScale * 100)}% · 透明度 {Math.round(petOpacity * 100)}%
-                  </Text>
-                </View>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="点击预览大肥鱼互动反应"
-                  onPress={() =>
-                    triggerPreviewAction(
-                      previewClip === "cuddle" ? "happy" : "cuddle",
-                      tapAction === "panel" ? "单击就能直接展开互动卡片啦～" : "嘿嘿，摸头好舒服呀～",
-                    )
-                  }
-                  style={{ opacity: petOpacity, minWidth: 94, minHeight: 112 }}
-                  className="items-center justify-center"
+                <LinearGradient
+                  colors={[
+                    previewScheme.surfaceContainer,
+                    previewScheme.primaryContainer,
+                  ]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={[
+                    styles.previewStage,
+                    { borderColor: rgba(colorScheme.primary, 0.24) },
+                  ]}
                 >
-                  <PetAnimation
-                    kind={previewClip}
-                    width={previewPetWidth}
-                    height={previewPetHeight}
-                    active={animationActive}
+                  <View style={{ opacity: petOpacity }}>
+                    <PetAnimation
+                      kind={previewClip}
+                      width={previewPetWidth}
+                      height={previewPetHeight}
+                      active={animationActive}
+                    />
+                  </View>
+                </LinearGradient>
+              </Pressable>
+
+              <View style={styles.previewControls}>
+                <View style={styles.statusRow}>
+                  <View
+                    style={[
+                      styles.statusDot,
+                      { backgroundColor: statusMeta.dot },
+                    ]}
                   />
-                </Pressable>
-              </View>
-            </LinearGradient>
-          </View>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.statusTitle,
+                      { fontSize: statusSize, color: colorScheme.onSurface },
+                    ]}
+                  >
+                    {statusMeta.label}
+                  </Text>
+                </View>
 
-          {!desktopPetAvailable ? (
-            <View className="mt-3 flex-row items-start rounded-2xl border p-3" style={{ borderColor: rgba(colorScheme.warning, 0.3), backgroundColor: rgba(colorScheme.warning, 0.1) }}>
-              <Ionicons name="information-circle-outline" size={16} color={colorScheme.warning} style={{ marginTop: 1 }} />
-              <Text className="ml-2 flex-1 text-[11.5px] leading-5" style={{ color: colorScheme.warning }}>
-                {Platform.OS === "android"
-                  ? "当前安装包尚未包含升级后的原生桌面悬浮模块，请安装重新构建的新 APK（Expo Go 不支持应用外悬浮）。"
-                  : "应用外悬浮桌宠目前支持 Android 手机；网页与 iOS 保留完整的软件内互动桌宠。"}
-              </Text>
-            </View>
-          ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    fontSize: hintSize,
+                    color: colorScheme.onSurfaceVariant,
+                  }}
+                >
+                  体型 {Math.round(petScale * 100)}% · 透明度{" "}
+                  {Math.round(petOpacity * 100)}%
+                </Text>
 
-          {/* 主召唤按钮 + 运行时快捷控制 */}
-          <PrismButton
-            label={isAlwaysActive ? "收回桌面桌宠" : "立刻常驻到桌面"}
-            icon={isAlwaysActive ? "close-circle-outline" : "sparkles"}
-            variant={isAlwaysActive ? "tonal" : "filled"}
-            disabled={!desktopPetAvailable}
-            loading={busy}
-            fullWidth
-            style={{ marginTop: 16 }}
-            onPress={() => void toggleAlwaysDesktop()}
-          />
-
-          {/* 运行时三项快捷胶囊：展开互动卡 / 贴边休息 / 防误触穿透 */}
-          {desktopPetAvailable && running ? (
-            <View className="mt-2.5 flex-row gap-2">
-              {desktopPetSupportsPanel ? (
                 <PrismButton
-                  label="呼出互动卡"
-                  icon="apps-outline"
-                  variant="tonal"
+                  label={isAlwaysActive ? "收回桌面桌宠" : "立刻常驻到桌面"}
+                  icon={isAlwaysActive ? "close-circle-outline" : "sparkles"}
+                  variant={isAlwaysActive ? "tonal" : "filled"}
                   size="section"
-                  style={{ flex: 1 }}
-                  onPress={() => { void openDesktopPetPanel().catch(() => {}); }}
+                  disabled={!desktopPetAvailable}
+                  loading={busy}
+                  fullWidth
+                  onPress={() => void toggleAlwaysDesktop()}
                 />
-              ) : null}
-              <PrismChip
-                label={edgeRest ? "唤醒她" : "贴边休息"}
-                icon={edgeRest ? "sunny-outline" : "moon-outline"}
-                selected={edgeRest}
-                size="sm"
-                style={{ flex: 1 }}
-                onPress={() => { void toggleEdgeRest(!edgeRest).catch(() => {}); }}
-              />
-              <PrismChip
-                label={ghostMode ? "恢复触控" : "防误触"}
-                icon="eye-off-outline"
-                selected={ghostMode}
-                size="sm"
-                style={{ flex: 1 }}
-                onPress={() => { void toggleGhostMode(!ghostMode).catch(() => {}); }}
-              />
+              </View>
             </View>
-          ) : null}
 
-          {notice ? (
-            <View className="mt-3 flex-row items-start rounded-2xl px-3 py-2.5" style={{ backgroundColor: rgba(colorScheme.primary, 0.12) }}>
-              <Ionicons name="sparkles-outline" size={14} color={colorScheme.primary} style={{ marginTop: 2 }} />
+            {desktopPetAvailable && running ? (
+              <View style={styles.runtimeRow}>
+                {desktopPetSupportsPanel ? (
+                  <PrismButton
+                    label="呼出互动卡"
+                    icon="apps-outline"
+                    variant="tonal"
+                    size="compact"
+                    style={styles.flexOne}
+                    onPress={() => {
+                      void openDesktopPetPanel().catch(() => {});
+                    }}
+                  />
+                ) : null}
+                <PrismChip
+                  label={edgeRest ? "唤醒她" : "贴边休息"}
+                  icon={edgeRest ? "sunny-outline" : "moon-outline"}
+                  selected={edgeRest}
+                  size="sm"
+                  style={styles.flexOne}
+                  onPress={() => {
+                    void toggleEdgeRest(!edgeRest).catch(() => {});
+                  }}
+                />
+                <PrismChip
+                  label={ghostMode ? "恢复触控" : "防误触"}
+                  icon="eye-off-outline"
+                  selected={ghostMode}
+                  size="sm"
+                  style={styles.flexOne}
+                  onPress={() => {
+                    void toggleGhostMode(!ghostMode).catch(() => {});
+                  }}
+                />
+              </View>
+            ) : null}
+
+            {!desktopPetAvailable ? (
+              <Text
+                style={[
+                  styles.bannerText,
+                  { fontSize: hintSize, color: colorScheme.warning },
+                ]}
+              >
+                {Platform.OS === "android"
+                  ? "当前安装包未包含桌面悬浮模块，请安装新构建的 APK。"
+                  : "应用外悬浮仅支持 Android，当前保留软件内桌宠。"}
+              </Text>
+            ) : null}
+
+            {notice ? (
               <Text
                 accessibilityLiveRegion="polite"
-                className="ml-2 flex-1 text-[11.5px] leading-5" style={{ color: colorScheme.primary }}
+                style={[
+                  styles.bannerText,
+                  { fontSize: hintSize, color: colorScheme.primary },
+                ]}
               >
                 {notice}
               </Text>
-            </View>
-          ) : null}
-        </View>
-      </PrismListGroup>
+            ) : null}
+          </View>
+        </PrismListGroup>
+      </View>
 
-      {/* 2. 外观尺寸、透明度与液态玻璃主题 */}
-      <PrismListGroup>
-        <View className="p-4">
-          <View className="flex-row items-center">
-            <Ionicons name="color-palette-outline" size={17} color={colorScheme.primary} />
-            <Text className="ml-2 text-[15px] font-bold" style={{ color: colorScheme.onSurface }}>
-              外观与玻璃质感
+      {/* 2. 外观设置（分段器撑满宽度，无冗余副标题与括号） */}
+      <View style={styles.groupWrap}>
+        <PrismListGroup header="外观设置">
+          <View style={styles.groupBlock}>
+            <Text
+              style={[
+                styles.fieldLabel,
+                { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              桌面体型尺寸
             </Text>
-          </View>
-          <Text className="mt-1 text-[11px]" style={{ color: colorScheme.onSurfaceVariant }}>
-            调整后实时同步到桌面悬浮大肥鱼，无需重启服务
-          </Text>
-
-          {/* 体型大小 */}
-          <Text className="mt-3.5 text-[12px] font-semibold" style={{ color: colorScheme.onSurfaceVariant }}>
-            桌面体型尺寸
-          </Text>
-          <View className="mt-2 flex-row gap-2">
-            {SCALE_OPTIONS.map((opt) => {
-              const active = Math.abs(petScale - opt.value) < 0.05;
-              return (
-                <PrismChip
-                  key={opt.label}
-                  label={opt.label}
-                  accessibilityLabel={opt.label + "，" + opt.hint}
-                  selected={active}
-                  accessibilityRole="radio"
-                  size="sm"
-                  style={{ flex: 1 }}
-                  onPress={() => setPetScale(opt.value)}
-                />
-              );
-            })}
-          </View>
-
-          {/* 本体透明度 */}
-          <Text className="mt-4 text-[12px] font-semibold" style={{ color: colorScheme.onSurfaceVariant }}>
-            桌宠透明度（兼顾阅读与打游戏不遮挡）
-          </Text>
-          <View className="mt-2 flex-row gap-2">
-            {OPACITY_OPTIONS.map((opt) => {
-              const active = Math.abs(petOpacity - opt.value) < 0.05;
-              return (
-                <PrismChip
-                  key={opt.label}
-                  label={opt.label}
-                  accessibilityLabel={opt.label + "，" + opt.hint}
-                  selected={active}
-                  accessibilityRole="radio"
-                  size="sm"
-                  style={{ flex: 1 }}
-                  onPress={() => setPetOpacity(opt.value)}
-                />
-              );
-            })}
-          </View>
-
-          {/* 互动卡片主题 */}
-          <Text className="mt-4 text-[12px] font-semibold" style={{ color: colorScheme.onSurfaceVariant }}>
-            互动面板与气泡主题
-          </Text>
-          <View className="mt-2 flex-row gap-2">
-            {PANEL_THEME_OPTIONS.map((opt) => {
-              const active = panelTheme === opt.key;
-              return (
-                <PrismChip
-                  key={opt.key}
-                  label={opt.label}
-                  icon={opt.icon}
-                  selected={active}
-                  accessibilityRole="radio"
-                  size="sm"
-                  style={{ flex: 1 }}
-                  onPress={() => setPanelTheme(opt.key)}
-                />
-              );
-            })}
-          </View>
-        </View>
-      </PrismListGroup>
-
-      {/* 3. 互动偏好与手势指南 */}
-      <PrismListGroup>
-        <View className="p-4">
-          <View className="flex-row items-center">
-            <Ionicons name="hand-right-outline" size={17} color={colorScheme.primary} />
-            <Text className="ml-2 text-[15px] font-bold" style={{ color: colorScheme.onSurface }}>
-              互动偏好与手势
-            </Text>
-          </View>
-
-          {/* 切后台自动随行 */}
-          <View className="mt-3.5 flex-row items-center justify-between rounded-2xl px-3.5 py-3" style={{ backgroundColor: blockFill }}>
-            <View className="flex-1 pr-3">
-              <Text className="text-[13px] font-bold" style={{ color: colorScheme.onSurface }}>
-                切后台自动出现在桌面
-              </Text>
-              <Text className="mt-0.5 text-[11px] leading-4" style={{ color: colorScheme.onSurfaceVariant }}>
-                在软件内叫出桌宠后，按 Home 键或切应用 0ms 无缝接力到桌面；待命时自动释放贴图内存
-              </Text>
-            </View>
-            <PrismSwitch
-              accessibilityLabel="切后台自动出现在桌面"
-              value={autoFollow}
-              disabled={busy || !desktopPetAvailable}
-              onValueChange={(v) => void handleAutoFollowToggle(v)}
+            <PrismSegmentedControl
+              size="sm"
+              options={SCALE_OPTIONS}
+              value={closestScaleKey}
+              onChange={(next) => setPetScale(next)}
             />
-          </View>
 
-          {/* 自主冒泡对话 */}
-          <View className="mt-2.5 flex-row items-center justify-between rounded-2xl px-3.5 py-3" style={{ backgroundColor: blockFill }}>
-            <View className="flex-1 pr-3">
-              <Text className="text-[13px] font-bold" style={{ color: colorScheme.onSurface }}>
-                自主冒泡对话与闲聊
-              </Text>
-              <Text className="mt-0.5 text-[11px] leading-4" style={{ color: colorScheme.onSurfaceVariant }}>
-                关闭后更安静专注，但课前倒计时与你主动摸头/喂饭仍会温柔回应
-              </Text>
-            </View>
-            <PrismSwitch
-              accessibilityLabel="自主冒泡对话与闲聊"
-              value={showBubbles}
-              onValueChange={(v) => {
-                tapHaptic();
-                setShowBubbles(v);
-              }}
-            />
-          </View>
-
-          {/* 单击手势偏好 */}
-          <Text className="mt-4 text-[12px] font-semibold" style={{ color: colorScheme.onSurfaceVariant }}>
-            单击桌宠触发方式
-          </Text>
-          <View className="mt-2 gap-2">
-            {TAP_ACTION_OPTIONS.map((opt) => {
-              const active = tapAction === opt.key;
-              return (
-                <PrismCard key={opt.key}>
-                  <PrismRow
-                    leading={<Ionicons name={opt.icon} size={16} color={active ? colorScheme.primary : colorScheme.onSurfaceVariant} />}
-                    title={opt.label}
-                    subtitle={opt.desc}
-                    accessibilityRole="radio"
-                    selected={active}
-                    onPress={() => setTapAction(opt.key)}
-                  />
-                </PrismCard>
-              );
-            })}
-          </View>
-        </View>
-      </PrismListGroup>
-
-      {/* 4. 权限与后台保活引导卡片（Android） */}
-      {Platform.OS === "android" && desktopPetAvailable ? (
-        <PrismListGroup>
-          <View className="p-4">
-            <View className="flex-row items-center">
-              <Ionicons name="shield-checkmark-outline" size={17} color={colorScheme.primary} />
-              <Text className="ml-2 text-[15px] font-bold" style={{ color: colorScheme.onSurface }}>
-                权限与防系统清理
-              </Text>
-            </View>
-
-            {/* 权限状态条目 1：悬浮窗 */}
-            <View className="mt-3 flex-row items-center justify-between rounded-2xl px-3 py-2.5" style={{ backgroundColor: blockFill }}>
-              <View className="flex-1 pr-2">
-                <Text className="text-[12.5px] font-bold" style={{ color: colorScheme.onSurface }}>
-                  显示在其他应用上层
-                </Text>
-                <Text className="mt-0.5 text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                  {permission ? "已授权 · 可自由悬浮于桌面和其他软件上方" : "必须开启才能在桌面看到大肥鱼"}
-                </Text>
-              </View>
-              {permission ? (
-                <View className="flex-row items-center rounded-full px-2.5 py-1" style={{ backgroundColor: rgba(colorScheme.success, 0.15) }}>
-                  <Ionicons name="checkmark-circle" size={13} color={colorScheme.success} />
-                  <Text className="ml-1 text-[10.5px] font-bold" style={{ color: colorScheme.success }}>
-                    已就绪
-                  </Text>
-                </View>
-              ) : (
-                <PrismButton label="去开启" size="section" variant="filled" onPress={() => void requestPermissionOnly()} />
-              )}
-            </View>
-
-            {/* 权限状态条目 2：电池优化白名单 */}
-            <View className="mt-2 flex-row items-center justify-between rounded-2xl px-3 py-2.5" style={{ backgroundColor: blockFill }}>
-              <View className="flex-1 pr-2">
-                <Text className="text-[12.5px] font-bold" style={{ color: colorScheme.onSurface }}>
-                  忽略电池优化（后台保活）
-                </Text>
-                <Text className="mt-0.5 text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                  {batteryIgnored ? "已放行 · 切后台不易被系统误杀" : "建议放行，防止锁屏或切应用后桌宠被回收"}
-                </Text>
-              </View>
-              {batteryIgnored ? (
-                <View className="flex-row items-center rounded-full px-2.5 py-1" style={{ backgroundColor: rgba(colorScheme.success, 0.15) }}>
-                  <Ionicons name="checkmark-circle" size={13} color={colorScheme.success} />
-                  <Text className="ml-1 text-[10.5px] font-bold" style={{ color: colorScheme.success }}>
-                    已放行
-                  </Text>
-                </View>
-              ) : (
-                <PrismButton
-                  label="去放行"
-                  size="section"
-                  variant="filled"
-                  onPress={() => {
-                    tapHaptic();
-                    void requestDesktopPetBatteryWhitelist().catch(() => {});
-                  }}
-                />
-              )}
-            </View>
-
-            <Text className="mt-3 text-[11px] leading-5" style={{ color: colorScheme.onSurfaceVariant }}>
-              {oemKeepAliveTip(manufacturer)}
+            <Text
+              style={[
+                styles.fieldLabel,
+                styles.fieldSpacing,
+                { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              桌宠透明度
             </Text>
+            <PrismSegmentedControl
+              size="sm"
+              options={OPACITY_OPTIONS}
+              value={closestOpacityKey}
+              onChange={(next) => setPetOpacity(next)}
+            />
 
-            <PrismButton
-              label="打开系统应用详情"
-              icon="settings-outline"
-              variant="tonal"
-              fullWidth
-              size="bar"
-              style={{ marginTop: 12 }}
-              onPress={() => { void openDesktopPetAppSettings().catch(() => {}); }}
+            <Text
+              style={[
+                styles.fieldLabel,
+                styles.fieldSpacing,
+                { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              互动面板主题
+            </Text>
+            <PrismSegmentedControl
+              size="sm"
+              options={PANEL_THEME_OPTIONS}
+              value={panelTheme}
+              onChange={setPanelTheme}
             />
           </View>
         </PrismListGroup>
+      </View>
+
+      {/* 3. 互动设置（极简开关行 + 触发方式分段器） */}
+      <View style={styles.groupWrap}>
+        <PrismListGroup header="互动设置" separatorInset={66}>
+          <PrismRow
+            leading={<IconBadge icon="phone-portrait-outline" />}
+            title="切后台自动出现在桌面"
+            trailing={
+              <PrismSwitch
+                accessibilityLabel="切后台自动出现在桌面"
+                value={autoFollow}
+                disabled={busy || !desktopPetAvailable}
+                onValueChange={(v) => void handleAutoFollowToggle(v)}
+              />
+            }
+          />
+          <PrismRow
+            leading={<IconBadge icon="chatbubble-ellipses-outline" />}
+            title="自主冒泡对话与闲聊"
+            trailing={
+              <PrismSwitch
+                accessibilityLabel="自主冒泡对话与闲聊"
+                value={showBubbles}
+                onValueChange={(v) => {
+                  tapHaptic();
+                  setShowBubbles(v);
+                }}
+              />
+            }
+          />
+          <View style={styles.groupBlock}>
+            <Text
+              style={[
+                styles.fieldLabel,
+                { fontSize: labelSize, color: colorScheme.onSurfaceVariant },
+              ]}
+            >
+              单击桌宠触发方式
+            </Text>
+            <PrismSegmentedControl
+              size="sm"
+              options={TAP_ACTION_OPTIONS}
+              value={tapAction}
+              onChange={setTapAction}
+            />
+          </View>
+        </PrismListGroup>
+      </View>
+
+      {/* 4. 系统权限（Android） */}
+      {Platform.OS === "android" && desktopPetAvailable ? (
+        <View style={styles.groupWrap}>
+          <PrismListGroup header="系统权限" separatorInset={66}>
+            <PrismRow
+              leading={<IconBadge icon="layers-outline" />}
+              title="悬浮窗权限"
+              value={permission ? "已开启" : undefined}
+              trailing={
+                !permission ? (
+                  <PrismButton
+                    label="去开启"
+                    size="compact"
+                    variant="filled"
+                    onPress={() => void requestPermissionOnly()}
+                  />
+                ) : undefined
+              }
+            />
+            <PrismRow
+              leading={<IconBadge icon="battery-charging-outline" />}
+              title="忽略电池优化"
+              value={batteryIgnored ? "已放行" : undefined}
+              trailing={
+                !batteryIgnored ? (
+                  <PrismButton
+                    label="去放行"
+                    size="compact"
+                    variant="filled"
+                    onPress={() => {
+                      tapHaptic();
+                      void requestDesktopPetBatteryWhitelist().catch(() => {});
+                    }}
+                  />
+                ) : undefined
+              }
+            />
+            <PrismRow
+              leading={<IconBadge icon="settings-outline" />}
+              title="系统应用详情"
+              chevron
+              onPress={() => {
+                void openDesktopPetAppSettings().catch(() => {});
+              }}
+            />
+          </PrismListGroup>
+        </View>
       ) : null}
     </View>
   );
 }
+
+const styles = StyleSheet.create({
+  root: {
+    paddingBottom: 8,
+  },
+  groupWrap: {
+    marginBottom: 16,
+  },
+  groupBlock: {
+    padding: 16,
+  },
+  iconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    borderCurve: "continuous",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  previewRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+  },
+  previewStageWrap: {
+    flexShrink: 0,
+  },
+  previewStage: {
+    width: 92,
+    height: 104,
+    borderRadius: AppCorner.lg,
+    borderCurve: "continuous",
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  previewControls: {
+    flex: 1,
+    gap: 8,
+  },
+  statusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  statusTitle: {
+    fontWeight: "700",
+  },
+  runtimeRow: {
+    marginTop: 12,
+    flexDirection: "row",
+    gap: 8,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  bannerText: {
+    marginTop: 10,
+    fontWeight: "500",
+  },
+  fieldLabel: {
+    fontWeight: "600",
+    marginBottom: 8,
+  },
+  fieldSpacing: {
+    marginTop: 14,
+  },
+});

@@ -12,7 +12,7 @@ import {
 import { unwrapFarmReplyText } from '@/utils/farmMemory';
 import { ChatMessageList } from '../ChatMessageList';
 import { CropSprite, FarmDishSprite, FarmUiIcon } from './CropSprite';
-import { FARM_BODY_FONT, FarmSlotFrame, FarmText } from './FarmSkin';
+import { FARM_BODY_FONT, FarmIconBadge, FarmText } from './FarmSkin';
 
 export interface FarmChatGiftCard {
   kind: 'gift' | 'wish';
@@ -165,7 +165,7 @@ const FarmGiftCardRow = memo(function FarmGiftCardRow({ card }: { card: FarmChat
           borderColor: isWish ? '#B9CF97' : '#DFBD85',
         }}
       >
-        <FarmSlotFrame size={40} rarity={rarity} selected>
+        <FarmIconBadge size={40} tone={rarity >= 4 ? 'amber' : 'blue'} selected>
           {isCropId(card.itemId) ? (
             <CropSprite kind={card.itemId} size={26} />
           ) : isRecipeId(card.itemId) ? (
@@ -173,7 +173,7 @@ const FarmGiftCardRow = memo(function FarmGiftCardRow({ card }: { card: FarmChat
           ) : (
             <FarmUiIcon name={isWish ? 'wish' : 'gift'} size={22} />
           )}
-        </FarmSlotFrame>
+        </FarmIconBadge>
 
         <View style={{ flex: 1, gap: 3 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
@@ -290,9 +290,9 @@ function TypingBubble() {
   );
 }
 
-export function FarmChatConversation({ messages, busy, value, onChange, onSend, placeholder, maxHeight, hint, inputRef }: {
+export function FarmChatConversation({ messages, busy, value, onChange, onSend, placeholder, hint, inputRef }: {
   messages: FarmChatMessage[]; busy: boolean; value: string; onChange: (value: string) => void;
-  onSend: () => void; placeholder: string; maxHeight: number; hint?: string;
+  onSend: () => void; placeholder: string; hint?: string;
   inputRef?: Ref<ComponentRef<typeof TextInput>>;
 }) {
   const enrichedMessages = useMemo<EnrichedFarmChatMessage[]>(
@@ -312,13 +312,13 @@ export function FarmChatConversation({ messages, busy, value, onChange, onSend, 
     [],
   );
 
-  return <>
-    <ChatMessageList messages={enrichedMessages} renderMessage={renderMessage} maxHeight={maxHeight}
+  return <View style={{ flexGrow: 1, flexShrink: 1, minHeight: 116, borderTopWidth: 1, borderTopColor: '#EBDCC8' }}>
+    <ChatMessageList messages={enrichedMessages} renderMessage={renderMessage} fill
       header={busy ? <TypingBubble /> : null} />
-    {hint ? <FarmText style={{ paddingHorizontal: 14, color: '#8A785E', fontSize: 9.5 }}>{hint}</FarmText> : null}
-    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginTop: 6, marginBottom: 10, paddingHorizontal: 6, paddingVertical: 4, borderRadius: 24, backgroundColor: '#F4EADC', borderWidth: 1, borderColor: '#E6D7BD' }}>
+    {hint ? <FarmText numberOfLines={2} style={{ paddingHorizontal: 14, color: '#8A785E', fontSize: 9.5 }}>{hint}</FarmText> : null}
+    <View style={{ flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginTop: 6, marginBottom: 10, paddingHorizontal: 6, paddingVertical: 4, borderRadius: 24, backgroundColor: '#F4EADC', borderWidth: 1, borderColor: '#E6D7BD' }}>
       <TextInput ref={inputRef} value={value} onChangeText={onChange} placeholder={placeholder} placeholderTextColor="#9A896C" style={{ fontFamily: FARM_BODY_FONT, flex: 1, height: 44, minWidth: 0, paddingHorizontal: 10, color: '#59432E', fontSize: 13 }} maxLength={200} returnKeyType="send" editable={!busy} onSubmitEditing={onSend} />
       <Pressable accessibilityLabel="发送消息" onPress={onSend} disabled={!value.trim() || busy} style={{ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: !value.trim() || busy ? '#DCE3CB' : '#A4B887' }}><Ionicons name="arrow-up" size={18} color="#435532" /></Pressable>
     </View>
-  </>;
+  </View>;
 }

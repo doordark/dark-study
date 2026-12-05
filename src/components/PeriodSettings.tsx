@@ -190,9 +190,12 @@ export function PeriodSettings() {
 
   // 二级详情与编辑弹窗
   const [detailPresetId, setDetailPresetId] = useState<string | null>(null);
+  const [retainedPresetId, setRetainedPresetId] = useState<string | null>(null);
+  if (detailPresetId !== null && detailPresetId !== retainedPresetId) setRetainedPresetId(detailPresetId);
+  const activeDetailPresetId = detailPresetId ?? retainedPresetId;
   const detailPreset = useMemo(
-    () => periodPresets.find((p) => p.id === detailPresetId) ?? null,
-    [detailPresetId, periodPresets],
+    () => periodPresets.find((p) => p.id === activeDetailPresetId) ?? null,
+    [activeDetailPresetId, periodPresets],
   );
   const [draft, setDraft] = useState<Period[]>([]);
   const [editing, setEditing] = useState(false);
@@ -567,12 +570,13 @@ export function PeriodSettings() {
       <PrismSheet
         fillHeight
         maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
-        visible={detailPreset !== null}
+        visible={detailPresetId !== null}
         onClose={() => {
           setDetailPresetId(null);
           setEditing(false);
           setTimeTarget(null);
         }}
+        onExited={() => setRetainedPresetId(null)}
         title={detailPreset ? `${detailPreset.name} · 作息时间表` : "作息时间表"}
         headerRight={
           detailPreset ? (

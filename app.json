@@ -2,7 +2,7 @@
   "expo": {
     "name": "dark-study",
     "slug": "dark-study",
-    "version": "3.9.6",
+    "version": "3.9.9-rc-2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "dark-study",
@@ -11,7 +11,7 @@
     },
     "android": {
       "package": "com.darkstudy.app",
-      "versionCode": 51,
+      "versionCode": 57,
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
       ],
@@ -44,7 +44,6 @@
           }
         }
       ],
-      "@react-native-community/datetimepicker",
       [
         "rn-mlkit-ocr",
         {
@@ -58,6 +57,7 @@
       "./plugins/withReleaseSigning",
       "./plugins/withCourseWidgets",
       "./plugins/withWhaleOverlay",
+      "./plugins/withSchoolPortalHttp",
       [
         "expo-audio",
         {
@@ -78,11 +78,22 @@
       ],
       "expo-sharing",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "允许 Dark Study 扫描好友课表二维码。",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
         "expo-media-library",
         {
           "photosPermission": "允许 Dark Study 将课表壁纸保存到系统相册。",
           "savePhotosPermission": "允许 Dark Study 将课表壁纸保存到系统相册。",
-          "isAccessMediaLocationEnabled": false
+          "isAccessMediaLocationEnabled": false,
+          "granularPermissions": [
+            "photo"
+          ]
         }
       ]
     ],

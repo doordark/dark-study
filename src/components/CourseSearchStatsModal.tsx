@@ -2,6 +2,7 @@ import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo, useState } from "react";
 import {
+  Keyboard,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -191,6 +192,7 @@ function CourseSearchStatsBody({
 
   const handleSelectCourse = (course: Course) => {
     tapHaptic();
+    Keyboard.dismiss();
     const targetWeek = course.weeks.includes(currentWeek)
       ? currentWeek
       : course.weeks[0];

@@ -5,7 +5,8 @@ import {
   speakerAliasesFor,
   unwrapModelReplyText,
 } from '../utils/farmReplyClean';
-import { TEXT_MODEL, type ChatContent } from './deepseek';
+import { assertAiRuntimeCurrent, buildAuthHeaders, getRuntimeConfig, type ChatContent } from './deepseek';
+import type { AiRuntimeConfig } from '@/constants/aiProviders';
 
 export {
   extractJsonObjectText,
@@ -156,7 +157,7 @@ function reinforceJson(last: ChatContent): ChatContent {
   return appendToMessage(last, '\n\n【重要】只输出一个严格的 JSON 对象，不要任何解释文字、不要代码围栏。');
 }
 
-async function requestOnce(messages: ChatContent[], apiKey: string, options: {
+async function requestOnce(messages: ChatContent[], apiKey: string, runtime: AiRuntimeConfig, options: {
   signal?: AbortSignal;
   timeoutMs?: number;
   maxTokens?: number;
@@ -183,19 +184,15 @@ async function requestOnce(messages: ChatContent[], apiKey: string, options: {
     const temperature = typeof options.temperature === 'number' && Number.isFinite(options.temperature)
       ? Math.max(0.2, Math.min(1.4, options.temperature))
       : 0.95;
-    const result = await fetch('https://api.deepseek.com/v1/chat/completions', {
+    assertAiRuntimeCurrent(runtime);
+    const result = await fetch(runtime.baseUrl + '/chat/completions', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
+      headers: buildAuthHeaders(apiKey, runtime, true),
       body: JSON.stringify({
-        model: TEXT_MODEL,
+        model: runtime.textModel,
         messages: body,
         temperature,
-        thinking: {
-          type: 'disabled',
-        },
+        ...(runtime.supportsServerTools ? { thinking: { type: 'disabled' } } : {}),
         ...(expectsJson && useJsonFormat ? { response_format: { type: 'json_object' } } : {}),
         max_tokens: Math.max(64, Math.min(4096, options.maxTokens ?? 480)),
       }),
@@ -258,8 +255,9 @@ async function farmChatDirect(messages: ChatContent[], apiKey: string, options: 
   jsonMode?: boolean;
   /** Optional caller schema check shares the same bounded retry budget. */
   validate?: (raw: string) => boolean;
-} = {}): Promise<string> {
-  if (!apiKey) throw new FarmChatError('未配置 API Key');
+} = {}, runtime = getRuntimeConfig()): Promise<string> {
+  if (!runtime.baseUrl || !runtime.textModel) throw new FarmChatError('请先配置 AI 接口和文本模型');
+  if (!apiKey.trim() && runtime.requiresApiKey) throw new FarmChatError('未配置 API Key');
   const enrichedMessages = augmentInteractiveSystemPrompt(messages, options);
   const expectsJson = inferExpectsJson(enrichedMessages, options);
   let remaining = Math.max(0, Math.min(2, options.retries ?? 0));
@@ -272,7 +270,7 @@ async function farmChatDirect(messages: ChatContent[], apiKey: string, options: 
     const left = budget - (Date.now() - startedAt);
     if (left < 1500) throw new FarmChatError('回复超时，请检查网络');
     try {
-      const raw = await requestOnce(enrichedMessages, apiKey, {
+      const raw = await requestOnce(enrichedMessages, apiKey, runtime, {
         ...options,
         expectsJson,
         useJsonFormat,
@@ -298,9 +296,13 @@ async function farmChatDirect(messages: ChatContent[], apiKey: string, options: 
 }
 
 export function farmChat(messages: ChatContent[], apiKey: string, options: Parameters<typeof farmChatDirect>[2] = {}): Promise<string> {
+  const runtime = getRuntimeConfig();
   return runAIRequest(async signal => {
     if (signal.aborted) throw cancelled();
+    assertAiRuntimeCurrent(runtime);
+    buildAuthHeaders(apiKey, runtime, true);
     await options.beforeStart?.();
-    return farmChatDirect(messages, apiKey, { ...options, signal });
+    assertAiRuntimeCurrent(runtime);
+    return farmChatDirect(messages, apiKey, { ...options, signal }, runtime);
   }, { signal: options.signal, priority: options.priority, label: options.priority === 'background' ? '居民闲聊' : '农场聊天' });
 }

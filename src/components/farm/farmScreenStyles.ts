@@ -381,12 +381,9 @@ export const farmScreenStyles = StyleSheet.create({
     gap: 8,
   },
   personalChatSurface: {
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    flex: 1,
+    minHeight: 0,
     backgroundColor: CHAT_SURFACE,
-    paddingBottom: 0,
-    flexShrink: 1,
-    overflow: "hidden",
   },
   emotionMeterWrap: {
     paddingHorizontal: 14,
@@ -461,9 +458,5 @@ export const farmScreenStyles = StyleSheet.create({
     borderRadius: 10,
     padding: 10,
     gap: 8,
-  },
-  entranceCover: {
-    backgroundColor: "#081224",
-    zIndex: 20,
   },
 });

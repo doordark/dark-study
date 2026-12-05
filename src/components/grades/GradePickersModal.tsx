@@ -23,21 +23,25 @@ import type { GpaScaleId, GradeYear, SemesterKind } from "@/types";
 import { GPA_SCALES, GRADE_SEMESTERS } from "@/utils/grades";
 
 export interface GpaScalePickerModalProps {
+  visible?: boolean;
   gpaScale: GpaScaleId;
   onSelect: (next: GpaScaleId) => void;
   onClose: () => void;
+  onExited?: () => void;
 }
 
 export function GpaScalePickerModal({
+  visible = true,
   gpaScale,
   onSelect,
   onClose,
+  onExited,
 }: GpaScalePickerModalProps) {
   const { colorScheme } = usePrismTheme();
   const subtitleSize = useScaledFont(12);
 
   return (
-    <PrismSheet visible onClose={onClose} title="选择学校绩点制式">
+    <PrismSheet visible={visible} onClose={onClose} onExited={onExited} title="选择学校绩点制式">
       <View style={styles.sheetBody}>
         <Text
           style={[
@@ -64,6 +68,7 @@ export function GpaScalePickerModal({
 }
 
 export interface GradeImportSheetModalProps {
+  visible?: boolean;
   gradeYears: GradeYear[];
   importYearId: string;
   importSemester: SemesterKind;
@@ -73,9 +78,11 @@ export interface GradeImportSheetModalProps {
   onOpenScheduleImport: () => void;
   onOpenCreate: () => void;
   onClose: () => void;
+  onExited?: () => void;
 }
 
 export function GradeImportSheetModal({
+  visible = true,
   gradeYears,
   importYearId,
   importSemester,
@@ -85,13 +92,14 @@ export function GradeImportSheetModal({
   onOpenScheduleImport,
   onOpenCreate,
   onClose,
+  onExited,
 }: GradeImportSheetModalProps) {
   const { colorScheme } = usePrismTheme();
   const subtitleSize = useScaledFont(12);
   const labelSize = useScaledFont(11.5);
 
   return (
-    <PrismSheet visible onClose={onClose} title="导入成绩">
+    <PrismSheet visible={visible} onClose={onClose} onExited={onExited} title="导入成绩">
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.sheetBody}

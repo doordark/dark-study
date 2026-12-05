@@ -1,9 +1,10 @@
 import { useReducedMotion } from "react-native-reanimated";
-import { DarkTheme, DefaultTheme, router, Stack, ThemeProvider, usePathname } from "expo-router";
+import { DarkTheme, DefaultTheme, router, ThemeProvider, useNavigationContainerRef } from "expo-router";
+import { Stack, type StackNavigationOptions } from "expo-router/js-stack";
 import { StatusBar } from "expo-status-bar";
 import { colorScheme as appColorScheme, useColorScheme } from "nativewind";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PropsWithChildren } from "react";
-import { ActivityIndicator, AppState, Platform, Pressable, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type PropsWithChildren } from "react";
+import { ActivityIndicator, Animated, AppState, Easing, Platform, Pressable, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { enableFreeze } from "react-native-screens";
 
@@ -24,10 +25,10 @@ import { CourseReminderSync } from "@/components/CourseReminderSync";
 import { CourseWidgetSync } from "@/components/CourseWidgetSync";
 import { ImportTaskOverlay } from "@/components/ImportTaskOverlay";
 import { prismAlert, PrismAlertHost } from "@/components/prism/PrismAlertHost";
-import { WebdavAutoSync } from "@/components/WebdavAutoSync";
 import { WhalePet } from "@/components/WhalePet";
 import type { WhaleWaveRequest } from "@/components/WhaleSummonFX";
 import { useSettings } from "@/store/useSettings";
+import { PAGE_TRANSITION_CURVE, pageSlideDistance, pageTransitionDuration } from "@/theme/navigationMotion";
 import { PrismThemeProvider, ThemeCrossFade, usePrismTheme } from "@/theme/PrismThemeProvider";
 import { resolveSurfaceColor } from "@/theme/prismTokens";
 import { LazyBoundary, lazyNamed } from "@/utils/lazyModule";
@@ -67,16 +68,15 @@ function WhaleWaveReadySignal({
   return null;
 }
 
-/** 衔接大肥鱼界面进出、人格切换与主题色温变更时的全局径向水波纹扩散 */
+/** 衔接大肥鱼人格切换与主题色温变更时的全局径向水波纹扩散 */
 function WhaleWaveCoordinator() {
-  const pathname = usePathname();
+  const navigationRef = useNavigationContainerRef();
   const whaleActive = useWhaleMemory((s) => s.active);
   const whalePetVisible = useWhalePet((s) => s.visible);
   const whaleOn = whaleActive || whalePetVisible;
   const [waveMounted, setWaveMounted] = useState(
     () => useWhaleMemory.getState().active || useWhalePet.getState().visible,
   );
-  const prevPathRef = useRef<string | null>(null);
   const overlayReadyRef = useRef(false);
   const pendingWaveRef = useRef<WhaleWaveRequest | null>(null);
 
@@ -103,26 +103,19 @@ function WhaleWaveCoordinator() {
   }, []);
 
   useEffect(() => {
-    const prev = prevPathRef.current;
-    prevPathRef.current = pathname;
-    if (!prev || prev === pathname) return;
-    const isWhaleActive = useWhaleMemory.getState().active || useWhalePet.getState().visible;
-    if (!isWhaleActive) return;
-    const tint = useSettings.getState().backgroundTint;
-    if (prev === "/assistant" && pathname !== "/assistant") {
-      fireWave({ kind: "exit", tint });
-    } else if (prev !== "/assistant" && pathname === "/assistant") {
-      fireWave({ kind: "enter", tint });
-    }
-  }, [pathname, fireWave]);
-
-  useEffect(() => {
     let settingsReady = useSettings.persist.hasHydrated();
     const unsubHydrate = useSettings.persist.onFinishHydration(() => {
       settingsReady = true;
     });
     const unsubSettings = useSettings.subscribe((next, prev) => {
-      if (!settingsReady || (pathname !== "/" && pathname !== "/assistant")) return;
+      if (!settingsReady) return;
+      const currentRoute = navigationRef.isReady()
+        ? (navigationRef.getCurrentRoute() as { name?: string } | undefined)
+        : undefined;
+      const routeName = currentRoute?.name;
+      if (routeName !== "index" && routeName !== "(tabs)" && routeName !== "assistant") {
+        return;
+      }
       if (
         next.backgroundTint !== prev.backgroundTint ||
         next.appearance !== prev.appearance ||
@@ -151,7 +144,7 @@ function WhaleWaveCoordinator() {
       unsubMemory();
       unsubPet();
     };
-  }, [fireWave, pathname]);
+  }, [fireWave, navigationRef]);
 
   if (!waveMounted && !whaleOn) return null;
 
@@ -249,14 +242,69 @@ function AppNavigationTheme({ children }: PropsWithChildren) {
 export default function RootLayout() {
   const tabAnimation = useSettings((s) => s.tabAnimation);
   const reducedMotion = useReducedMotion();
-  const settingsAnimation = reducedMotion ? "none" : tabAnimation === "slide" ? "slide_from_right" : "fade";
-  const settingsAnimationDuration = tabAnimation === "slide" ? 220 : 190;
+  const screenOptions = useMemo<NonNullable<ComponentProps<typeof Stack>["screenOptions"]>>(() => {
+    const timing = {
+      animation: "timing" as const,
+      config: {
+        duration: pageTransitionDuration(tabAnimation),
+        easing: Easing.bezier(...PAGE_TRANSITION_CURVE),
+      },
+    };
+    const transitionSpec = { open: timing, close: timing };
+    const chrome: StackNavigationOptions = {
+      headerShown: false,
+      presentation: "card",
+      detachPreviousScreen: false,
+      cardOverlayEnabled: false,
+      cardShadowEnabled: false,
+      gestureDirection: "horizontal",
+    };
+    const buildInterpolator = (
+      isFarm: boolean,
+    ): NonNullable<StackNavigationOptions["cardStyleInterpolator"]> => ({
+      closing,
+      current,
+      index,
+      inverted,
+      layouts,
+      next,
+    }) => {
+      // Stationary root card under a pushed route must not allocate an offscreen alpha layer.
+      if (!isFarm && next && index === 0) return {};
+      // Farm's terrain-ready reveal owns its opening animation.
+      const progress = isFarm
+        ? Animated.add(1, Animated.multiply(closing, Animated.subtract(current.progress, 1)))
+        : current.progress;
+      const translateX = tabAnimation === "slide"
+        ? Animated.multiply(progress.interpolate({
+            inputRange: [0, 1],
+            outputRange: [pageSlideDistance(layouts.screen.width), 0],
+            extrapolate: "clamp",
+          }), inverted)
+        : 0;
+      return { cardStyle: { opacity: progress, transform: [{ translateX }] } };
+    };
+    const standardCardInterpolator = buildInterpolator(false);
+    const farmCardInterpolator = buildInterpolator(true);
+    return ({ route }): StackNavigationOptions => {
+      const isFarm = route.name === "farm";
+      if (reducedMotion || route.name === "(tabs)") return { ...chrome, animation: "none" };
+      return {
+        ...chrome,
+        animation: "default",
+        gestureEnabled: !isFarm && Platform.OS === "ios",
+        transitionSpec,
+        cardStyleInterpolator: isFarm ? farmCardInterpolator : standardCardInterpolator,
+      };
+    };
+  }, [reducedMotion, tabAnimation]);
   const { colorScheme } = useColorScheme();
   const appearance = useSettings((s) => s.appearance);
   const primaryColor = useSettings((s) => s.primaryColor);
   const isDark = colorScheme !== "light";
   const dataRevision = useDataSession(s => s.revision);
   const restoring = useDataSession(s => s.restoring);
+  const recoveryError = useDataSession(s => s.recoveryError);
   const [bootReady, setBootReady] = useState(false);
   const [bootError, setBootError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -264,10 +312,17 @@ export default function RootLayout() {
   useEffect(() => {
     let mounted = true;
     void withPendingWritesSuspended(async () => {
-      const recovered = await recoverInterruptedRestore();
-      if (recovered) await (await import('@/services/backupStorage')).hydrateBackupStores();
+      await recoverInterruptedRestore(undefined, async () => {
+        await (await import('@/services/backupStorage')).hydrateBackupStores(true);
+      });
     }).then(() => {
-      if (mounted) setBootReady(true);
+      if (mounted) {
+        useDataSession.setState({ recoveryError: '' });
+        setBootReady(true);
+        void import('@/services/removeLegacyCloudBackup')
+          .then(({ removeLegacyCloudBackup }) => removeLegacyCloudBackup())
+          .catch(() => { /* Retry cleanup on the next launch. */ });
+      }
     }).catch(error => { if (mounted) setBootError(error instanceof Error ? error.message : '数据恢复未完成'); });
     return () => { mounted = false; };
   }, [retry]);
@@ -299,52 +354,35 @@ export default function RootLayout() {
     appColorScheme.set(appearance);
   }, [appearance]);
 
-  if (!bootReady) return <GestureHandlerRootView style={{ flex: 1 }}><View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: isDark ? '#0F1014' : '#EFEFF4', gap: 16 }}>
-    {bootError ? <><Text style={{ color: isDark ? '#F5F5F7' : '#1C1C1E' }}>{bootError}</Text><Pressable onPress={() => { setBootError(''); setRetry(value => value + 1); }}><Text style={{ color: primaryColor }}>重试恢复原数据</Text></Pressable></> : <ActivityIndicator color={primaryColor} />}
+  if (!bootReady || recoveryError) return <GestureHandlerRootView style={{ flex: 1 }}><View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: isDark ? '#0F1014' : '#EFEFF4', gap: 16 }}>
+    {(bootError || recoveryError) ? <><Text style={{ color: isDark ? '#F5F5F7' : '#1C1C1E' }}>{bootError || recoveryError}</Text><Pressable onPress={() => { setBootReady(false); setBootError(''); setRetry(value => value + 1); }}><Text style={{ color: primaryColor }}>重试恢复原数据</Text></Pressable></> : <ActivityIndicator color={primaryColor} />}
   </View></GestureHandlerRootView>;
 
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <PrismThemeProvider>
         <AppNavigationTheme>
-          <AppErrorBoundary isDark={isDark} onGoHome={() => router.replace("/")}>
+          <AppErrorBoundary isDark={isDark} primaryColor={primaryColor} onGoHome={() => router.replace("/")}>
             <Stack
               key={`navigation-${dataRevision}`}
-              screenOptions={{
-                headerShown: false,
-                animation: "slide_from_bottom",
-                contentStyle: { backgroundColor: "transparent" },
-              }}
+              detachInactiveScreens={false}
+              screenOptions={screenOptions}
             >
-              <Stack.Screen name="(tabs)" options={{ animation: "none", unstable_nativeProps: { freezeOnBlur: true } }} />
-              <Stack.Screen
-                name="assistant"
-                options={{
-                  presentation: "transparentModal",
-                  animation: "none",
-                  contentStyle: { backgroundColor: "transparent" },
-                }}
-              />
-              <Stack.Screen name="import" options={{ presentation: "modal" }} />
-              <Stack.Screen name="settings/[category]" options={{ animation: settingsAnimation, animationDuration: settingsAnimationDuration }} />
-              <Stack.Screen name="whale-settings" options={{ presentation: "modal", animation: settingsAnimation, animationDuration: settingsAnimationDuration }} />
-              <Stack.Screen
-                name="farm"
-                options={{
-                  presentation: "fullScreenModal",
-                  animation: "none",
-                  contentStyle: { backgroundColor: "#081224" },
-                }}
-              />
+              <Stack.Screen name="(tabs)" />
+              <Stack.Screen name="assistant" />
+              <Stack.Screen name="settings/[category]" />
+              <Stack.Screen name="edu-import" />
+              <Stack.Screen name="import" options={{ presentation: "modal", detachPreviousScreen: false }} />
+              <Stack.Screen name="whale-settings" options={{ presentation: "modal", detachPreviousScreen: false }} />
+              <Stack.Screen name="farm" options={{ presentation: "transparentModal", detachPreviousScreen: false }} />
             </Stack>
           </AppErrorBoundary>
           {/* 全局导入任务悬浮层：分析进度弹窗 / 可拖动进度球，退出导入页后任务继续 */}
           <CourseReminderSync />
           <CourseWidgetSync />
-          <WebdavAutoSync />
           <ImportTaskOverlay />
           <StorageHealthMonitor />
-          {/* 大肥鱼进退场与主题切换径向扩散波纹层（精确锚定触发球/桌宠坐标） */}
+          {/* 大肥鱼召唤、离开与主题切换时的水波纹层 */}
           <WhaleWaveCoordinator />
           {/* 大肥鱼桌宠：从对话里叫出来后常驻在所有页面之上 */}
           <WhalePet key={`pet-${dataRevision}`} />

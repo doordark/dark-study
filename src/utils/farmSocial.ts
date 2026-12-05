@@ -1,4 +1,4 @@
-import { CROP_LABELS, RECIPES, type CropKind, type Recipe } from './farmEconomy';
+import { CROP_KINDS, CROP_LABELS, CROP_META, RECIPES, type CropKind, type Recipe } from './farmEconomy';
 import {
   applyFarmEmotionDelta,
   clearFarmEmotionRefusal,
@@ -11,7 +11,7 @@ import type { ResidentMemory } from './farmMemory';
 import { recordVerifiedGiftMemory } from './farmPersonaMemory';
 import type { TownEvent } from './farmTown';
 
-export type GiftItemId = CropKind | Recipe['id'];
+export type GiftItemId = CropKind | Recipe['id'] | 'charm';
 export type GiftTier = 'loved' | 'liked' | 'normal';
 
 export interface GiftPreference {
@@ -47,11 +47,13 @@ export const GIFT_PREFERENCES: Record<ResidentId, GiftPreference> = {
 };
 
 export function giftLabel(item: GiftItemId): string {
+  if (item === 'charm') return '铜铃纪念品';
   if (item in CROP_LABELS) return CROP_LABELS[item as CropKind];
   return RECIPES.find(r => r.id === item)?.label ?? item;
 }
 
 export function giftTierFor(who: ResidentId, item: GiftItemId): GiftTier {
+  if (item === 'charm') return 'loved';
   const pref = GIFT_PREFERENCES[who];
   if (pref.loved.includes(item)) return 'loved';
   if (pref.liked.includes(item)) return 'liked';
@@ -80,8 +82,8 @@ const DAILY_GIFT_GAIN_CAP = 2;
 function pickReturnGift(who: ResidentId, at: number): GiftReward {
   const roll = Math.abs(Math.floor(at / 1000)) % 3;
   if (who === 'gu') return { kind: 'seed', crop: 'berry', amount: 1, label: '1 粒蓝莓种子' };
-  if (who === 'door') return { kind: 'coins', amount: 16, label: '16 dark币零花' };
-  if (who === 'weigang') return roll === 0 ? { kind: 'compost', amount: 1, label: '1 份水草有机肥' } : { kind: 'coins', amount: 14, label: '14 dark币' };
+  if (who === 'door') return roll === 0 ? { kind: 'compost', amount: 1, label: '1 份木屑有机肥' } : { kind: 'seed', crop: 'wheat', amount: 1, label: '1 粒小麦种子' };
+  if (who === 'weigang') return roll === 0 ? { kind: 'compost', amount: 1, label: '1 份水草有机肥' } : { kind: 'seed', crop: 'radish', amount: 1, label: '1 粒萝卜种子' };
   if (who === 'chicken') return { kind: 'compost', amount: 1, label: '1 份捉虫有机肥' };
   if (who === 'yujie') return { kind: 'seed', crop: 'tomato', amount: 1, label: '1 粒番茄种子' };
   return { kind: 'seed', crop: 'corn', amount: 1, label: '1 粒玉米种子' };
@@ -142,7 +144,15 @@ export function evaluateResidentGift(
   const wasRefusing = isNpcRefusingChat(memory.emotion, at);
   const wasAngry = memory.mood === '生气' || memory.mood === '不悦' || wasRefusing;
   const underCap = giftedTodayCount < DAILY_GIFT_GAIN_CAP;
-  const rawGain = wasAngry ? 2 : tier === 'loved' ? 6 : tier === 'liked' ? 3 : 2;
+  const rawGain = wasAngry
+    ? (item === 'charm' ? 4 : 2)
+    : item === 'charm'
+      ? 8
+      : tier === 'loved'
+        ? 6
+        : tier === 'liked'
+          ? 3
+          : 2;
   const affinityDelta = underCap ? rawGain : 0;
   const reward = !wasAngry && tier === 'loved' && underCap ? pickReturnGift(who, at) : undefined;
   const reply = giftReactionLine(who, label, tier, wasAngry, reward?.label);
@@ -211,36 +221,40 @@ export interface ResidentWish {
   fulfilled: boolean;
 }
 
-const WISH_TEMPLATES: Record<ResidentId, { crop: CropKind; quantity: number; reason: string; rewardCoins: number }[]> = {
+const WISH_TEMPLATES: Record<ResidentId, { crop: CropKind; quantity: number; reason: string }[]> = {
   door: [
-    { crop: 'wheat', quantity: 2, reason: '想烤两条麦香面包配深夜写代码时的热茶', rewardCoins: 34 },
-    { crop: 'tomato', quantity: 2, reason: '打算给顾打下手熬一锅番茄浓汤', rewardCoins: 56 },
-    { crop: 'radish', quantity: 2, reason: '想试试顾教的清炖萝卜汤', rewardCoins: 36 },
+    { crop: 'wheat', quantity: 2, reason: '想烤两条麦香面包配深夜写代码时的热茶' },
+    { crop: 'tomato', quantity: 2, reason: '打算给顾打下手熬一锅番茄浓汤' },
+    { crop: 'radish', quantity: 2, reason: '想试试顾教的清炖萝卜汤' },
+    { crop: 'moonroot', quantity: 1, reason: '听说月光萝卜清甜解乏，熬夜写代码正合适' },
   ],
   gu: [
-    { crop: 'carrot', quantity: 2, reason: '今晚煲田园浓汤正好缺两根脆胡萝卜', rewardCoins: 68 },
-    { crop: 'berry', quantity: 2, reason: '想趁新鲜熬一罐莓果果酱给孩子们抹面包', rewardCoins: 48 },
-    { crop: 'radish', quantity: 2, reason: '天气转凉，想炖一锅热乎萝卜汤', rewardCoins: 36 },
+    { crop: 'carrot', quantity: 2, reason: '今晚煲田园浓汤正好缺两根脆胡萝卜' },
+    { crop: 'berry', quantity: 2, reason: '想趁新鲜熬一罐莓果果酱给孩子们抹面包' },
+    { crop: 'radish', quantity: 2, reason: '天气转凉，想炖一锅热乎萝卜汤' },
+    { crop: 'dewberry', quantity: 1, reason: '想摘颗露珠莓做餐后小甜点给大伙儿尝鲜' },
   ],
   xiaoba: [
-    { crop: 'corn', quantity: 2, reason: '画新地图容易饿，想烤两根玉米当夜宵', rewardCoins: 72 },
-    { crop: 'wheat', quantity: 2, reason: '想自己试着烤点小点心分给弟弟', rewardCoins: 34 },
-    { crop: 'carrot', quantity: 2, reason: '给家里厨房补点新鲜胡萝卜', rewardCoins: 68 },
+    { crop: 'corn', quantity: 2, reason: '画新地图容易饿，想烤两根玉米当夜宵' },
+    { crop: 'wheat', quantity: 2, reason: '想自己试着烤点小点心分给弟弟' },
+    { crop: 'carrot', quantity: 2, reason: '给家里厨房补点新鲜胡萝卜' },
   ],
   yujie: [
-    { crop: 'berry', quantity: 2, reason: '练汪苏泷的副歌有点干嗓子，想吃两颗甜蓝莓润润喉', rewardCoins: 50 },
-    { crop: 'tomato', quantity: 2, reason: '想做盘糖拌番茄边看小说边吃', rewardCoins: 56 },
-    { crop: 'wheat', quantity: 2, reason: '惦记着麦香面包，凑点小麦给厨房', rewardCoins: 36 },
+    { crop: 'berry', quantity: 2, reason: '练汪苏泷的副歌有点干嗓子，想吃两颗甜蓝莓润润喉' },
+    { crop: 'tomato', quantity: 2, reason: '想做盘糖拌番茄边看小说边吃' },
+    { crop: 'wheat', quantity: 2, reason: '惦记着麦香面包，凑点小麦给厨房' },
+    { crop: 'dewberry', quantity: 1, reason: '听说露珠莓清甜润嗓，唱完歌想来一颗' },
   ],
   weigang: [
-    { crop: 'radish', quantity: 2, reason: '池边守漂风大，想带点萝卜汤暖暖手', rewardCoins: 38 },
-    { crop: 'wheat', quantity: 2, reason: '想揉点麦香小饵料试试新钓位', rewardCoins: 34 },
-    { crop: 'corn', quantity: 2, reason: '听说甜玉米颗粒钓大鱼特别灵', rewardCoins: 72 },
+    { crop: 'radish', quantity: 2, reason: '池边守漂风大，想带点萝卜汤暖暖手' },
+    { crop: 'wheat', quantity: 2, reason: '想揉点麦香小饵料试试新钓位' },
+    { crop: 'corn', quantity: 2, reason: '听说甜玉米颗粒钓大鱼特别灵' },
+    { crop: 'moonroot', quantity: 1, reason: '夜钓看着月光萝卜觉得特别踏实' },
   ],
   chicken: [
-    { crop: 'wheat', quantity: 2, reason: '咕！想在鸡窝旁边藏两把最香的小麦粒', rewardCoins: 32 },
-    { crop: 'radish', quantity: 1, reason: '咕，想啄两口脆脆的小萝卜叶子', rewardCoins: 24 },
-    { crop: 'corn', quantity: 1, reason: '咕咕！金灿灿的玉米粒看着太诱人啦', rewardCoins: 42 },
+    { crop: 'wheat', quantity: 2, reason: '咕！想在鸡窝旁边藏两把最香的小麦粒' },
+    { crop: 'radish', quantity: 1, reason: '咕，想啄两口脆脆的小萝卜叶子' },
+    { crop: 'corn', quantity: 1, reason: '咕咕！金灿灿的玉米粒看着太诱人啦' },
   ],
 };
 
@@ -254,11 +268,7 @@ export function generateDailyWishes(level: number, at: number): ResidentWish[] {
     if (!pickedResidents.includes(id)) pickedResidents.push(id);
   }
   const unlockedCrops = new Set<CropKind>(
-    level >= 3
-      ? ['radish', 'wheat', 'carrot', 'berry', 'tomato', 'corn']
-      : level >= 2
-        ? ['radish', 'wheat', 'carrot', 'berry']
-        : ['radish', 'wheat'],
+    CROP_KINDS.filter(k => CROP_META[k].level <= level),
   );
 
   return pickedResidents.map((resident, idx) => {
@@ -266,6 +276,7 @@ export function generateDailyWishes(level: number, at: number): ResidentWish[] {
     const eligible = pool.filter(w => unlockedCrops.has(w.crop));
     const list = eligible.length ? eligible : pool.filter(w => w.crop === 'wheat' || w.crop === 'radish');
     const chosen = list[(seed + idx) % list.length] ?? pool[0];
+    const rewardCoins = Math.max(12, Math.round(CROP_META[chosen.crop].sell * chosen.quantity * 1.25));
     return {
       id: `wish-${date}-${resident}`,
       date,
@@ -273,7 +284,7 @@ export function generateDailyWishes(level: number, at: number): ResidentWish[] {
       crop: chosen.crop,
       quantity: chosen.quantity,
       reason: chosen.reason,
-      rewardCoins: chosen.rewardCoins,
+      rewardCoins,
       fulfilled: false,
     };
   });

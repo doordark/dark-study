@@ -2,13 +2,13 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { Pressable, Text, View, useWindowDimensions } from "react-native";
 import Animated, {
-  FadeInDown,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from "react-native-reanimated";
 
 import { PrismCard } from "@/components/prism/PrismCard";
+import { rgba, shiftColorTone } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
 
@@ -38,7 +38,7 @@ interface SuggestionCardProps {
   onPress: () => void;
 }
 
-function SuggestionCard({ item, isDark, wide, index, reducedMotion, onPress }: SuggestionCardProps) {
+function SuggestionCard({ item, isDark, wide, reducedMotion, onPress }: SuggestionCardProps) {
   const { colorScheme } = usePrismTheme();
   const tagSize = useScaledFont(11);
   const bodySize = useScaledFont(13);
@@ -48,7 +48,6 @@ function SuggestionCard({ item, isDark, wide, index, reducedMotion, onPress }: S
 
   return (
     <Animated.View
-      entering={reducedMotion ? undefined : FadeInDown.delay(120 + index * 55).springify().damping(20).stiffness(180)}
       style={[{ flexBasis: wide ? "100%" : "47%", flexGrow: 1, minWidth: 0 }, pressStyle]}
     >
       <Pressable
@@ -147,12 +146,9 @@ export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: 
 
   return (
     <View style={{ flex: 1, justifyContent: compact ? "flex-start" : "space-between", gap: 26, paddingTop: 14 }}>
-      <Animated.View
-        entering={reducedMotion ? undefined : FadeInDown.springify().damping(20)}
-        style={{ paddingHorizontal: 4 }}
-      >
+      <View style={{ paddingHorizontal: 4 }}>
         <LinearGradient
-          colors={["#38BDF8", "#818CF8"]}
+          colors={[colorScheme.primary, shiftColorTone(colorScheme.primary, isDark ? -8 : 8)]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={{
@@ -161,10 +157,10 @@ export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: 
             borderRadius: 15,
             alignItems: "center",
             justifyContent: "center",
-            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 18, color: "rgba(99,102,241,0.28)" }],
+            boxShadow: [{ offsetX: 0, offsetY: 8, blurRadius: 18, color: rgba(colorScheme.primary, 0.28) }],
           }}
         >
-          <Ionicons name="sparkles" size={22} color="#FFFFFF" />
+          <Ionicons name="sparkles" size={22} color={colorScheme.onPrimary} />
         </LinearGradient>
         <Text
           style={{
@@ -198,7 +194,7 @@ export function AssistantEmptyState({ isDark, compact, reducedMotion, onPick }: 
         >
           一句话就能调课、查课、建课表，改完会先给你确认。
         </Text>
-      </Animated.View>
+      </View>
 
       <View>
         <View

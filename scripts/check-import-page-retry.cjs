@@ -4,7 +4,7 @@ const createLoader = require("./load-project-ts.cjs");
 const calls = [];
 const pending = [true, true];
 const load = createLoader({
-  "@/services/ai": {
+  "@/services/aiImport": {
     gradeImportKey: grade => grade.name,
     dedupeGrades: (grades) => [...new Map(grades.map(grade => [grade.name, grade])).values()],
     async recognizeGradesBatch(images, key, semester, options) {

@@ -1,4 +1,5 @@
 import { BlurTargetView } from "expo-blur";
+import { useIsFocused } from "expo-router";
 import React, {
   type ComponentRef,
   useCallback,
@@ -14,7 +15,7 @@ import {
 } from "react-native";
 
 import { NativeLiquidGlassTargetView } from "@/components/LiquidGlassNative";
-import { GlassTargetProvider } from "@/components/prism/GlassTargetContext";
+import { GlassSamplingScope, GlassTargetProvider } from "@/components/prism/GlassTargetContext";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import { resolveSurfaceColor } from "@/theme/prismTokens";
@@ -47,6 +48,7 @@ export function PrismGlassHost({
 }: PrismGlassHostProps) {
   const { colorScheme, liquidGlassMode } = usePrismTheme();
   const reduceTransparency = useReducedTransparency();
+  const hostFocused = useIsFocused();
 
   const shouldCapture =
     Boolean(overlay) &&
@@ -60,7 +62,9 @@ export function PrismGlassHost({
   const bindTarget = useCallback((node: ComponentRef<typeof View> | null) => {
     targetRef.current = node;
     const nextId = node ? (findNodeHandle(node) ?? undefined) : undefined;
-    setTargetId((prev) => (prev === nextId ? prev : nextId));
+    React.startTransition(() => {
+      setTargetId((prev) => (prev === nextId ? prev : nextId));
+    });
   }, []);
 
   const TargetContainer = NativeLiquidGlassTargetView ?? BlurTargetView;
@@ -93,9 +97,11 @@ export function PrismGlassHost({
           target={shouldCapture ? targetRef : undefined}
           targetId={shouldCapture ? targetId : undefined}
         >
-          <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-            {overlay}
-          </View>
+          <GlassSamplingScope paused={!hostFocused}>
+            <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+              {overlay}
+            </View>
+          </GlassSamplingScope>
         </GlassTargetProvider>
       ) : null}
     </View>

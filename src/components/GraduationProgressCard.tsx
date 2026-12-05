@@ -1,4 +1,6 @@
+import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { Collapse } from "@/components/Collapse";
 import React, { useMemo, useState } from "react";
 import {
   Pressable,
@@ -319,7 +321,7 @@ export function GraduationProgressCard({
       </View>
 
       {/* 折叠态迷你总进度条 */}
-      {!expanded && progress.totalTargetCredits > 0 ? (
+      <Collapse open={!expanded && progress.totalTargetCredits > 0}>
         <Pressable
           onPress={() => setExpanded(true)}
           style={styles.miniProgressWrap}
@@ -340,10 +342,10 @@ export function GraduationProgressCard({
             />
           </View>
         </Pressable>
-      ) : null}
+      </Collapse>
 
       {/* 展开态详情 */}
-      {expanded ? (
+      <Collapse open={expanded}>
         <View style={styles.expandedSection}>
           {ruleHasExclusions ? (
             <View style={styles.ruleToggleRow}>
@@ -582,7 +584,7 @@ export function GraduationProgressCard({
             })}
           </View>
         </View>
-      ) : null}
+      </Collapse>
     </View>
   );
 
@@ -595,7 +597,7 @@ export function GraduationProgressCard({
         visible={editorOpen}
         onClose={() => setEditorOpen(false)}
         title="配置毕业学分目标"
-        maxHeightRatio={0.88}
+        maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
       >
         <ScrollView
           contentContainerStyle={styles.sheetScrollContent}

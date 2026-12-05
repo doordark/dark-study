@@ -107,6 +107,15 @@ function basenameLower(input: string): string {
   return (parts[parts.length - 1] ?? "").toLowerCase();
 }
 
+function isHttpsUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" && Boolean(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function withMirror(url: string, prefix: string): string {
   if (!prefix) return url;
   if (typeof applyMirrorUrl === "function") {
@@ -274,6 +283,7 @@ async function probeSingleRoute(
     ok: false,
     latencyMs: Number.POSITIVE_INFINITY,
   };
+  if (!isHttpsUrl(targetUrl)) return failMeasurement;
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   const runProbe = async (): Promise<UpdateRouteMeasurement> => {
@@ -446,7 +456,11 @@ async function fetchChecksumBestEffort(
 ): Promise<string | undefined> {
   const prefixes = routePrefixes && routePrefixes.length > 0 ? routePrefixes : [""];
   const urls = Array.from(
-    new Set(prefixes.map((prefix) => withMirror(checksumUrl, prefix)).filter(Boolean)),
+    new Set(
+      prefixes
+        .map((prefix) => withMirror(checksumUrl, prefix))
+        .filter((candidate) => Boolean(candidate) && isHttpsUrl(candidate)),
+    ),
   );
 
   for (const url of urls) {
@@ -471,7 +485,7 @@ interface GitHubReleasePayload {
   tag_name?: string;
   body?: string;
   published_at?: string;
-  assets?: { name?: string; browser_download_url?: string; size?: number }[];
+  assets?: { name?: string; browser_download_url?: string; size?: number; digest?: string }[];
 }
 
 async function fetchReleaseJsonFromUrl(
@@ -503,6 +517,19 @@ async function fetchReleaseJsonFromUrl(
     return { error: new Error("网络连接失败，请检查网络后重试") };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+function isRepositoryReleaseAsset(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    const prefix = "/" + GITHUB_REPO.toLowerCase() + "/releases/download/";
+    return url.origin === "https://github.com" && !url.username && !url.password &&
+      !url.search && !url.hash && url.pathname.toLowerCase().startsWith(prefix) &&
+      url.pathname.slice(prefix.length).split("/").length === 2;
+  } catch {
+    return false;
   }
 }
 
@@ -541,10 +568,9 @@ export async function fetchLatestRelease(
     );
 
     for (const proxyPrefix of proxyCandidates) {
-      const attempt = await fetchReleaseJsonFromUrl(
-        withMirror(apiUrl, proxyPrefix),
-        10_000,
-      );
+      const mirroredApiUrl = withMirror(apiUrl, proxyPrefix);
+      if (!isHttpsUrl(mirroredApiUrl)) continue;
+      const attempt = await fetchReleaseJsonFromUrl(mirroredApiUrl, 10_000);
       if ("data" in attempt) {
         data = attempt.data;
         lastError = null;
@@ -563,7 +589,7 @@ export async function fetchLatestRelease(
 
   const assets = data.assets ?? [];
   const asset = assets.find((a) =>
-    a.browser_download_url?.toLowerCase().endsWith(".apk"),
+    isRepositoryReleaseAsset(a.browser_download_url) && a.browser_download_url.toLowerCase().endsWith(".apk"),
   );
   if (!data.tag_name || !asset?.browser_download_url) {
     throw new Error("最新 Release 中没有找到 APK 附件");
@@ -576,18 +602,19 @@ export async function fetchLatestRelease(
     assets.find((a) => {
       const name = (a.name || basenameLower(a.browser_download_url ?? "")).toLowerCase();
       return (
-        Boolean(a.browser_download_url) &&
+        isRepositoryReleaseAsset(a.browser_download_url) &&
         (name === `${apkNameLower}.sha256` || name === `${apkNameLower}.sha256sum`)
       );
     }) ??
     assets.find((a) => {
       const name = (a.name || basenameLower(a.browser_download_url ?? "")).toLowerCase();
-      return Boolean(a.browser_download_url) && CHECKSUM_ASSET_PATTERN.test(name);
+      return isRepositoryReleaseAsset(a.browser_download_url) && CHECKSUM_ASSET_PATTERN.test(name);
     });
 
   const notes = (data.body ?? "").trim();
   const checksumUrl = checksumAsset?.browser_download_url;
-  let sha256 = extractSha256FromText(notes, apkFilename);
+  const assetDigest = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest ?? "")?.[1];
+  let sha256 = assetDigest?.toLowerCase() ?? extractSha256FromText(notes, apkFilename);
   if (!sha256 && checksumUrl) {
     let checksumPrefixes: string[];
     if (options?.orderedPrefixes?.length || options?.mirrorPrefix !== undefined) {
@@ -700,28 +727,29 @@ async function inspectApkFile(
 }
 
 function buildCandidateUrls(url: string, options?: ApkDownloadOptions): string[] {
-  if (!options) return [url];
   const prefixes: string[] = [];
-  if (options.mirrorPrefix !== undefined) {
-    prefixes.push(options.mirrorPrefix);
+  if (options) {
+    if (options.mirrorPrefix !== undefined) {
+      prefixes.push(options.mirrorPrefix);
+    }
+    if (options.fallbackMirrors !== undefined) {
+      prefixes.push(...options.fallbackMirrors);
+    } else if (options.mirrorPrefix) {
+      prefixes.push("");
+    }
   }
-  if (options.fallbackMirrors !== undefined) {
-    prefixes.push(...options.fallbackMirrors);
-  } else if (options.mirrorPrefix) {
-    prefixes.push("");
-  }
-  if (prefixes.length === 0) return [url];
+  if (prefixes.length === 0) prefixes.push("");
 
   const candidates: string[] = [];
   const seen = new Set<string>();
   for (const prefix of prefixes) {
     const candidate = withMirror(url, prefix);
-    if (candidate && !seen.has(candidate)) {
+    if (candidate && isHttpsUrl(candidate) && !seen.has(candidate)) {
       seen.add(candidate);
       candidates.push(candidate);
     }
   }
-  return candidates.length > 0 ? candidates : [url];
+  return candidates;
 }
 
 /** 确认 APK 存在、非空，并在可读时校验 ZIP 魔数与可选 SHA-256 */
@@ -738,9 +766,7 @@ export async function verifyApk(
     const normalizedExpected = rawExpected ? rawExpected.toLowerCase() : undefined;
 
     const inspected = await inspectApkFile(fileUri, info.size, Boolean(normalizedExpected));
-    if (!inspected.readable) {
-      return !normalizedExpected;
-    }
+    if (!inspected.readable) return false;
     if (!inspected.isZip) return false;
     if (normalizedExpected && inspected.sha256 !== normalizedExpected) {
       return false;
@@ -767,6 +793,15 @@ export function createApkDownload(
 
   const promise = (async () => {
     try {
+      const expectedSha256 = options?.expectedSha256?.trim().toLowerCase();
+      if (!expectedSha256 || !HEX64_EXACT.test(expectedSha256)) {
+        throw new Error("缺少安装包 SHA-256 校验摘要，为保证安全已拒绝下载");
+      }
+      const candidates = buildCandidateUrls(url, options);
+      if (!candidates.length) {
+        throw new Error("仅支持通过 HTTPS 安全链接下载更新包");
+      }
+
       // Android 上 createDownloadResumable 不会自动建目录。
       await FileSystem.makeDirectoryAsync(apkDirUri(), { intermediates: true });
       checkCancelled();
@@ -781,8 +816,6 @@ export function createApkDownload(
       );
       checkCancelled();
 
-      const candidates = buildCandidateUrls(url, options);
-      const expectedSha256 = options?.expectedSha256?.trim().toLowerCase();
       let lastError: unknown = null;
 
       for (let i = 0; i < candidates.length; i++) {
@@ -810,12 +843,12 @@ export function createApkDownload(
             throw new Error("安装包为空，请重新下载");
           }
           options?.onVerifying?.();
-          const inspected = await inspectApkFile(r.uri, info.size, Boolean(expectedSha256), () => cancelled);
+          const inspected = await inspectApkFile(r.uri, info.size, true, () => cancelled);
           checkCancelled();
-          if (inspected.readable && !inspected.isZip) {
+          if (!inspected.readable || !inspected.isZip) {
             throw new Error("安装包文件损坏，请重新下载");
           }
-          if (expectedSha256 && inspected.sha256 !== expectedSha256) {
+          if (inspected.sha256 !== expectedSha256) {
             throw new Error("安装包完整性校验失败（SHA-256 不匹配），请重新下载");
           }
           return r.uri;
@@ -849,7 +882,7 @@ export function createApkDownload(
 
 /** 调起系统安装器覆盖安装（同包名、更高 versionCode，用户数据自动保留） */
 export async function installApk(fileUri: string): Promise<void> {
-  const contentUri = await FileSystem.getContentUriAsync(fileUri);
+  const contentUri = fileUri.startsWith("content://") ? fileUri : await FileSystem.getContentUriAsync(fileUri);
   await startActivityAsync("android.intent.action.VIEW", {
     data: contentUri,
     type: APK_MIME,

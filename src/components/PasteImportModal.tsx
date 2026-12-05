@@ -1,10 +1,9 @@
 import React, { useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
-import { PrismButton, PrismSheet } from "@/components/prism";
+import { PrismButton, PrismSheet, PrismTextField } from "@/components/prism";
 import type { TaskKind } from "@/store/useImportTask";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 
 const PLACEHOLDERS: Record<TaskKind, string> = {
   schedule:
@@ -26,17 +25,18 @@ export function PasteImportModal({
   kind,
   subtitle,
   onClose,
+  onExited,
   onSubmit,
 }: {
   visible: boolean;
   kind: TaskKind;
   subtitle?: string;
   onClose: () => void;
+  onExited?: () => void;
   onSubmit: (text: string) => void;
 }) {
   const { colorScheme } = usePrismTheme();
   const subSize = useScaledFont(12);
-  const inputSize = useScaledFont(13);
   const hintSize = useScaledFont(11);
   const [text, setText] = useState("");
 
@@ -49,7 +49,7 @@ export function PasteImportModal({
   };
 
   return (
-    <PrismSheet visible={visible} onClose={onClose} title={TITLES[kind]}>
+    <PrismSheet visible={visible} onClose={onClose} onExited={onExited} title={TITLES[kind]}>
       <View style={styles.body}>
         {subtitle ? (
           <Text
@@ -62,21 +62,14 @@ export function PasteImportModal({
           </Text>
         ) : null}
 
-        <TextInput
+        <PrismTextField
+          accessibilityLabel={TITLES[kind]}
           value={text}
           onChangeText={setText}
           multiline
           textAlignVertical="top"
           placeholder={PLACEHOLDERS[kind]}
-          placeholderTextColor={colorScheme.onSurfaceVariant}
-          style={[
-            styles.textArea,
-            {
-              fontSize: inputSize,
-              backgroundColor: resolveSurfaceColor(colorScheme, "block"),
-              color: colorScheme.onSurface,
-            },
-          ]}
+          inputStyle={styles.textArea}
         />
 
         <View style={styles.footerRow}>
@@ -130,8 +123,8 @@ const styles = StyleSheet.create({
   textArea: {
     minHeight: 164,
     maxHeight: 280,
-    borderRadius: AppCorner.md,
-    padding: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
     lineHeight: 20,
   },
   footerRow: {

@@ -19,6 +19,7 @@ import {
 } from './farmVisitors';
 import type { NightSoloEvent } from './farmSleep';
 import { restoreRandomEventState, type FarmRandomEventState } from './farmRandomEvents';
+import { restoreHouseState, type FarmHouseState } from './farmHouseState';
 
 export type FarmPeriod = 'morning' | 'noon' | 'evening' | 'night';
 export type FarmWeather = 'clear' | 'rain';
@@ -112,6 +113,8 @@ export interface FarmTownState {
   randomEventsEnabled?: boolean;
   /** 是否在地图上展示人物像素情绪动作贴图（默认开启） */
   emotionSpritesEnabled?: boolean;
+  /** 多房间像素小屋持久状态（玉洁房间衣物、客厅电视、餐桌聚餐与安神汤） */
+  house?: FarmHouseState;
 }
 
 export interface FarmNeedsSnapshot {
@@ -278,6 +281,9 @@ export function restoreTownState(raw: unknown, level = 1, at = 0): FarmTownState
   if (typeof v.whaleSyncEnabled === 'boolean') base.whaleSyncEnabled = v.whaleSyncEnabled;
   if (typeof v.randomEventsEnabled === 'boolean') base.randomEventsEnabled = v.randomEventsEnabled;
   if (typeof v.emotionSpritesEnabled === 'boolean') base.emotionSpritesEnabled = v.emotionSpritesEnabled;
+  if (v.house && typeof v.house === 'object') {
+    base.house = restoreHouseState(v.house);
+  }
 
   return base;
 }
@@ -685,8 +691,12 @@ export function pickAutonomousDutyAction(
   duty: ResidentDuty | undefined,
   needs: FarmNeedsSnapshot | undefined,
   affinity: number,
+  options?: { mood?: string; sleepDeprived?: boolean },
 ): { duty: ResidentDuty; waypoint: WaypointId; bubble: string } | null {
   if (!duty || !needs || needs.period === 'night') return null;
+  if (options?.sleepDeprived || options?.mood === '不悦' || options?.mood === '生气') {
+    return null;
+  }
   if (duty === 'water') {
     if (needs.dryPlots <= 0) return null;
     if (needs.water <= 0) {
@@ -741,7 +751,9 @@ export function compileFarmGazette(options: {
     stories.push(`【暖心专栏】${studyNote}`);
   }
 
-  const sleepDeprived = isFarmSleepDeprived(town.visitors, day);
+  const sleepDeprived = town.visitors?.sleepDeprivedUntil
+    ? isFarmSleepDeprived(town.visitors, day, at)
+    : isFarmSleepDeprived(town.visitors, day);
   if (sleepDeprived) {
     stories.push(
       '【睡眠警报】昨夜黑暗邪恶形态的徐睡阴裹被子扛电脑来农场疯狂打瓦大喊“A大五个”，全员睡眠不足顶着黑眼圈吐槽不断，顾一早熬了安神热汤！',

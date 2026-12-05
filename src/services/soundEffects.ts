@@ -1,5 +1,5 @@
 import { createAudioPlayer, setAudioModeAsync, type AudioPlayer, type AudioSource } from "expo-audio";
-import { AppState } from "react-native";
+import { AppState, NativeModules, Platform } from "react-native";
 import { useSoundEffects } from "@/store/useSoundEffects";
 import type { Mood } from "@/services/whaleVoiceText";
 
@@ -75,23 +75,45 @@ export interface PlaySfxOptions {
   bypassToggle?: boolean;
 }
 
-const MAX_ACTIVE_PLAYERS = 4;
+const MAX_ACTIVE_PLAYERS = 8;
 const MAX_COOLDOWN_ENTRIES = 32;
 const COOLDOWN_MS = 160;
 const COOLDOWN_TTL_MS = COOLDOWN_MS * 4;
 const GLOBAL_COOLDOWN_MS = 90;
 const SAFETY_TIMEOUT_MS = 4000;
 
+interface LowLatencySfxNative {
+  preload?: (entries: { id: string; uri: string }[]) => Promise<number>;
+  isLoaded?: (id: string) => boolean;
+  playSync?: (id: string, volume: number, rate: number) => boolean;
+  release?: () => void;
+}
+
 interface ActiveHandle {
   player: AudioPlayer;
   cleanup: () => void;
 }
 
+interface PooledNoteEntry {
+  player: AudioPlayer;
+  sub?: { remove(): void };
+  rewound: boolean;
+}
+
 const activeHandles = new Set<ActiveHandle>();
+const starScalePool = new Map<SfxId, PooledNoteEntry>();
 const lastPlayedAt = new Map<SfxId, number>();
 let lastGlobalPlayedAt = 0;
 let playGeneration = 0;
+let starScaleGeneration = 0;
 let audioModeReady: Promise<void> | null = null;
+let audioModeConfigured = false;
+let nativeStarScalePreloading: Promise<void> | null = null;
+
+function getLowLatencySfx(): LowLatencySfxNative | undefined {
+  if (Platform?.OS !== "android") return undefined;
+  return NativeModules?.LowLatencySfx as LowLatencySfxNative | undefined;
+}
 
 function pruneLastPlayedAt(now: number) {
   for (const [key, ts] of lastPlayedAt) {
@@ -106,16 +128,25 @@ function pruneLastPlayedAt(now: number) {
   }
 }
 
-function ensureAudioMode() {
+function ensureAudioMode(force = false) {
+  if (force) {
+    audioModeReady = null;
+    audioModeConfigured = false;
+  }
   if (!audioModeReady) {
     audioModeReady = setAudioModeAsync({
       interruptionMode: "mixWithOthers",
       shouldPlayInBackground: false,
       allowsRecording: false,
-      playsInSilentMode: false,
-    }).catch(() => {
-      audioModeReady = null;
-    });
+      playsInSilentMode: true,
+    })
+      .then(() => {
+        audioModeConfigured = true;
+      })
+      .catch(() => {
+        audioModeReady = null;
+        audioModeConfigured = false;
+      });
   }
   return audioModeReady;
 }
@@ -131,12 +162,101 @@ export function releaseSfxMemory() {
   lastGlobalPlayedAt = 0;
 }
 
+export function releaseStarScalePool() {
+  starScaleGeneration += 1;
+  for (const entry of starScalePool.values()) {
+    try {
+      entry.sub?.remove();
+    } catch {}
+    try {
+      entry.player.pause();
+    } catch {}
+    try {
+      entry.player.remove();
+    } catch {}
+  }
+  starScalePool.clear();
+}
+
 export function stopAllSfx() {
   playGeneration += 1;
+  starScaleGeneration += 1;
   for (const handle of [...activeHandles]) {
     disposeHandle(handle);
   }
+  releaseStarScalePool();
+  try {
+    getLowLatencySfx()?.release?.();
+  } catch {}
   releaseSfxMemory();
+}
+
+function spawnAndPlay(id: SfxId, opts: PlaySfxOptions, gen: number) {
+  if (gen !== playGeneration) return;
+  if (AppState.currentState === "background" || AppState.currentState === "inactive") return;
+  if (!opts.bypassToggle && !useSoundEffects.getState().on) return;
+
+  try {
+    while (activeHandles.size >= MAX_ACTIVE_PLAYERS) {
+      const oldest = activeHandles.values().next().value;
+      if (!oldest) break;
+      disposeHandle(oldest);
+    }
+
+    const player = createAudioPlayer(SFX_ASSETS[id], {
+      updateInterval: 80,
+      keepAudioSessionActive: false,
+    });
+
+    const vol = opts.volume ?? 0.58;
+    player.volume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.58));
+
+    if (opts.rate && Number.isFinite(opts.rate) && Math.abs(opts.rate - 1) > 0.01) {
+      const clampedRate = Math.max(0.65, Math.min(1.65, opts.rate));
+      try {
+        player.shouldCorrectPitch = false;
+        player.setPlaybackRate(clampedRate);
+      } catch {
+        // Some web browsers or codecs ignore pitch-uncorrected playback rate.
+      }
+    }
+
+    let finished = false;
+    let subscription: { remove(): void } | undefined;
+    const timer = setTimeout(() => disposeHandle(handle), SAFETY_TIMEOUT_MS);
+
+    const handle: ActiveHandle = {
+      player,
+      cleanup: () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        try {
+          subscription?.remove();
+        } catch {}
+        try {
+          player.pause();
+        } catch {}
+        try {
+          player.remove();
+        } catch {}
+      },
+    };
+
+    activeHandles.add(handle);
+    try {
+      subscription = player.addListener("playbackStatusUpdate", (status) => {
+        if (status.didJustFinish || status.error) {
+          disposeHandle(handle);
+        }
+      });
+      player.play();
+    } catch {
+      disposeHandle(handle);
+    }
+  } catch {
+    // Sound effects must never interrupt gameplay or UI interactions.
+  }
 }
 
 export function playSfx(id: SfxId, opts: PlaySfxOptions = {}): void {
@@ -163,72 +283,12 @@ export function playSfx(id: SfxId, opts: PlaySfxOptions = {}): void {
   lastPlayedAt.set(id, now);
 
   const gen = playGeneration;
+  if (audioModeConfigured) {
+    spawnAndPlay(id, opts, gen);
+    return;
+  }
   void ensureAudioMode().then(() => {
-    if (gen !== playGeneration) return;
-    if (AppState.currentState === "background" || AppState.currentState === "inactive") return;
-    if (!opts.bypassToggle && !useSoundEffects.getState().on) return;
-
-    try {
-      while (activeHandles.size >= MAX_ACTIVE_PLAYERS) {
-        const oldest = activeHandles.values().next().value;
-        if (!oldest) break;
-        disposeHandle(oldest);
-      }
-
-      const player = createAudioPlayer(SFX_ASSETS[id], {
-        updateInterval: 80,
-        keepAudioSessionActive: false,
-      });
-
-      const vol = opts.volume ?? 0.58;
-      player.volume = Math.max(0, Math.min(1, Number.isFinite(vol) ? vol : 0.58));
-
-      if (opts.rate && Number.isFinite(opts.rate) && Math.abs(opts.rate - 1) > 0.01) {
-        const clampedRate = Math.max(0.65, Math.min(1.65, opts.rate));
-        try {
-          player.shouldCorrectPitch = false;
-          player.setPlaybackRate(clampedRate);
-        } catch {
-          // Some web browsers or codecs ignore pitch-uncorrected playback rate.
-        }
-      }
-
-      let finished = false;
-      let subscription: { remove(): void } | undefined;
-      const timer = setTimeout(() => disposeHandle(handle), SAFETY_TIMEOUT_MS);
-
-      const handle: ActiveHandle = {
-        player,
-        cleanup: () => {
-          if (finished) return;
-          finished = true;
-          clearTimeout(timer);
-          try {
-            subscription?.remove();
-          } catch {}
-          try {
-            player.pause();
-          } catch {}
-          try {
-            player.remove();
-          } catch {}
-        },
-      };
-
-      activeHandles.add(handle);
-      try {
-        subscription = player.addListener("playbackStatusUpdate", (status) => {
-          if (status.didJustFinish || status.error) {
-            disposeHandle(handle);
-          }
-        });
-        player.play();
-      } catch {
-        disposeHandle(handle);
-      }
-    } catch {
-      // Sound effects must never interrupt gameplay or UI interactions.
-    }
+    spawnAndPlay(id, opts, gen);
   });
 }
 
@@ -276,11 +336,159 @@ export function resolveStarScaleSfx(stepIndex: number): SfxId {
   return STAR_SCALE_SFX[clamped];
 }
 
+/** 预加载七声音阶音频（Android 走原生 SoundPool 内存 PCM，其余与首帧降级走预加载池） */
+export async function preloadStarScaleNotes(): Promise<void> {
+  const gen = starScaleGeneration;
+  if (AppState.currentState !== "active") return;
+
+  await ensureAudioMode(true);
+  if (gen !== starScaleGeneration || AppState.currentState !== "active") return;
+
+  const nativeSfx = getLowLatencySfx();
+  if (nativeSfx?.preload && !nativeStarScalePreloading) {
+    const ids: SfxId[] = [...STAR_SCALE_SFX, "star_constellation"];
+    nativeStarScalePreloading = (async () => {
+      try {
+        const { Asset } = await import("expo-asset");
+        const entries = (
+          await Promise.all(
+            ids.map(async (id) => {
+              const asset = Asset.fromModule(SFX_ASSETS[id] as number);
+              if (!asset.localUri) {
+                await asset.downloadAsync();
+              }
+              const uri = asset.localUri || asset.uri;
+              return uri ? { id, uri } : null;
+            }),
+          )
+        ).filter((item): item is { id: SfxId; uri: string } => item !== null);
+        if (
+          entries.length > 0 &&
+          gen === starScaleGeneration &&
+          AppState.currentState === "active"
+        ) {
+          await nativeSfx.preload?.(entries);
+        }
+      } catch {
+        // Fallback to expo-audio pool when native SoundPool preload fails.
+      } finally {
+        nativeStarScalePreloading = null;
+      }
+    })();
+  }
+
+  if (gen !== starScaleGeneration || AppState.currentState !== "active") return;
+
+  try {
+    for (const id of STAR_SCALE_SFX) {
+      if (gen !== starScaleGeneration || AppState.currentState !== "active") {
+        releaseStarScalePool();
+        return;
+      }
+      if (starScalePool.has(id)) continue;
+      const player = createAudioPlayer(SFX_ASSETS[id], {
+        updateInterval: 200,
+        keepAudioSessionActive: true,
+      });
+      player.volume = 0.72;
+      const entry: PooledNoteEntry = { player, rewound: true };
+      entry.sub = player.addListener("playbackStatusUpdate", (status) => {
+        if (status.didJustFinish) {
+          if (starScalePool.get(id) !== entry) return;
+          try {
+            player.pause();
+          } catch {}
+          if (typeof player.seekTo === "function") {
+            void player
+              .seekTo(0)
+              .then(() => {
+                if (starScalePool.get(id) === entry) {
+                  entry.rewound = true;
+                }
+              })
+              .catch(() => {
+                if (starScalePool.get(id) === entry) {
+                  entry.rewound = false;
+                }
+              });
+          } else {
+            entry.rewound = true;
+          }
+        }
+      });
+      starScalePool.set(id, entry);
+    }
+  } catch {
+    // Keep fallback path intact when pooled player initialization fails.
+  }
+
+  if (nativeStarScalePreloading) {
+    await nativeStarScalePreloading;
+  }
+}
+
 export function playStarScaleNote(
   stepIndex: number,
   opts: Omit<PlaySfxOptions, "rate"> = {},
 ): SfxId {
   const id = resolveStarScaleSfx(stepIndex);
+  if (AppState.currentState === "background" || AppState.currentState === "inactive") return id;
+  if (!opts.bypassToggle) {
+    const store = useSoundEffects.getState();
+    if (!store.loaded) void store.hydrate();
+    if (!store.on) return id;
+  }
+
+  const vol = Math.max(0, Math.min(1, Number.isFinite(opts.volume) ? (opts.volume as number) : 0.72));
+  const nativeSfx = getLowLatencySfx();
+  if (nativeSfx?.playSync) {
+    try {
+      if (nativeSfx.playSync(id, vol, 1.0)) {
+        return id;
+      }
+    } catch {
+      // Fall through to pooled/standard player on unexpected native errors.
+    }
+  }
+
+  const pooled = starScalePool.get(id);
+  if (pooled) {
+    try {
+      pooled.player.volume = vol;
+      if (pooled.rewound) {
+        pooled.rewound = false;
+        pooled.player.play();
+        return id;
+      }
+      if (typeof pooled.player.seekTo === "function") {
+        const gen = starScaleGeneration;
+        void pooled.player
+          .seekTo(0)
+          .then(() => {
+            if (
+              gen !== starScaleGeneration ||
+              starScalePool.get(id) !== pooled ||
+              AppState.currentState !== "active"
+            ) {
+              return;
+            }
+            pooled.rewound = false;
+            try {
+              pooled.player.play();
+            } catch {}
+          })
+          .catch(() => {
+            // Do not invoke play() on a potentially released or failed player.
+          });
+        return id;
+      }
+      pooled.player.play();
+      return id;
+    } catch {
+      // Fall through to standard playSfx if pooled player failed.
+    }
+  }
+
   playSfx(id, { volume: 0.72, ignoreCooldown: true, ...opts });
   return id;
 }

@@ -1,6 +1,7 @@
 import { NIGHT_GLASS_EDGE, NIGHT_GLASS_FILL } from "@/components/nightSky/NightSkyStyles";
 import { rgba, shiftColorTone } from "@/theme/hct";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { tapHaptic } from "@/utils/haptics";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { memo, useCallback, useMemo, useState } from "react";
 import {
@@ -14,6 +15,8 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path } from "react-native-svg";
 
 import {
@@ -127,7 +130,7 @@ const ConstellationCard = memo(function ConstellationCard({
               lit ? styles.litBadgeTextUnlocked : styles.litBadgeTextLocked,
             ]}
           >
-            {lit ? "✦ 已点亮" : "未点亮"}
+            {lit ? "已点亮" : "未点亮"}
           </Text>
         </View>
         {active ? (
@@ -193,6 +196,8 @@ const StarAtlasModalBody = memo(function StarAtlasModalBody({
   onSelectConstellation,
   onClose,
 }: Omit<StarAtlasModalProps, "visible">) {
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const unlockedConstellations = useMemo(
     () => new Set(chronicle.unlockedConstellations ?? []),
     [chronicle.unlockedConstellations],
@@ -223,12 +228,20 @@ const StarAtlasModalBody = memo(function StarAtlasModalBody({
   return (
     <Modal
       transparent
-      animationType="fade"
+      animationType={reducedMotion ? "none" : "fade"}
       statusBarTranslucent
       visible
       onRequestClose={onClose}
     >
-      <View style={styles.modalBackdrop}>
+      <View
+        style={[
+          styles.modalBackdrop,
+          {
+            paddingTop: Math.max(24, insets.top + 16),
+            paddingBottom: Math.max(24, insets.bottom + 16),
+          },
+        ]}
+      >
         <Pressable
           accessibilityLabel="关闭夜航星图录"
           onPress={onClose}
@@ -237,16 +250,21 @@ const StarAtlasModalBody = memo(function StarAtlasModalBody({
         <View style={styles.atlasCard}>
           <View style={styles.modalHeader}>
             <View style={styles.headerTextWrap}>
-              <Text style={styles.eyebrow}>STAR ATLAS</Text>
-              <Text style={styles.modalTitle}>
-                {`夜航星图录 · ${unlockedCount}/${NIGHT_CONSTELLATIONS.length}`}
-              </Text>
+              <View style={styles.titleLine}>
+                <Text style={styles.modalTitle}>星图录</Text>
+                <Text style={styles.atlasCountText}>
+                  {`${unlockedCount} / ${NIGHT_CONSTELLATIONS.length}`}
+                </Text>
+              </View>
             </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="关闭星图录"
               hitSlop={10}
-              onPress={onClose}
+              onPress={() => {
+                tapHaptic();
+                onClose();
+              }}
               style={({ pressed }) => [
                 styles.closeButton,
                 pressed ? styles.closeButtonPressed : null,
@@ -259,15 +277,15 @@ const StarAtlasModalBody = memo(function StarAtlasModalBody({
           <View style={styles.statsRow}>
             <View style={styles.statPill}>
               <Text style={styles.statValue}>{chronicle.visits}</Text>
-              <Text style={styles.statLabel}>夜航次数</Text>
+              <Text style={styles.statLabel}>夜航</Text>
             </View>
             <View style={styles.statPill}>
               <Text style={styles.statValue}>{chronicle.totalStarsCollected}</Text>
-              <Text style={styles.statLabel}>总拾星</Text>
+              <Text style={styles.statLabel}>拾星</Text>
             </View>
             <View style={styles.statPill}>
               <Text style={styles.statValue}>{wishCount}</Text>
-              <Text style={styles.statLabel}>已藏星愿</Text>
+              <Text style={styles.statLabel}>心愿</Text>
             </View>
           </View>
 
@@ -290,7 +308,7 @@ const StarAtlasModalBody = memo(function StarAtlasModalBody({
 
             <View style={styles.badgesSection}>
               <View style={styles.badgesHeader}>
-                <Text style={styles.sectionLabel}>隐秘星徽</Text>
+                <Text style={styles.sectionLabel}>夜空徽记</Text>
                 <Text style={styles.sectionCount}>
                   {`${unlockedBadges.size}/${badgeEntries.length}`}
                 </Text>
@@ -375,6 +393,8 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
   onClose,
 }: Omit<WishComposerModalProps, "visible">) {
   const { colorScheme, isDark } = usePrismTheme();
+  const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const accent = isDark ? colorScheme.primary : shiftColorTone(colorScheme.primary, 35);
   const [draft, setDraft] = useState("");
   const trimmed = draft.trim();
@@ -396,14 +416,20 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
   return (
     <Modal
       transparent
-      animationType="fade"
+      animationType={reducedMotion ? "none" : "fade"}
       statusBarTranslucent
       visible
       onRequestClose={onClose}
     >
       <KeyboardAvoidingView
         behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={styles.modalBackdrop}
+        style={[
+          styles.modalBackdrop,
+          {
+            paddingTop: Math.max(24, insets.top + 16),
+            paddingBottom: Math.max(24, insets.bottom + 16),
+          },
+        ]}
       >
         <Pressable
           accessibilityLabel="关闭星愿胶囊"
@@ -413,16 +439,19 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
         <View style={styles.wishCard}>
           <View style={styles.modalHeader}>
             <View style={styles.headerTextWrap}>
-              <Text style={styles.eyebrow}>
-                {`WISH CAPSULE · ${constellationName}`}
-              </Text>
-              <Text style={styles.modalTitle}>把心愿封进星光</Text>
+              <View style={styles.titleLine}>
+                <Text style={styles.modalTitle}>写给今夜</Text>
+                <Text style={styles.wishConstellationSub}>{constellationName}</Text>
+              </View>
             </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="关闭星愿弹窗"
               hitSlop={10}
-              onPress={onClose}
+              onPress={() => {
+                tapHaptic();
+                onClose();
+              }}
               style={({ pressed }) => [
                 styles.closeButton,
                 pressed ? styles.closeButtonPressed : null,
@@ -432,16 +461,12 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
             </Pressable>
           </View>
 
-          <Text style={styles.wishSubcopy}>
-            写下一句短愿寄给今夜星河，未来的某次夜航它会化作回响飘过。
-          </Text>
-
           <View style={styles.inputWrap}>
             <TextInput
               value={draft}
               onChangeText={setDraft}
               maxLength={36}
-              placeholder="写下今晚的小小心愿（最多 36 字）…"
+              placeholder="写一句想留给今晚的话…"
               placeholderTextColor="rgba(148,163,184,0.52)"
               selectionColor={accent}
               returnKeyType="send"
@@ -454,7 +479,7 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
           <View style={styles.actionRow}>
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="放飞星愿"
+              accessibilityLabel="寄出心愿"
               accessibilityState={{ disabled: !trimmed }}
               disabled={!trimmed}
               onPress={handleSend}
@@ -470,28 +495,28 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
                   !trimmed ? styles.primaryButtonTextDisabled : { color: accent },
                 ]}
               >
-                放飞星愿 ✦
+                寄出
               </Text>
             </Pressable>
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="不写字直接召唤一颗许愿流星"
+              accessibilityLabel="不写字直接放一颗流星"
               onPress={onQuickMeteor}
               style={({ pressed }) => [
                 styles.secondaryButton,
                 pressed ? { backgroundColor: rgba(accent, 0.16) } : null,
               ]}
             >
-              <Text style={styles.secondaryButtonText}>直接召唤一颗流星</Text>
+              <Text style={styles.secondaryButtonText}>放一颗流星</Text>
             </Pressable>
           </View>
 
           <View style={styles.recentSection}>
             <View style={styles.badgesHeader}>
-              <Text style={styles.sectionLabel}>近期星愿</Text>
+              <Text style={styles.sectionLabel}>已寄出的心愿</Text>
               <Text style={styles.sectionCount}>
-                {wishes.length > 0 ? `共 ${wishes.length} 枚` : "星匣暂空"}
+                {wishes.length > 0 ? `共 ${wishes.length} 句` : "暂空"}
               </Text>
             </View>
             {recentWishes.length > 0 ? (
@@ -503,20 +528,23 @@ const WishComposerModalBody = memo(function WishComposerModalBody({
                 {recentWishes.map((wish) => (
                   <View key={wish.id} style={styles.wishItem}>
                     <Text numberOfLines={1} style={styles.wishItemText}>
-                      {`✦ ${wish.text}`}
+                      {wish.text}
                     </Text>
-                    <Text numberOfLines={1} style={styles.wishItemMeta}>
-                      {wish.echoedAt
-                        ? `${wish.constellationName} · 已回响`
-                        : wish.constellationName}
-                    </Text>
+                    <View style={styles.wishMetaRow}>
+                      <Text numberOfLines={1} style={styles.wishItemMeta}>
+                        {wish.constellationName}
+                      </Text>
+                      {wish.echoedAt ? (
+                        <View style={styles.echoedTag}>
+                          <Text style={styles.echoedTagText}>已回响</Text>
+                        </View>
+                      ) : null}
+                    </View>
                   </View>
                 ))}
               </ScrollView>
             ) : (
-              <Text style={styles.emptyWishHint}>
-                还没有藏下星愿，放飞第一颗属于今晚的流星吧。
-              </Text>
+              <Text style={styles.emptyWishHint}>今晚还没有寄出心愿</Text>
             )}
           </View>
         </View>
@@ -545,7 +573,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "center",
     alignItems: "center",
-    backgroundColor: "rgba(3,7,20,0.8)",
+    backgroundColor: "rgba(3,6,16,0.84)",
     paddingHorizontal: 18,
     paddingVertical: 24,
   },
@@ -557,8 +585,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: NIGHT_GLASS_EDGE,
     backgroundColor: NIGHT_GLASS_FILL,
-    paddingHorizontal: 16,
-    paddingTop: 16,
+    paddingHorizontal: 18,
+    paddingTop: 18,
     paddingBottom: 14,
   },
   wishCard: {
@@ -569,8 +597,8 @@ const styles = StyleSheet.create({
     borderColor: NIGHT_GLASS_EDGE,
     backgroundColor: NIGHT_GLASS_FILL,
     paddingHorizontal: 18,
-    paddingTop: 16,
-    paddingBottom: 16,
+    paddingTop: 18,
+    paddingBottom: 18,
   },
   modalHeader: {
     flexDirection: "row",
@@ -581,18 +609,27 @@ const styles = StyleSheet.create({
   headerTextWrap: {
     flex: 1,
   },
-  eyebrow: {
-    color: "rgba(125,211,252,0.84)",
-    fontSize: 9.5,
-    fontWeight: "700",
-    letterSpacing: 3,
+  titleLine: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 10,
   },
   modalTitle: {
-    color: "#F1F5F9",
-    fontSize: 16.5,
-    fontWeight: "700",
-    marginTop: 4,
-    letterSpacing: 0.4,
+    fontFamily: Platform.select({ ios: "Songti SC", android: "serif", default: "serif" }),
+    color: "#F5F2EA",
+    fontSize: 18,
+    fontWeight: "600",
+    letterSpacing: 1.4,
+  },
+  atlasCountText: {
+    color: "rgba(253,230,138,0.72)",
+    fontSize: 12,
+    letterSpacing: 1,
+  },
+  wishConstellationSub: {
+    color: "rgba(248,232,196,0.68)",
+    fontSize: 12,
+    letterSpacing: 1.2,
   },
   closeButton: {
     width: 32,
@@ -788,12 +825,6 @@ const styles = StyleSheet.create({
     fontSize: 9.5,
     marginTop: 3,
   },
-  wishSubcopy: {
-    color: "rgba(203,213,225,0.74)",
-    fontSize: 11.5,
-    lineHeight: 17,
-    marginTop: 8,
-  },
   inputWrap: {
     marginTop: 12,
     borderRadius: 16,
@@ -896,9 +927,24 @@ const styles = StyleSheet.create({
     color: "#E2E8F0",
     fontSize: 11.5,
   },
+  wishMetaRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
   wishItemMeta: {
     color: "rgba(253,230,138,0.7)",
     fontSize: 10,
+  },
+  echoedTag: {
+    borderRadius: 999,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    backgroundColor: "rgba(253,230,138,0.12)",
+  },
+  echoedTagText: {
+    color: "rgba(253,230,138,0.82)",
+    fontSize: 9.5,
   },
   emptyWishHint: {
     color: "rgba(148,163,184,0.68)",

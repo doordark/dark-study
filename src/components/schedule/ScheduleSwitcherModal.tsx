@@ -9,14 +9,19 @@ import {
   PrismSheet,
 } from "@/components/prism";
 import { useStore } from "@/store/useStore";
+import { handoffOverlayToRoute } from "@/theme/navigationMotion";
 import { countDistinctCourses } from "@/utils/time";
 
 export interface ScheduleSwitcherModalProps {
+  visible?: boolean;
   onClose: () => void;
+  onExited?: () => void;
 }
 
 export function ScheduleSwitcherModal({
+  visible = true,
   onClose,
+  onExited,
 }: ScheduleSwitcherModalProps) {
   const schedules = useStore((s) => s.schedules);
   const activeScheduleId = useStore((s) => s.activeScheduleId);
@@ -24,7 +29,7 @@ export function ScheduleSwitcherModal({
   const { height: winH } = useWindowDimensions();
 
   return (
-    <PrismSheet visible onClose={onClose} title="切换课程表">
+    <PrismSheet visible={visible} onClose={onClose} onExited={onExited} title="切换课程表">
       <View style={styles.content}>
         <ScrollView
           style={{ maxHeight: winH * 0.48 }}
@@ -61,8 +66,7 @@ export function ScheduleSwitcherModal({
             size="md"
             fullWidth
             onPress={() => {
-              onClose();
-              router.push("/settings/schedule");
+              handoffOverlayToRoute(onClose, () => router.push("/settings/schedule"));
             }}
           />
         </View>

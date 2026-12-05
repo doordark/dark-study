@@ -1409,7 +1409,27 @@ export function ConstellationReveal({
       <AnimatedPath
         d={path}
         fill="none"
-        stroke="#A89AFF"
+        stroke="#C4B5FD"
+        strokeWidth={10}
+        strokeOpacity={0.14}
+        strokeLinecap="round"
+        strokeDasharray={[length, length]}
+        animatedProps={trace}
+      />
+      <AnimatedPath
+        d={path}
+        fill="none"
+        stroke="#FDE68A"
+        strokeWidth={3.4}
+        strokeOpacity={0.34}
+        strokeLinecap="round"
+        strokeDasharray={[length, length]}
+        animatedProps={trace}
+      />
+      <AnimatedPath
+        d={path}
+        fill="none"
+        stroke="#E0D4FF"
         strokeWidth={7.5}
         strokeLinecap="round"
         strokeDasharray={[length, length]}
@@ -1418,16 +1438,18 @@ export function ConstellationReveal({
       <AnimatedPath
         d={path}
         fill="none"
-        stroke="#FCE5BB"
-        strokeWidth={1.8}
+        stroke="#FFF6DD"
+        strokeWidth={1.25}
+        strokeOpacity={0.92}
         strokeLinecap="round"
         strokeDasharray={[length, length]}
         animatedProps={trace}
       />
       {points.map((pt, idx) => (
         <G key={`${constellation.id}-${idx}`}>
-          <Circle cx={pt.x} cy={pt.y} r={10} fill="#BAA6FF" opacity={0.18} />
-          <Circle cx={pt.x} cy={pt.y} r={3.2} fill="#FFF2CE" />
+          <Circle cx={pt.x} cy={pt.y} r={14} fill="#C4B5FD" opacity={0.12} />
+          <Circle cx={pt.x} cy={pt.y} r={7.5} fill="#FDE68A" opacity={0.28} />
+          <Circle cx={pt.x} cy={pt.y} r={2.8} fill="#FFFDF5" />
         </G>
       ))}
     </Svg>

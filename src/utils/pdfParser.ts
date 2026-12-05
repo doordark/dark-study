@@ -1,4 +1,4 @@
-import { decodeTextBytes, inflateRaw } from "./documentParser";
+import { decodeTextBytes, DocumentSizeLimitError, inflateRaw } from "./documentParser";
 
 /* -------------------------------------------------------------------------- */
 /*  纯 TS PDF 文本提取器（零原生依赖，支持 FlateDecode + ToUnicode CMap + 表格聚类） */
@@ -9,6 +9,16 @@ const SCAN_GUIDANCE_ERROR =
 
 const ENCRYPTED_PDF_ERROR =
   "该 PDF 已加密保护，暂不支持直接提取文字，请先解除密码或截图后使用「相册识图 / 拍照识别」";
+
+const MAX_PDF_DECOMPRESSED_BYTES = 40_000_000;
+const MAX_SINGLE_PDF_STREAM_BYTES = 24_000_000;
+const MAX_TOKEN_ARRAY_DEPTH = 32;
+const MAX_DO_EXPANSIONS = 256;
+const MAX_PDF_FRAGMENTS = 200_000;
+
+interface DecompressBudget {
+  remaining: number;
+}
 
 interface PdfIndirectObject {
   id: string;
@@ -73,15 +83,19 @@ const WIN_ANSI_128_159: Record<number, number> = {
 };
 
 function bytesToLatin1(bytes: Uint8Array): string {
-  const chunks: string[] = [];
-  const step = 16384;
+  if (bytes.length === 0) return "";
+  const step = 8192;
+  if (bytes.length <= step) {
+    return String.fromCharCode.apply(null, bytes as unknown as number[]);
+  }
+  const chunks = new Array<string>(Math.ceil(bytes.length / step));
+  let outIdx = 0;
   for (let i = 0; i < bytes.length; i += step) {
     const slice = bytes.subarray(i, Math.min(i + step, bytes.length));
-    let part = "";
-    for (let j = 0; j < slice.length; j++) {
-      part += String.fromCharCode(slice[j]);
-    }
-    chunks.push(part);
+    chunks[outIdx++] = String.fromCharCode.apply(
+      null,
+      slice as unknown as number[],
+    );
   }
   return chunks.join("");
 }
@@ -228,7 +242,8 @@ function unapplyPngPredictor(data: Uint8Array, columns: number): Uint8Array {
 }
 
 /** 解压 PDF /FlateDecode 流（自动剥离 RFC 1950 2 字节 zlib 头与可选 FDICT，并兜底原始 DEFLATE） */
-function decompressFlateStream(raw: Uint8Array): Uint8Array {
+function decompressFlateStream(raw: Uint8Array, maxBytes: number): Uint8Array {
+  if (maxBytes <= 0) throw new DocumentSizeLimitError();
   let start = 0;
   if (
     raw.length >= 2 &&
@@ -245,14 +260,15 @@ function decompressFlateStream(raw: Uint8Array): Uint8Array {
       const headerLen = (flg & 0x20) !== 0 ? 6 : 2;
       if (headerLen < view.length) {
         try {
-          return inflateRaw(view.subarray(headerLen));
-        } catch {
+          return inflateRaw(view.subarray(headerLen), maxBytes);
+        } catch (error) {
+          if (error instanceof DocumentSizeLimitError) throw error;
           // 继续尝试 raw deflate
         }
       }
     }
   }
-  return inflateRaw(view);
+  return inflateRaw(view, maxBytes);
 }
 
 /** 提取流字典中声明的滤镜序列 */
@@ -287,29 +303,41 @@ function shouldSkipStreamDict(dict: string): boolean {
   return false;
 }
 
-function decodePdfStream(dict: string, raw: Uint8Array): Uint8Array | null {
+function decodePdfStream(
+  dict: string,
+  raw: Uint8Array,
+  budget: DecompressBudget,
+): Uint8Array | null {
   if (shouldSkipStreamDict(dict)) return null;
   const filters = extractFilters(dict);
+  const limit = Math.min(MAX_SINGLE_PDF_STREAM_BYTES, budget.remaining);
   let data = raw;
   try {
     for (const f of filters) {
       if (f === "FlateDecode" || f === "Fl") {
-        data = decompressFlateStream(data);
+        data = decompressFlateStream(data, limit);
         const predMatch = dict.match(/\/Predictor\s+(\d+)/);
         const colMatch = dict.match(/\/Columns\s+(\d+)/);
         const predictor = predMatch ? Number(predMatch[1]) : 1;
         const columns = colMatch ? Number(colMatch[1]) : 1;
         if (predictor >= 10 && predictor <= 15 && columns > 0) {
           data = unapplyPngPredictor(data, columns);
+          if (data.byteLength > limit) throw new DocumentSizeLimitError();
         }
       } else if (f === "ASCIIHexDecode" || f === "AHx") {
         data = decodeAsciiHex(data);
+        if (data.byteLength > limit) throw new DocumentSizeLimitError();
       } else {
         return null;
       }
     }
+    if (data.byteLength > budget.remaining) {
+      throw new DocumentSizeLimitError();
+    }
+    budget.remaining -= data.byteLength;
     return data;
-  } catch {
+  } catch (error) {
+    if (error instanceof DocumentSizeLimitError) throw error;
     return null;
   }
 }
@@ -318,6 +346,7 @@ function decodePdfStream(dict: string, raw: Uint8Array): Uint8Array | null {
 function parseIndirectObjects(
   bytes: Uint8Array,
   latin1: string,
+  budget: DecompressBudget,
 ): { objects: Map<string, PdfIndirectObject>; standaloneStreams: { dict: string; data: Uint8Array }[] } {
   const objects = new Map<string, PdfIndirectObject>();
   const standaloneStreams: { dict: string; data: Uint8Array }[] = [];
@@ -413,7 +442,7 @@ function parseIndirectObjects(
     if (!nMatch || !firstMatch || !stm.rawStream) continue;
     const count = Number(nMatch[1]);
     const first = Number(firstMatch[1]);
-    const decoded = decodePdfStream(stm.dict, stm.rawStream);
+    const decoded = decodePdfStream(stm.dict, stm.rawStream, budget);
     if (!decoded || first > decoded.length) continue;
     const text = bytesToLatin1(decoded);
     const headerNums = text
@@ -466,7 +495,7 @@ function parseIndirectObjects(
       const lookback = latin1.slice(Math.max(0, sIdx - 512), sIdx);
       const dictPos = lookback.lastIndexOf("<<");
       const dict = dictPos >= 0 ? lookback.slice(dictPos) : "";
-      const decoded = decodePdfStream(dict, bytes.subarray(dataStart, dataEnd));
+      const decoded = decodePdfStream(dict, bytes.subarray(dataStart, dataEnd), budget);
       if (decoded) standaloneStreams.push({ dict, data: decoded });
       idx = eIdx + 9;
     }
@@ -841,7 +870,7 @@ function tokenizeContentStream(src: string): ContentToken[] {
     return out;
   };
 
-  const parseNext = (): ContentToken | null => {
+  const parseNext = (arrayDepth = 0): ContentToken | null => {
     while (i < src.length) {
       const ch = src.charCodeAt(i);
       if (isPdfWhitespace(ch)) {
@@ -868,15 +897,42 @@ function tokenizeContentStream(src: string): ContentToken[] {
       }
       if (ch === 0x5b) {
         i++;
+        if (arrayDepth >= MAX_TOKEN_ARRAY_DEPTH) {
+          // 超过嵌套深度上限时迭代跳过内部数组，避免恶意深嵌套触发调用栈溢出
+          let skipDepth = 1;
+          while (i < src.length && skipDepth > 0) {
+            const c = src.charCodeAt(i);
+            if (c === 0x25) {
+              while (i < src.length && src.charCodeAt(i) !== 0x0a && src.charCodeAt(i) !== 0x0d) {
+                i++;
+              }
+            } else if (c === 0x28) {
+              parseLiteralString();
+            } else if (c === 0x3c && src.charCodeAt(i + 1) !== 0x3c) {
+              parseHexString();
+            } else if (c === 0x5b) {
+              skipDepth++;
+              i++;
+            } else if (c === 0x5d) {
+              skipDepth--;
+              i++;
+            } else {
+              i++;
+            }
+          }
+          return { type: "array", items: [] };
+        }
         const items: ContentToken[] = [];
         while (i < src.length) {
           while (i < src.length && isPdfWhitespace(src.charCodeAt(i))) i++;
-          if (i >= src.length || src.charCodeAt(i) === 0x5d) {
+          if (i >= src.length) break;
+          if (src.charCodeAt(i) === 0x5d) {
             i++;
             break;
           }
-          const tok = parseNext();
+          const tok = parseNext(arrayDepth + 1);
           if (tok) items.push(tok);
+          else break;
         }
         return { type: "array", items };
       }
@@ -961,18 +1017,60 @@ interface PageResources {
   xObjects: Map<string, string>;
 }
 
+interface ExtractContext {
+  globalFontCMaps: Map<string, CMapData>;
+  fallbackCMap: CMapData | undefined;
+  objects: Map<string, PdfIndirectObject>;
+  objectCMaps: Map<string, CMapData>;
+  decodedStreams: Map<string, Uint8Array>;
+  streamTexts: Map<string, string>;
+  resourceCache: Map<string, PageResources>;
+  budget: DecompressBudget;
+  doExpansions: number;
+  totalFragments: number;
+}
+
+function getCachedObjectResources(
+  objId: string,
+  dict: string,
+  ctx: ExtractContext,
+): PageResources {
+  const cached = ctx.resourceCache.get(objId);
+  if (cached) return cached;
+  const resolved = resolveResourcesFromDict(dict, ctx.objects, ctx.objectCMaps);
+  ctx.resourceCache.set(objId, resolved);
+  return resolved;
+}
+
+function getCachedStreamText(
+  objId: string,
+  obj: PdfIndirectObject,
+  ctx: ExtractContext,
+): string | null {
+  const cachedText = ctx.streamTexts.get(objId);
+  if (cachedText !== undefined) return cachedText;
+  let decoded = ctx.decodedStreams.get(objId);
+  if (!decoded) {
+    if (!obj.rawStream) return null;
+    const fresh = decodePdfStream(obj.dict, obj.rawStream, ctx.budget);
+    if (!fresh) return null;
+    ctx.decodedStreams.set(objId, fresh);
+    decoded = fresh;
+  }
+  const text = bytesToLatin1(decoded);
+  ctx.streamTexts.set(objId, text);
+  return text;
+}
+
 function extractFragmentsFromStream(
   streamText: string,
   resources: PageResources,
-  globalFontCMaps: Map<string, CMapData>,
-  fallbackCMap: CMapData | undefined,
-  objects: Map<string, PdfIndirectObject>,
-  objectCMaps: Map<string, CMapData>,
+  ctx: ExtractContext,
   initialCtm: Matrix6,
   fragments: TextFragment[],
   depth = 0,
 ): void {
-  if (depth > 6) return;
+  if (depth > 6 || ctx.totalFragments >= MAX_PDF_FRAGMENTS) return;
   const tokens = tokenizeContentStream(streamText);
   const operands: ContentToken[] = [];
 
@@ -994,7 +1092,7 @@ function extractFragmentsFromStream(
   };
 
   const resolveActiveCMap = (): CMapData | undefined =>
-    resources.fontCMaps.get(fontName) ?? globalFontCMaps.get(fontName);
+    resources.fontCMaps.get(fontName) ?? ctx.globalFontCMaps.get(fontName);
 
   const effectiveFontSize = (): number => {
     const scaleTm = Math.hypot(tm[0], tm[1]) || 1;
@@ -1013,7 +1111,7 @@ function extractFragmentsFromStream(
   };
 
   const emitText = (text: string) => {
-    if (!text) return;
+    if (!text || ctx.totalFragments >= MAX_PDF_FRAGMENTS) return;
     const fs = effectiveFontSize();
     const { x, y } = currentPoint();
     const width = estimateTextWidth(text, fs);
@@ -1025,6 +1123,7 @@ function extractFragmentsFromStream(
       width,
       seq: fragments.length,
     });
+    ctx.totalFragments++;
     const scaleTm = Math.hypot(tm[0], tm[1]) || 1;
     const scaleCtm = Math.hypot(ctm[0], ctm[1]) || 1;
     const denom = scaleTm * scaleCtm || 1;
@@ -1032,18 +1131,18 @@ function extractFragmentsFromStream(
   };
 
   const handleTj = (tok: ContentToken | undefined) => {
-    if (!tok || tok.type !== "string") return;
+    if (!tok || tok.type !== "string" || ctx.totalFragments >= MAX_PDF_FRAGMENTS) return;
     const decoded = decodePdfStringBytes(
       tok.bytes,
       tok.isHex,
       resolveActiveCMap(),
-      fallbackCMap,
+      ctx.fallbackCMap,
     );
     emitText(decoded);
   };
 
   const handleTJ = (tok: ContentToken | undefined) => {
-    if (!tok || tok.type !== "array") return;
+    if (!tok || tok.type !== "array" || ctx.totalFragments >= MAX_PDF_FRAGMENTS) return;
     const activeCMap = resolveActiveCMap();
     let buffer = "";
     const flush = () => {
@@ -1054,8 +1153,9 @@ function extractFragmentsFromStream(
     };
 
     for (const item of tok.items) {
+      if (ctx.totalFragments >= MAX_PDF_FRAGMENTS) break;
       if (item.type === "string") {
-        buffer += decodePdfStringBytes(item.bytes, item.isHex, activeCMap, fallbackCMap);
+        buffer += decodePdfStringBytes(item.bytes, item.isHex, activeCMap, ctx.fallbackCMap);
       } else if (item.type === "number") {
         // PDF TJ 数组里的负数表示向右移动（千分之一字号）
         const shiftRight = -item.value;
@@ -1076,6 +1176,7 @@ function extractFragmentsFromStream(
   };
 
   for (const tok of tokens) {
+    if (ctx.totalFragments >= MAX_PDF_FRAGMENTS) break;
     if (tok.type !== "operator") {
       operands.push(tok);
       continue;
@@ -1186,18 +1287,29 @@ function extractFragmentsFromStream(
         }
         break;
       case "Do":
-        if (operands.length >= 1) {
+        if (
+          operands.length >= 1 &&
+          ctx.doExpansions < MAX_DO_EXPANSIONS &&
+          ctx.totalFragments < MAX_PDF_FRAGMENTS
+        ) {
           const xTok = operands[operands.length - 1];
           if (xTok.type === "name") {
             const xObjId = resources.xObjects.get(xTok.value);
-            const xObj = xObjId ? objects.get(xObjId) : undefined;
-            if (xObj && xObj.rawStream && /\/Subtype\s*\/Form\b/.test(xObj.dict)) {
-              const decoded = decodePdfStream(xObj.dict, xObj.rawStream);
-              if (decoded) {
-                const formRes = resolveResourcesFromDict(xObj.dict, objects, objectCMaps);
+            const xObj = xObjId ? ctx.objects.get(xObjId) : undefined;
+            if (xObjId && xObj && xObj.rawStream && /\/Subtype\s*\/Form\b/.test(xObj.dict)) {
+              const formStreamText = getCachedStreamText(xObjId, xObj, ctx);
+              if (formStreamText !== null) {
+                ctx.doExpansions++;
+                const formRes = getCachedObjectResources(xObjId, xObj.dict, ctx);
                 const mergedRes: PageResources = {
-                  fontCMaps: new Map([...resources.fontCMaps, ...formRes.fontCMaps]),
-                  xObjects: new Map([...resources.xObjects, ...formRes.xObjects]),
+                  fontCMaps:
+                    formRes.fontCMaps.size > 0
+                      ? new Map([...resources.fontCMaps, ...formRes.fontCMaps])
+                      : resources.fontCMaps,
+                  xObjects:
+                    formRes.xObjects.size > 0
+                      ? new Map([...resources.xObjects, ...formRes.xObjects])
+                      : resources.xObjects,
                 };
                 const matMatch = xObj.dict.match(
                   /\/Matrix\s*\[\s*([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)\s*\]/,
@@ -1216,12 +1328,9 @@ function extractFragmentsFromStream(
                     )
                   : ctm;
                 extractFragmentsFromStream(
-                  bytesToLatin1(decoded),
+                  formStreamText,
                   mergedRes,
-                  globalFontCMaps,
-                  fallbackCMap,
-                  objects,
-                  objectCMaps,
+                  ctx,
                   formCtm,
                   fragments,
                   depth + 1,
@@ -1486,11 +1595,13 @@ export function parsePdfToText(bytes: Uint8Array): string {
 
   const latin1 = bytesToLatin1(bytes);
   const isEncrypted = /\/Encrypt\s+(?:\d+\s+\d+\s+R|<<)/.test(latin1);
+  const budget: DecompressBudget = { remaining: MAX_PDF_DECOMPRESSED_BYTES };
 
-  const { objects, standaloneStreams } = parseIndirectObjects(bytes, latin1);
+  const { objects, standaloneStreams } = parseIndirectObjects(bytes, latin1, budget);
 
   // 第 1 遍：解压流并识别所有 /ToUnicode CMap
   const decodedStreams = new Map<string, Uint8Array>();
+  const streamTexts = new Map<string, string>();
   const objectCMaps = new Map<string, CMapData>();
   const mergedCMapMap = new Map<string, string>();
   const mergedLengths = new Set<number>();
@@ -1500,11 +1611,12 @@ export function parsePdfToText(bytes: Uint8Array): string {
     if (/\/Type\s*\/ObjStm\b/.test(obj.dict) || /\/Type\s*\/XRef\b/.test(obj.dict)) {
       continue;
     }
-    const decoded = decodePdfStream(obj.dict, obj.rawStream);
+    const decoded = decodePdfStream(obj.dict, obj.rawStream, budget);
     if (!decoded) continue;
     decodedStreams.set(obj.id, decoded);
 
     const text = bytesToLatin1(decoded);
+    streamTexts.set(obj.id, text);
     const cmap = parseToUnicodeCMap(text);
     if (cmap) {
       objectCMaps.set(obj.id, cmap);
@@ -1525,11 +1637,13 @@ export function parsePdfToText(bytes: Uint8Array): string {
     }
   }
 
-  // 全局字体名 -> CMap 兜底索引
+  // 全局字体名 -> CMap 兜底索引（同时预热资源字典缓存）
   const globalFontCMaps = new Map<string, CMapData>();
+  const resourceCache = new Map<string, PageResources>();
   for (const obj of objects.values()) {
     if (!obj.dict) continue;
     const res = resolveResourcesFromDict(obj.dict, objects, objectCMaps);
+    resourceCache.set(obj.id, res);
     for (const [fontKey, cmap] of res.fontCMaps) {
       if (!globalFontCMaps.has(fontKey)) globalFontCMaps.set(fontKey, cmap);
     }
@@ -1544,12 +1658,26 @@ export function parsePdfToText(bytes: Uint8Array): string {
         }
       : undefined;
 
+  const extractCtx: ExtractContext = {
+    globalFontCMaps,
+    fallbackCMap,
+    objects,
+    objectCMaps,
+    decodedStreams,
+    streamTexts,
+    resourceCache,
+    budget,
+    doExpansions: 0,
+    totalFragments: 0,
+  };
+
   // 第 2 遍：按页提取文本片段并按 Y 坐标聚类成行
   const pageIds = collectOrderedPageIds(objects);
   const allPageLines: string[] = [];
   const usedContentIds = new Set<string>();
 
   for (const pageId of pageIds) {
+    if (extractCtx.totalFragments >= MAX_PDF_FRAGMENTS) break;
     const pageObj = objects.get(pageId);
     if (!pageObj) continue;
     const resources = resolveInheritedResources(pageObj, objects, objectCMaps);
@@ -1560,17 +1688,19 @@ export function parsePdfToText(bytes: Uint8Array): string {
     const combinedParts: string[] = [];
     for (const cid of contentIds) {
       usedContentIds.add(cid);
-      const data = decodedStreams.get(cid);
-      if (data) combinedParts.push(bytesToLatin1(data));
+      const text = streamTexts.get(cid);
+      if (text !== undefined) {
+        combinedParts.push(text);
+      } else {
+        const data = decodedStreams.get(cid);
+        if (data) combinedParts.push(bytesToLatin1(data));
+      }
     }
     if (combinedParts.length) {
       extractFragmentsFromStream(
         combinedParts.join("\n"),
         resources,
-        globalFontCMaps,
-        fallbackCMap,
-        objects,
-        objectCMaps,
+        extractCtx,
         [1, 0, 0, 1, 0, 0],
         pageFragments,
       );
@@ -1585,33 +1715,29 @@ export function parsePdfToText(bytes: Uint8Array): string {
       xObjects: new Map(),
     };
     for (const [id, data] of decodedStreams) {
+      if (extractCtx.totalFragments >= MAX_PDF_FRAGMENTS) break;
       if (usedContentIds.has(id) || objectCMaps.has(id)) continue;
-      const text = bytesToLatin1(data);
+      const text = streamTexts.get(id) ?? bytesToLatin1(data);
       if (!text.includes("BT") || !text.includes("ET")) continue;
       const frags: TextFragment[] = [];
       extractFragmentsFromStream(
         text,
         emptyRes,
-        globalFontCMaps,
-        fallbackCMap,
-        objects,
-        objectCMaps,
+        extractCtx,
         [1, 0, 0, 1, 0, 0],
         frags,
       );
       allPageLines.push(...groupFragmentsToLines(frags));
     }
     for (const st of standaloneStreams) {
+      if (extractCtx.totalFragments >= MAX_PDF_FRAGMENTS) break;
       const text = bytesToLatin1(st.data);
       if (!text.includes("BT") || !text.includes("ET")) continue;
       const frags: TextFragment[] = [];
       extractFragmentsFromStream(
         text,
         emptyRes,
-        globalFontCMaps,
-        fallbackCMap,
-        objects,
-        objectCMaps,
+        extractCtx,
         [1, 0, 0, 1, 0, 0],
         frags,
       );

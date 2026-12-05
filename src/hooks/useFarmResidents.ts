@@ -12,7 +12,11 @@ import { residentPublicTopics, type FarmMemories } from '@/utils/farmMemory';
 import type { NpcConversationMemoryNote } from '@/utils/farmPersonaMemory';
 import { describeFarmWeather, PERIOD_LABELS, type FarmNeedsSnapshot, type FarmTownState, type ResidentDuty } from '@/utils/farmTown';
 import type { NightSoloEvent } from '@/utils/farmSleep';
-import { isFarmSleepDeprived } from '@/utils/farmVisitors';
+import { formatWorldSceneAwareness } from '@/utils/farmGroupChat';
+import type { FarmHouseState } from '@/utils/farmHouseState';
+import { resolveSleepDeprivationStatus, type SleepDeprivationStatus } from '@/utils/farmVisitors';
+import type { ResidentWorldPresence } from '@/utils/farmWorldPresence';
+import type { WaypointId } from '@/constants/farmMap';
 import type { NpcAction } from '@/utils/farmActions';
 const KEYS = {
   settings: 'dark-study-farm-life-settings',
@@ -34,6 +38,18 @@ export interface FarmResidentsOptions {
   farmNeeds?: FarmNeedsSnapshot;
   sleepingResidents?: readonly ResidentId[];
   nightSoloEvent?: NightSoloEvent | null;
+  worldPresence?: Partial<Record<ResidentId, ResidentWorldPresence>>;
+  houseState?: FarmHouseState;
+  sleepStatus?: SleepDeprivationStatus;
+  yardFeastActive?: boolean;
+  mealLabel?: string;
+  clockNow?: number;
+  activeRandomEvent?: {
+    id: string;
+    hotspot: WaypointId;
+    participants: ResidentId[];
+    callout: string;
+  } | null;
   onWork: (actor: ResidentId, action: NpcAction, id: string) => string;
   onAutoWork?: (actor: ResidentId, duty: ResidentDuty, id: string) => string;
   onAssignments?: (residents: ResidentModel[], history: ResidentConversation[]) => void;
@@ -42,26 +58,45 @@ export interface FarmResidentsOptions {
 /** One 500ms scheduler, no per-frame React state, no offline AI catch-up. */
 export function useFarmResidents(options: FarmResidentsOptions) {
   const [engine] = useState(() => new FarmResidentEngine(now()));
-  const { memories, town, farmNeeds, sleepingResidents, nightSoloEvent } = options;
+  const {
+    memories,
+    town,
+    farmNeeds,
+    sleepingResidents,
+    nightSoloEvent,
+    worldPresence,
+    sleepStatus,
+    clockNow,
+    activeRandomEvent,
+  } = options;
   useEffect(() => engine.setPublicTopics(residentPublicTopics(memories)), [engine, memories]);
   useEffect(() => {
     const affinities = Object.fromEntries(
       (Object.keys(memories) as ResidentId[]).map(id => [id, memories[id].affinity]),
     ) as Partial<Record<ResidentId, number>>;
+    const moods = Object.fromEntries(
+      (Object.keys(memories) as ResidentId[]).map(id => [id, memories[id].mood]),
+    ) as Partial<Record<ResidentId, string>>;
     const episodes = Object.fromEntries(
       (Object.keys(memories) as ResidentId[]).map(id => [id, memories[id].episodes ?? []]),
     ) as Partial<Record<ResidentId, { text: string; privacy: string }[]>>;
+    const sleepActive = sleepStatus
+      ? sleepStatus.active
+      : resolveSleepDeprivationStatus(town?.visitors, clockNow ?? Date.now(), farmNeeds?.day ?? 0).active;
     engine.setTownContext({
       duties: town?.duties ?? {},
       events: town?.events ?? [],
       affinities,
+      moods,
       episodes,
       placedDecor: town?.decor?.placed ?? [],
       sleepingResidents: sleepingResidents ?? [],
-      sleepDeprived: isFarmSleepDeprived(town?.visitors, farmNeeds?.day ?? 0),
+      sleepDeprived: sleepActive,
       nightSoloEvent: nightSoloEvent ?? null,
+      worldPresence: worldPresence ?? {},
+      activeRandomEvent: activeRandomEvent ?? null,
     });
-  }, [engine, memories, town, farmNeeds?.day, sleepingResidents, nightSoloEvent]);
+  }, [engine, memories, town, farmNeeds?.day, sleepingResidents, nightSoloEvent, worldPresence, sleepStatus, clockNow, activeRandomEvent]);
   // Simulation updates belong to the resident layer, not the entire farm screen.
   const [residentStore] = useState(() => {
     let snapshot = engine.snapshot();
@@ -302,7 +337,18 @@ export function useFarmResidents(options: FarmResidentsOptions) {
         current.farmNeeds?.rainbow === true,
         periodNow,
       );
-      const world = `现在是第 ${day} 天，${season}，${PERIOD_LABELS[periodNow]}，实时天气：${weatherInfo.label}（${weatherInfo.promptText}）。田里有 ${growing} 株在长，${ripe} 株可收。`;
+      const sceneAwareness = formatWorldSceneAwareness({
+        focusResidents: event.pair,
+        context: {
+          worldPresence: current.worldPresence,
+          houseState: current.houseState,
+          sleepStatus: current.sleepStatus,
+          yardFeastActive: current.yardFeastActive,
+          mealLabel: current.mealLabel,
+          at: requestAt,
+        },
+      });
+      const world = `现在是第 ${day} 天，${season}，${PERIOD_LABELS[periodNow]}，实时天气：${weatherInfo.label}（${weatherInfo.promptText}）。田里有 ${growing} 株在长，${ripe} 株可收。${sceneAwareness ? `此刻现场动态：${sceneAwareness}。` : ''}`;
       const townEventNote = event.townEvent
         ? `小镇近期流传的热门消息：${event.townEvent.teller ? RESIDENTS[event.townEvent.teller].name + '已经听说了' : '大家在传'}「${event.townEvent.title}」（${event.townEvent.detail}）。如果合适可以自然聊起或转告对方！`
         : '';
@@ -462,6 +508,15 @@ export function useFarmResidents(options: FarmResidentsOptions) {
     ...PRESETS[mode],
     shareTopics: previous.shareTopics,
   })), []);
+  const resetHistory = useCallback(() => {
+    abortAll();
+    engine.resetHistoryState(now());
+    revision.current = engine.historyRevision;
+    setHistory([]);
+    setDialogueHint('');
+    void persist(KEYS.history, []).catch(() => {});
+    publish();
+  }, [abortAll, engine, persist, publish]);
   return {
     getResidents: residentStore.getSnapshot,
     subscribeResidents: residentStore.subscribe,
@@ -477,7 +532,8 @@ export function useFarmResidents(options: FarmResidentsOptions) {
     cancelCommand,
     interact,
     updateSettings,
-    applyPreset
+    applyPreset,
+    resetHistory,
   };
 }
 export type FarmResidentsController = ReturnType<typeof useFarmResidents>;

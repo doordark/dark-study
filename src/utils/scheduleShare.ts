@@ -1,7 +1,9 @@
+import { deflateSync, Inflate } from "fflate";
+
 import { WEEKDAY_LABELS } from "@/constants/palette";
 import type { CourseColor, Period, Schedule } from "@/types";
 import { bytesToBase64 } from "@/utils/base64";
-import { QR_MAX_BYTES, utf8ByteLength, utf8Encode } from "@/utils/qrMatrix";
+import { utf8Encode } from "@/utils/qrMatrix";
 
 /* -------------------------------------------------------------------------- */
 /*  Shared Peer Schedule Types                                                */
@@ -107,7 +109,10 @@ interface WireSchedulePayload {
   c: WireCourseTuple[];
 }
 
-const TOKEN_PREFIX = "DS1:";
+const TOKEN_PATTERN = /DS([12]):([A-Za-z0-9_-]+)\.([0-9a-fA-F]{8})/;
+const MAX_WIRE_BYTES = 512 * 1024;
+const MAX_DS2_COMPRESSED_BYTES = 64 * 1024;
+const INFLATE_CHUNK_BYTES = 2048;
 const MAX_TOTAL_WEEKS = 52;
 const MAX_PERIOD_INDEX = 24;
 const MAX_COURSES = 400;
@@ -361,18 +366,7 @@ function truncateText(text: string, maxChars: number): string {
   return trimmed.slice(0, maxChars);
 }
 
-function encodeWirePayload(payload: WireSchedulePayload): string {
-  const json = JSON.stringify(payload);
-  const b64 = base64UrlEncode(utf8Encode(json));
-  return `${TOKEN_PREFIX}${b64}.${crc32Hex8(b64)}`;
-}
-
-function buildWireCourseTuples(
-  courses: Schedule["courses"],
-  options?: { stripMeta?: boolean; maxNameChars?: number },
-): WireCourseTuple[] {
-  const stripMeta = options?.stripMeta ?? false;
-  const maxNameChars = options?.maxNameChars ?? 60;
+function buildWireCourseTuples(courses: Schedule["courses"]): WireCourseTuple[] {
   const tuples: WireCourseTuple[] = [];
 
   for (const c of courses) {
@@ -393,9 +387,9 @@ function buildWireCourseTuples(
     const weeksSpec = encodeWeeksSpec(c.weeks);
     if (!weeksSpec) continue;
 
-    const name = truncateText(rawName, maxNameChars);
-    const room = stripMeta ? "" : truncateText(c.classroom ?? "", 40);
-    const teacher = stripMeta ? "" : truncateText(c.teacher ?? "", 30);
+    const name = truncateText(rawName, 60);
+    const room = truncateText(c.classroom ?? "", 40);
+    const teacher = truncateText(c.teacher ?? "", 30);
 
     if (teacher) {
       tuples.push([name, weekday, startPeriod, endPeriod, weeksSpec, room, teacher]);
@@ -411,7 +405,7 @@ function buildWireCourseTuples(
 
 /**
  * 将当前课表编码为紧凑、可跨平台分享的 Dark Study 课表口令：
- * `DS1:<base64url>.<crc32Hex8>`
+ * `DS2:<base64url(raw DEFLATE)>.<crc32Hex8>`
  */
 export function encodeScheduleShareCode(
   schedule: Schedule,
@@ -436,7 +430,9 @@ export function encodeScheduleShareCode(
     c: buildWireCourseTuples(schedule.courses),
   };
 
-  return encodeWirePayload(payload);
+  const compressed = deflateSync(utf8Encode(JSON.stringify(payload)));
+  const encoded = base64UrlEncode(compressed);
+  return `DS2:${encoded}.${crc32Hex8(encoded)}`;
 }
 
 function parseSharedCourseItem(item: unknown): SharedPeerCourse {
@@ -543,36 +539,70 @@ function parseSharedCourseItem(item: unknown): SharedPeerCourse {
   return course;
 }
 
-function extractTokenParts(raw: string): { payloadB64: string; checksumHex: string } {
+function extractTokenParts(raw: string) {
   if (typeof raw !== "string" || !raw.trim()) {
     throw new Error("请先粘贴好友的课表口令");
   }
-  const directMatch = /DS1:([A-Za-z0-9_-]+)\.([0-9a-fA-F]{8})/.exec(raw);
-  if (directMatch) {
-    return { payloadB64: directMatch[1], checksumHex: directMatch[2] };
+  const match = TOKEN_PATTERN.exec(raw) ??
+    TOKEN_PATTERN.exec(raw.replace(/[\r\n]+/g, ""));
+  if (match) {
+    const [, version, payloadB64, checksumHex] = match;
+    return { version, payloadB64, checksumHex };
   }
+  if (/DS[12]:/.test(raw)) {
+    throw new Error("课表口令格式不完整或已被截断，请复制完整口令");
+  }
+  throw new Error("未检测到有效的课表口令（DS1: 或 DS2:）");
+}
 
-  // Fallback for line-wrapped tokens pasted from chat apps
-  const idx = raw.indexOf(TOKEN_PREFIX);
-  if (idx >= 0) {
-    const collapsed = raw.slice(idx).replace(/[\r\n]+/g, "");
-    const wrappedMatch = /DS1:([A-Za-z0-9_-]+)\.([0-9a-fA-F]{8})/.exec(collapsed);
-    if (wrappedMatch) {
-      return { payloadB64: wrappedMatch[1], checksumHex: wrappedMatch[2] };
+function inflateBounded(compressed: Uint8Array, maxBytes: number): Uint8Array {
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+
+  const inflater = new Inflate((chunk) => {
+    if (chunk.length === 0) return;
+    totalBytes += chunk.length;
+    if (totalBytes > maxBytes) {
+      throw new Error("课表口令超出大小上限");
     }
-    throw new Error(
-      "课表口令格式不完整或已被截断，请确认包含完整的 DS1:... 校验后缀",
-    );
+    chunks.push(chunk);
+  });
+
+  if (compressed.length === 0) {
+    inflater.push(compressed, true);
+  } else {
+    for (
+      let offset = 0;
+      offset < compressed.length;
+      offset += INFLATE_CHUNK_BYTES
+    ) {
+      const end = Math.min(offset + INFLATE_CHUNK_BYTES, compressed.length);
+      inflater.push(compressed.subarray(offset, end), end >= compressed.length);
+    }
   }
 
-  throw new Error("未检测到有效的 Dark Study 课表口令（需以 DS1: 开头）");
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0];
+
+  const out = new Uint8Array(totalBytes);
+  let cursor = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, cursor);
+    cursor += chunk.length;
+  }
+  return out;
 }
 
 /**
- * 解析并严格校验好友分享的 `DS1:` 课表口令（支持从大段聊天记录中自动提取）。
+ * 解析并校验整段聊天消息或二维码中的课表口令，同时兼容旧版 DS1。
  */
 export function decodeScheduleShareCode(raw: string): DecodedPeerSchedule {
-  const { payloadB64, checksumHex } = extractTokenParts(raw);
+  const { version, payloadB64, checksumHex } = extractTokenParts(raw);
+  const maxEncodedBytes =
+    version === "2" ? MAX_DS2_COMPRESSED_BYTES : MAX_WIRE_BYTES;
+  if (payloadB64.length > Math.ceil((maxEncodedBytes * 4) / 3)) {
+    throw new Error("课表口令超出大小上限");
+  }
 
   const expectedChecksum = crc32Hex8(payloadB64);
   if (expectedChecksum !== checksumHex.toLowerCase()) {
@@ -581,9 +611,16 @@ export function decodeScheduleShareCode(raw: string): DecodedPeerSchedule {
 
   let parsed: unknown;
   try {
-    const bytes = base64UrlDecode(payloadB64);
-    const jsonText = utf8Decode(bytes);
-    parsed = JSON.parse(jsonText);
+    const encoded = base64UrlDecode(payloadB64);
+    if (encoded.length > maxEncodedBytes) {
+      throw new Error("课表口令超出大小上限");
+    }
+    const bytes =
+      version === "2" ? inflateBounded(encoded, MAX_WIRE_BYTES) : encoded;
+    if (bytes.length > MAX_WIRE_BYTES) {
+      throw new Error("课表口令超出大小上限");
+    }
+    parsed = JSON.parse(utf8Decode(bytes));
   } catch (err) {
     if (err instanceof Error && err.message.startsWith("课表口令")) {
       throw err;
@@ -635,123 +672,6 @@ export function decodeScheduleShareCode(raw: string): DecodedPeerSchedule {
     startDate: obj.d,
     courses,
   };
-}
-
-/**
- * 构建适合放入 QR 码（<= 271 字节）的紧凑 `DS1:` 分享码：
- * 若整学期口令本身可放入 QR 码则直接使用；否则自动生成当前教学周的精简版 `DS1:` 口令，
- * 保证扫码后依然能 100% 正常导入并准确参与空课对比。
- */
-export function buildCompactQrSummary(
-  schedule: Schedule,
-  week: number,
-  nickname?: string,
-): string {
-  const full = encodeScheduleShareCode(schedule, nickname);
-  if (utf8ByteLength(full) <= QR_MAX_BYTES) {
-    return full;
-  }
-
-  const totalWeeks = Math.max(
-    1,
-    Math.min(MAX_TOTAL_WEEKS, Math.round(schedule.totalWeeks || 18)),
-  );
-  const safeWeek = Math.max(1, Math.min(totalWeeks, Math.round(week || 1)));
-  const startDate = isValidIsoDate(schedule.startDate)
-    ? schedule.startDate
-    : "2026-09-01";
-  const cleanNick = nickname ? truncateText(nickname, 12) : "";
-
-  const weekCourses = schedule.courses
-    .filter((c) => c.weeks.includes(safeWeek))
-    .map((c) => ({ ...c, weeks: [safeWeek] }));
-
-  // Tier 1: single week with full metadata
-  const singleWeekSchedule: Schedule = {
-    ...schedule,
-    name: truncateText(schedule.name || `第${safeWeek}周`, 24) || `第${safeWeek}周`,
-    totalWeeks,
-    startDate,
-    courses: weekCourses,
-  };
-  const tier1 = encodeScheduleShareCode(singleWeekSchedule, cleanNick || undefined);
-  if (utf8ByteLength(tier1) <= QR_MAX_BYTES) {
-    return tier1;
-  }
-
-  // Tier 2: single week without classroom/teacher, progressively shortening long course names
-  const shortTitle = `第${safeWeek}周`;
-  for (const maxLen of [12, 6, 4, 2, 1]) {
-    const candidate = encodeWirePayload({
-      v: 1,
-      s: shortTitle,
-      ...(cleanNick && maxLen >= 4 ? { u: truncateText(cleanNick, 8) } : {}),
-      w: totalWeeks,
-      d: startDate,
-      c: buildWireCourseTuples(weekCourses, {
-        stripMeta: true,
-        maxNameChars: maxLen,
-      }),
-    });
-    if (utf8ByteLength(candidate) <= QR_MAX_BYTES) {
-      return candidate;
-    }
-  }
-
-  // Tier 3 (extreme density fallback): merge adjacent/overlapping slots per day into minimal busy spans
-  const byDay = new Map<number, { s: number; e: number }[]>();
-  for (const c of weekCourses) {
-    const d = Math.round(c.weekday);
-    const s = Math.max(1, Math.min(MAX_PERIOD_INDEX, Math.round(c.startPeriod)));
-    const e = Math.max(s, Math.min(MAX_PERIOD_INDEX, Math.round(c.endPeriod)));
-    if (d < 1 || d > 7) continue;
-    const list = byDay.get(d);
-    if (list) list.push({ s, e });
-    else byDay.set(d, [{ s, e }]);
-  }
-
-  const mergedTuples: WireCourseTuple[] = [];
-  const weekSpec = String(safeWeek);
-  for (let d = 1; d <= 7; d++) {
-    const list = byDay.get(d);
-    if (!list || list.length === 0) continue;
-    list.sort((a, b) => a.s - b.s || a.e - b.e);
-    let curStart = list[0].s;
-    let curEnd = list[0].e;
-    for (let i = 1; i < list.length; i++) {
-      if (list[i].s <= curEnd + 1) {
-        curEnd = Math.max(curEnd, list[i].e);
-      } else {
-        mergedTuples.push(["课", d, curStart, curEnd, weekSpec]);
-        curStart = list[i].s;
-        curEnd = list[i].e;
-      }
-    }
-    mergedTuples.push(["课", d, curStart, curEnd, weekSpec]);
-  }
-
-  // Fit as many merged spans as possible within QR_MAX_BYTES
-  while (mergedTuples.length > 0) {
-    const candidate = encodeWirePayload({
-      v: 1,
-      s: `W${safeWeek}`,
-      w: totalWeeks,
-      d: startDate,
-      c: mergedTuples,
-    });
-    if (utf8ByteLength(candidate) <= QR_MAX_BYTES) {
-      return candidate;
-    }
-    mergedTuples.pop();
-  }
-
-  return encodeWirePayload({
-    v: 1,
-    s: `W${safeWeek}`,
-    w: totalWeeks,
-    d: startDate,
-    c: [],
-  });
 }
 
 /* -------------------------------------------------------------------------- */

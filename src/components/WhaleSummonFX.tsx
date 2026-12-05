@@ -35,15 +35,16 @@ import { useWhalePersona } from "@/store/useWhalePersona";
 import { appRenderQuality } from "@/utils/renderQuality";
 import { renderPersonaText } from "@/utils/whalePersona";
 
-const ACTIONS = require("../../assets/whale/pet-actions-v2.png");
-const TURN = require("../../assets/whale/pet-spin-v2.png");
+const ACTIONS = require("../../assets/whale/pet-greet-v3.png");
+const TURN = require("../../assets/whale/pet-spin-v3.png");
 const W = 192;
 const H = 256;
 
-const JUMP = [1, 2, 3, 4, 4, 5, 6, 7];
-const WAVE = [8, 9, 10, 11, 12, 13, 14, 15];
-const ARRIVE = [8, 9, 10, 11, 12, 13, 14, 15, 0];
-const DEPART = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+const rowSeq = (offset: number, count: number) => Array.from({ length: count }, (_, i) => offset + i);
+const WAVE = rowSeq(0, 24);
+const JUMP = rowSeq(24, 24);
+const ARRIVE = rowSeq(0, 24);
+const DEPART = rowSeq(0, 24);
 
 type Mode = "summon" | "leave";
 type Timeline = { p: SharedValue<number>; mode: Mode };
@@ -610,7 +611,7 @@ function Character({ p, mode, reduced }: Timeline & { reduced: boolean }) {
   const actionStyle = useAnimatedStyle(() => {
     const t = p.value;
     if (reduced) {
-      return { transform: [{ translateX: 0 }, { translateY: -H }] };
+      return { transform: [{ translateX: 0 }, { translateY: 0 }] };
     }
     if (leaving) {
       // 退场前段先温柔招手，随后蹲身蓄力准备潜回水里
@@ -623,8 +624,14 @@ function Character({ p, mode, reduced }: Timeline & { reduced: boolean }) {
           ],
         };
       }
-      // 俏皮小蹲准备跳水（Row 0 frame 1）
-      return { transform: [{ translateX: -W }, { translateY: 0 }] };
+      // 俏皮小蹲蓄力准备跳水（pet-greet-v3 跳跃蓄力帧 27）
+      const crouch = 27;
+      return {
+        transform: [
+          { translateX: -(crouch % 8) * W },
+          { translateY: -Math.floor(crouch / 8) * H },
+        ],
+      };
     }
 
     // 进场：0.38~0.56 开心原地雀跃举手笑（JUMP），0.56~0.94 轻快挥手打招呼（WAVE）
@@ -652,8 +659,8 @@ function Character({ p, mode, reduced }: Timeline & { reduced: boolean }) {
     const frame = poseAt(t, leaving ? DEPART : ARRIVE);
     return {
       transform: [
-        { translateX: -(frame % 4) * W },
-        { translateY: -Math.floor(frame / 4) * H },
+        { translateX: -(frame % 8) * W },
+        { translateY: -Math.floor(frame / 8) * H },
       ],
     };
   });
@@ -738,7 +745,7 @@ function Character({ p, mode, reduced }: Timeline & { reduced: boolean }) {
             source={TURN}
             fadeDuration={0}
             resizeMode="stretch"
-            style={[styles.sheet, { height: H * 4 }, turnStyle]}
+            style={[styles.sheet, { width: W * 8, height: H * 6 }, turnStyle]}
           />
         </Animated.View>
         <Animated.View style={[styles.cell, actionLayer]}>
@@ -746,7 +753,7 @@ function Character({ p, mode, reduced }: Timeline & { reduced: boolean }) {
             source={ACTIONS}
             fadeDuration={0}
             resizeMode="stretch"
-            style={[styles.sheet, { width: W * 8, height: H * 5 }, actionStyle]}
+            style={[styles.sheet, { width: W * 8, height: H * 6 }, actionStyle]}
           />
         </Animated.View>
       </Animated.View>

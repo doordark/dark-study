@@ -5,7 +5,7 @@ import type { ResidentMemory } from '@/utils/farmMemory';
 import type { MemoryEpisodeKind, PeerStance } from '@/utils/farmPersonaMemory';
 import { FarmUiIcon } from './CropSprite';
 import { FarmPersonSprite } from './FarmPersonSprite';
-import { FarmParchmentCard, FarmSlotFrame, FarmText } from './FarmSkin';
+import { FarmIconBadge, FarmParchmentCard, FarmText } from './FarmSkin';
 
 const KIND_LABELS: Record<MemoryEpisodeKind, string> = {
   chat: '聊天',
@@ -27,13 +27,11 @@ const STANCE_LABELS: Record<PeerStance, string> = {
 export function FarmMemoryBook({
   who,
   memory,
-  maxHeight,
   onDeleteFact,
   onDeleteEpisode,
 }: {
   who: ResidentId;
   memory: ResidentMemory;
-  maxHeight: number;
   onDeleteFact: (key: string) => void;
   onDeleteEpisode: (id: string) => void;
 }) {
@@ -45,14 +43,14 @@ export function FarmMemoryBook({
 
   return (
     <ScrollView
-      style={{ maxHeight }}
+      style={{ flex: 1 }}
       contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 6, paddingBottom: 16, gap: 12 }}
       showsVerticalScrollIndicator={false}
     >
       <FarmParchmentCard tone="warm" style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10 }}>
-        <FarmSlotFrame size={40} rarity={4}>
+        <FarmIconBadge size={40} tone="amber">
           <FarmUiIcon name="memory" size={24} />
-        </FarmSlotFrame>
+        </FarmIconBadge>
         <View style={{ flex: 1 }}>
           <FarmText style={{ color: '#533C26', fontSize: 13, fontWeight: '800' }}>
             {RESIDENTS[who].name}的随身记忆本
@@ -123,9 +121,9 @@ export function FarmMemoryBook({
               tone="warm"
               style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 10, paddingVertical: 8 }}
             >
-              <FarmSlotFrame size={36} rarity={1}>
+              <FarmIconBadge size={36} tone="warm">
                 <FarmPersonSprite who={peerId} size={24} active={false} centered />
-              </FarmSlotFrame>
+              </FarmIconBadge>
               <View style={{ flex: 1, gap: 2 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <FarmText style={{ color: '#59432E', fontSize: 12, fontWeight: '800' }}>

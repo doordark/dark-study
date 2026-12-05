@@ -50,7 +50,7 @@ export const GradeRowCard = React.memo(function GradeRowCard({
   onToggleSelect,
   onLongPressSelect,
 }: GradeRowCardProps) {
-  const { isDark, colorScheme } = usePrismTheme();
+  const { isDark, colorScheme, minimalMode } = usePrismTheme();
   const glassMode = usePrismGlassMode();
   const nameSize = useScaledFont(14.5);
   const metaSize = useScaledFont(11.5);
@@ -68,10 +68,12 @@ export const GradeRowCard = React.memo(function GradeRowCard({
     .filter(Boolean)
     .join(" · ");
 
-  const cardSurfaceStyle = resolvePrismCardFallbackStyle(
-    colorScheme,
-    glassMode,
-  );
+  const cardSurfaceStyle = minimalMode
+    ? { backgroundColor: "transparent", borderWidth: 0, borderColor: "transparent" }
+    : resolvePrismCardFallbackStyle(
+        colorScheme,
+        glassMode,
+      );
   const edgeBorderWidth = cardSurfaceStyle.borderWidth ?? 0;
   const selectedWash = rgba(colorScheme.primary, isDark ? 0.14 : 0.08);
   const pressInk = rgba(colorScheme.onSurface, 0.08);

@@ -24,6 +24,7 @@ import { testDeepSeekConnection } from "@/services/deepseek";
 import { useSettings } from "@/store/useSettings";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import { rgba } from "@/theme/hct";
+import { beginOverlayRouteHandoff } from "@/theme/navigationMotion";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
 import { getWhaleAgentConfig } from "@/utils/whalePersona";
@@ -122,6 +123,9 @@ export function AiPetSettings() {
   );
 
   const selectProvider = (nextId: AiProviderId) => {
+    const willOpenEndpoint =
+      nextId === "custom" && (nextId !== aiProvider || !aiBaseUrl.trim());
+    if (willOpenEndpoint) beginOverlayRouteHandoff();
     setProviderOpen(false);
     if (nextId === aiProvider) {
       if (nextId === "custom" && !aiBaseUrl.trim()) {
@@ -318,21 +322,19 @@ export function AiPetSettings() {
               setEndpointOpen(true);
             }}
           />
-          {aiProvider === "deepseek" ? (
-            <PrismRow
-              leading={<IconBadge icon="globe-outline" />}
-              title="联网搜索"
-              trailing={
-                <PrismSwitch
-                  accessibilityLabel="开启联网搜索"
-                  value={agent.webSearchEnabled}
-                  onValueChange={(webSearchEnabled) =>
-                    updateAgent({ webSearchEnabled })
-                  }
-                />
-              }
-            />
-          ) : null}
+          <PrismRow
+            leading={<IconBadge icon="globe-outline" />}
+            title="联网搜索"
+            trailing={
+              <PrismSwitch
+                accessibilityLabel="开启联网搜索"
+                value={agent.webSearchEnabled}
+                onValueChange={(webSearchEnabled) =>
+                  updateAgent({ webSearchEnabled })
+                }
+              />
+            }
+          />
         </PrismListGroup>
       </Animated.View>
 

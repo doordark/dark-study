@@ -1,15 +1,12 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { Keyboard, Platform, Pressable, ScrollView, TextInput, View, useWindowDimensions } from 'react-native';
-import Animated, { Easing, useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Keyboard, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { ChatMessageList } from '../ChatMessageList';
 import { RESIDENTS, RESIDENT_IDS, type ResidentId } from '@/utils/farmLife';
 import type { FarmGroupMessage } from '@/utils/farmGroupChat';
 import { FarmUiIcon } from './CropSprite';
 import { FarmNPCSheet } from './FarmNPCSheet';
 import { FarmPersonSprite } from './FarmPersonSprite';
-import { FARM_BODY_FONT, FarmIllustration, FarmSlotFrame, FarmText } from './FarmSkin';
+import { FARM_BODY_FONT, FARM_PALETTE as C, FarmChip, FarmIconBadge, FarmSheetHeader, FarmText } from './FarmSkin';
 
 const MEMBER_COLORS: Record<ResidentId, string> = {
   door: '#5E7D45',
@@ -41,7 +38,7 @@ const GroupMessageRow = memo(function GroupMessageRow({ message }: { message: Fa
             borderColor: '#C4D3A8',
           }}
         >
-          <FarmText style={{ color: '#435532', fontSize: 13, lineHeight: 20 }}>{message.text}</FarmText>
+          <FarmText style={{ color: C.accentInk, fontSize: 13, lineHeight: 20 }}>{message.text}</FarmText>
         </View>
       </View>
     );
@@ -49,9 +46,9 @@ const GroupMessageRow = memo(function GroupMessageRow({ message }: { message: Fa
   const accent = MEMBER_COLORS[message.speaker];
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 7 }}>
-      <FarmSlotFrame size={34} rarity={1} style={{ marginTop: 2 }}>
+      <FarmIconBadge size={34} tone="warm" style={{ marginTop: 2 }}>
         <FarmPersonSprite who={message.speaker} size={22} active={false} centered />
-      </FarmSlotFrame>
+      </FarmIconBadge>
       <View
         style={{
           flexShrink: 1,
@@ -71,10 +68,10 @@ const GroupMessageRow = memo(function GroupMessageRow({ message }: { message: Fa
             {RESIDENTS[message.speaker].name}
           </FarmText>
           {message.mood ? (
-            <FarmText style={{ color: '#8A785E', fontSize: 9.5 }}>· {message.mood}</FarmText>
+            <FarmText style={{ color: C.inkSoft, fontSize: 9.5 }}>· {message.mood}</FarmText>
           ) : null}
         </View>
-        <FarmText style={{ color: '#59432E', fontSize: 13, lineHeight: 20 }}>{message.text}</FarmText>
+        <FarmText style={{ color: C.ink, fontSize: 13, lineHeight: 20 }}>{message.text}</FarmText>
       </View>
     </View>
   );
@@ -83,6 +80,7 @@ const GroupMessageRow = memo(function GroupMessageRow({ message }: { message: Fa
 export function FarmGroupChatSheet({
   visible,
   onClose,
+  onExited,
   members,
   onChangeMembers,
   messages,
@@ -95,10 +93,10 @@ export function FarmGroupChatSheet({
   online,
   hint,
   typingLabel,
-  maxHeight,
 }: {
   visible: boolean;
   onClose: () => void;
+  onExited?: () => void;
   members: ResidentId[];
   onChangeMembers: (next: ResidentId[]) => void;
   messages: FarmGroupMessage[];
@@ -111,64 +109,21 @@ export function FarmGroupChatSheet({
   online: boolean;
   hint?: string;
   typingLabel?: string;
-  maxHeight: number;
 }) {
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const insets = useSafeAreaInsets();
-  const reducedMotion = useReducedMotion();
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const activeKeyboardHeight = visible ? keyboardHeight : 0;
-  const keyboardOpen = activeKeyboardHeight > 0;
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   useEffect(() => {
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, event => {
-      setKeyboardHeight(Math.max(0, Math.round(event.endCoordinates?.height ?? 0)));
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setKeyboardHeight(0);
-    });
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardOpen(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardOpen(false));
     return () => {
       showSub.remove();
       hideSub.remove();
     };
   }, []);
 
-  const bannerExpandedHeight = useMemo(() => {
-    const innerWidth = Math.min(380, Math.max(200, windowWidth - 28));
-    return Math.ceil(innerWidth * (44 / 150)) + 14;
-  }, [windowWidth]);
-
-  const bannerProgress = useSharedValue(1);
-  useEffect(() => {
-    const target = keyboardOpen ? 0 : 1;
-    if (reducedMotion) {
-      bannerProgress.set(target);
-    } else {
-      bannerProgress.set(
-        withTiming(target, {
-          duration: keyboardOpen ? 160 : 210,
-          easing: Easing.out(Easing.cubic),
-        }),
-      );
-    }
-  }, [keyboardOpen, reducedMotion, bannerProgress]);
-
-  const bannerAnimStyle = useAnimatedStyle(() => ({
-    height: bannerProgress.get() * bannerExpandedHeight,
-    opacity: bannerProgress.get(),
-  }));
-
-  const effectiveListMaxHeight = useMemo(() => {
-    if (!keyboardOpen) {
-      return Math.max(176, maxHeight - 24);
-    }
-    // 键盘弹起且顶部横幅收起后，为消息区动态保留安全最大高度，防止挤压固定操作栏
-    const availableForList = windowHeight - activeKeyboardHeight - insets.top - 244;
-    return Math.max(108, Math.min(maxHeight + 36, Math.round(availableForList)));
-  }, [keyboardOpen, maxHeight, windowHeight, activeKeyboardHeight, insets.top]);
 
   const listMessages = useMemo(
     () => messages.map(m => ({ ...m, role: (m.speaker === 'player' ? 'user' : 'assistant') as 'user' | 'assistant' })),
@@ -193,91 +148,22 @@ export function FarmGroupChatSheet({
     members.length === presetMembers.length && presetMembers.every(id => members.includes(id));
 
   return (
-    <FarmNPCSheet visible={visible} onClose={onClose}>
+    <FarmNPCSheet compact visible={visible} onClose={onClose} onExited={onExited}>
       <View
         style={{
-          borderTopLeftRadius: 24,
-          borderTopRightRadius: 24,
-          backgroundColor: '#FFF9EF',
-          flexShrink: 1,
-          overflow: 'hidden',
+          flex: 1,
+          minHeight: 0,
         }}
       >
-        <Animated.View
-          pointerEvents={keyboardOpen ? 'none' : 'auto'}
-          style={[
-            {
-              flexShrink: 0,
-              overflow: 'hidden',
-            },
-            bannerAnimStyle,
-          ]}
-        >
-          <View style={{ paddingHorizontal: 14, paddingTop: 10 }}>
-            <FarmIllustration theme="group" />
-          </View>
-        </Animated.View>
-
-        <View
-          style={{
-            flexShrink: 0,
-            flexDirection: 'row',
-            alignItems: 'center',
-            paddingHorizontal: 14,
-            paddingTop: keyboardOpen ? 4 : 8,
-            paddingBottom: 6,
-            gap: 8,
-          }}
-        >
-          <FarmSlotFrame size={34} rarity={4}>
-            <FarmUiIcon name="groupChat" size={20} />
-          </FarmSlotFrame>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <FarmText variant="title" numberOfLines={1} style={{ color: '#59432E', fontSize: 15, fontWeight: '800' }}>
-                院子家庭群聊
-              </FarmText>
-              <FarmText numberOfLines={1} style={{ color: '#8A785E', fontSize: 10.5, flexShrink: 0 }}>
-                {members.length} 人在场
-              </FarmText>
-              <View
-                style={{
-                  flexShrink: 0,
-                  paddingHorizontal: 6,
-                  paddingVertical: 1.5,
-                  borderRadius: 99,
-                  backgroundColor: online ? 'rgba(143,209,79,0.16)' : '#F1E5CC',
-                }}
-              >
-                <FarmText style={{ color: online ? '#5F7749' : '#8A785E', fontSize: 8.5, fontWeight: '700' }}>
-                  {online ? 'AI 群聊' : '本地群聊'}
-                </FarmText>
-              </View>
-            </View>
-            <FarmText numberOfLines={1} style={{ color: '#8A785E', fontSize: 10, marginTop: 1 }}>
-              点击头像切换在场家人，可 @某人 顺手派活或传话
-            </FarmText>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="关闭家庭群聊"
-            onPress={onClose}
-            hitSlop={8}
-            style={{
-              flexShrink: 0,
-              width: 28,
-              height: 28,
-              borderRadius: 8,
-              alignItems: 'center',
-              justifyContent: 'center',
-              backgroundColor: '#F3E6D0',
-              borderWidth: 1,
-              borderColor: '#DFCCA9',
-            }}
-          >
-            <Ionicons name="close" size={16} color="#8B7254" />
-          </Pressable>
-        </View>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
+        <FarmSheetHeader
+          icon={<FarmUiIcon name="groupChat" size={24} />}
+          title="家庭群聊"
+          subtitle={`${members.length} 人在场 · 点头像切换，@某人可派活`}
+          right={<FarmChip small label={online ? 'AI' : '本地'} tone={online ? 'active' : 'plain'} />}
+          onClose={onClose}
+          closeLabel="关闭家庭群聊"
+        />
 
         <View style={{ flexShrink: 0, height: 40, justifyContent: 'center' }}>
           <ScrollView
@@ -311,9 +197,9 @@ export function FarmGroupChatSheet({
                     opacity: active ? 1 : 0.55,
                   }}
                 >
-                  <FarmSlotFrame size={24} rarity={active ? 4 : 1} selected={active}>
+                  <FarmIconBadge size={24} tone={active ? 'amber' : 'warm'} selected={active}>
                     <FarmPersonSprite who={id} size={16} active={false} centered />
-                  </FarmSlotFrame>
+                  </FarmIconBadge>
                   <FarmText numberOfLines={1} style={{ color: active ? '#4F3B26' : '#8C7A63', fontSize: 11, lineHeight: 15, fontWeight: active ? '800' : '500' }}>
                     {RESIDENTS[id].name}
                   </FarmText>
@@ -378,13 +264,13 @@ export function FarmGroupChatSheet({
                 borderRadius: 99,
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: '#E4ECD4',
+                backgroundColor: C.accentBg,
                 borderWidth: 1,
-                borderColor: '#B8C79F',
+                borderColor: C.accentLine,
                 opacity: busy ? 0.5 : 1,
               }}
             >
-              <FarmText numberOfLines={1} style={{ color: '#455B32', fontSize: 11, lineHeight: 15, fontWeight: '700' }}>
+              <FarmText numberOfLines={1} style={{ color: C.accentInk, fontSize: 11, lineHeight: 15, fontWeight: '700' }}>
                 让家人们自己聊两句
               </FarmText>
             </Pressable>
@@ -406,7 +292,7 @@ export function FarmGroupChatSheet({
                   opacity: busy ? 0.5 : 1,
                 }}
               >
-                <FarmText numberOfLines={1} style={{ color: '#8A755B', fontSize: 11, lineHeight: 15 }}>
+                <FarmText numberOfLines={1} style={{ color: C.inkSoft, fontSize: 11, lineHeight: 15 }}>
                   清空记录
                 </FarmText>
               </Pressable>
@@ -414,21 +300,22 @@ export function FarmGroupChatSheet({
           </ScrollView>
         </View>
 
+        </ScrollView>
         <ChatMessageList
           messages={listMessages}
-          maxHeight={effectiveListMaxHeight}
-          style={{ flexShrink: 1, flexGrow: 0, minHeight: 72 }}
+          fill
+          style={{ minHeight: 54 }}
           renderMessage={renderMessage}
           header={
             typingLabel || busy ? (
               <View style={{ paddingVertical: 4, paddingLeft: 4 }}>
-                <FarmText style={{ color: '#8A785E', fontSize: 11.5 }}>
+                <FarmText style={{ color: C.inkSoft, fontSize: 11.5 }}>
                   {typingLabel || '家人们正在你一言我一语…'}
                 </FarmText>
               </View>
             ) : !messages.length ? (
               <View style={{ padding: 14, borderRadius: 12, backgroundColor: '#F6EDE0', borderWidth: 1, borderColor: '#E4D4BE' }}>
-                <FarmText style={{ color: '#7D684E', fontSize: 12, lineHeight: 19 }}>
+                <FarmText style={{ color: C.inkSoft, fontSize: 12, lineHeight: 19 }}>
                   大家都围坐在院子茶桌旁啦！你可以随口起个话头、点名某位家人（例如「玉洁今晚唱首歌？」），或直接点「让家人们自己聊两句」。
                 </FarmText>
               </View>
@@ -438,7 +325,7 @@ export function FarmGroupChatSheet({
 
         {hint ? (
           <View style={{ flexShrink: 0, paddingHorizontal: 14, paddingBottom: 4 }}>
-            <FarmText style={{ color: '#8A7459', fontSize: 10.5 }}>
+            <FarmText style={{ color: C.inkSoft, fontSize: 10.5 }}>
               {hint}
             </FarmText>
           </View>
@@ -477,7 +364,7 @@ export function FarmGroupChatSheet({
               backgroundColor: '#FFFDF8',
               borderWidth: 1,
               borderColor: '#DFCEB5',
-              color: '#59432E',
+              color: C.ink,
               fontFamily: FARM_BODY_FONT,
               fontSize: 13,
             }}

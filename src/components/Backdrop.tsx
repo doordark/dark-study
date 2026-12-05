@@ -1,5 +1,6 @@
 import { BlurTargetView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
+import { useIsFocused } from "expo-router";
 import React, { type ComponentRef, useEffect } from "react";
 import { findNodeHandle, ImageBackground, type StyleProp, StyleSheet, View, type ViewStyle } from "react-native";
 import Animated, {
@@ -14,6 +15,7 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
 
 import { resolveBackgroundLayers } from "@/constants/backgrounds";
 import { GlassTargetProvider } from "@/components/GlassContainer";
+import { GlassSamplingScope } from "@/components/prism/GlassTargetContext";
 import { NativeLiquidGlassTargetView } from "@/components/LiquidGlassNative";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings } from "@/store/useSettings";
@@ -48,7 +50,7 @@ export function Backdrop({
   overlay?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const { backgroundMode, colorScheme, isDark, liquidGlassMode } = usePrismTheme();
+  const { backgroundMode, colorScheme, isDark, liquidGlassMode, minimalMode } = usePrismTheme();
   const backgroundImage = useSettings((s) => s.backgroundImage);
   const backgroundDim = useSettings((s) => s.backgroundDim);
   const tint = useSettings((s) => s.backgroundTint);
@@ -63,6 +65,7 @@ export function Backdrop({
     !reduceTransparency &&
     qualitySpec.blur;
   const insets = useSafeAreaInsets();
+  const routeFocused = useIsFocused();
   // 背景层作为页面内玻璃组件与课程卡片的统一模糊/折射目标
   const glassTarget = React.useRef<ComponentRef<typeof View> | null>(null);
   const [glassTargetId, setGlassTargetId] = React.useState<number | undefined>(
@@ -72,7 +75,9 @@ export function Backdrop({
     (node: ComponentRef<typeof View> | null) => {
       glassTarget.current = node;
       const nextId = node ? (findNodeHandle(node) ?? undefined) : undefined;
-      setGlassTargetId((prev) => (prev === nextId ? prev : nextId));
+      React.startTransition(() => {
+        setGlassTargetId((prev) => (prev === nextId ? prev : nextId));
+      });
     },
     [],
   );
@@ -86,7 +91,7 @@ export function Backdrop({
       tint={tint}
       effect={effect}
       isDark={isDark}
-      richGlassBackdrop={liquidGlassMode !== "none" && !reduceTransparency}
+      richGlassBackdrop={(liquidGlassMode !== "none" || minimalMode) && !reduceTransparency}
       solidPageColor={resolveSurfaceColor(colorScheme, "page")}
     />
   );
@@ -114,12 +119,14 @@ export function Backdrop({
         )}
 
         {/* 内容层：避开状态栏（顶部安全区），渐变仍铺满全屏 */}
-        <View style={{ flex: 1, paddingTop: insets.top }}>{children}</View>
-        {overlay ? (
-          <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
-            {overlay}
-          </View>
-        ) : null}
+        <GlassSamplingScope paused={!routeFocused}>
+          <View style={{ flex: 1, paddingTop: insets.top }}>{children}</View>
+          {overlay ? (
+            <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+              {overlay}
+            </View>
+          ) : null}
+        </GlassSamplingScope>
       </View>
     </GlassTargetProvider>
   );

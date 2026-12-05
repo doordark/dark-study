@@ -20,6 +20,7 @@ import Animated, {
   FadeOut,
   cancelAnimation,
   runOnJS,
+  useAnimatedReaction,
   useAnimatedStyle,
   useFrameCallback,
   useReducedMotion,
@@ -32,8 +33,18 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useColorScheme } from "nativewind";
 
-import { PetAnimation } from "@/components/PetAnimation";
+import {
+  AssistantCloudUndoBubble,
+  CLOUD_UNDO_BUBBLE_WIDTH,
+} from "@/components/assistant/AssistantCloudUndoBubble";
+import {
+  PetAnimation,
+  getPetMotionDurationMs,
+  pickNextDanceKind,
+  type PetAnimationKind,
+} from "@/components/PetAnimation";
 import { PetParticles, type PetParticleItem, type PetParticleKind } from "@/components/PetParticles";
+import { isAiConfigured } from "@/constants/aiProviders";
 import { BACKGROUND_PRESETS, resolveTint } from "@/constants/backgrounds";
 import { resolveGlassOpticalProfile } from "@/constants/glassThemes";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
@@ -54,8 +65,8 @@ import {
 } from "@/services/whaleTools";
 import { speakWhale, stopWhaleVoice } from "@/services/whaleVoice";
 import { reportWhaleDockOrigin } from "@/components/WhaleSummonFX";
-import { useAssistantUi } from "@/store/useAssistantUi";
 import { useDesktopPet } from "@/store/useDesktopPet";
+import { useScheduleUndoHistory } from "@/store/useScheduleUndoHistory";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { useWhaleMemory } from "@/store/useWhaleMemory";
@@ -63,6 +74,7 @@ import { useWhalePersona } from "@/store/useWhalePersona";
 import { useWhalePet } from "@/store/useWhalePet";
 import { useWhaleVoice } from "@/store/useWhaleVoice";
 import type { ChatMessage, PetActionKind, WhaleAction } from "@/types";
+import { handoffOverlayToRoute, isOverlayRouteHandoffActive } from "@/theme/navigationMotion";
 import { bumpHaptic, tapHaptic } from "@/utils/haptics";
 import { uid } from "@/utils/id";
 import { getDateInfo } from "@/utils/time";
@@ -84,13 +96,14 @@ import {
   IDLE_DELAY_MIN,
   LOCAL_ACTIONS,
   MAX_THROW_SPEED,
-  PANEL_SPRING,
   RATIO,
+  SHEET_SPRING,
+  SHEET_STAGE_GAP,
   SLEEP_AFTER,
   THROW_DEAD_ZONE,
   careHint,
   clampNumber,
-  computePanelAnchor,
+  computeSheetMetrics,
   isScheduleAction,
   isWhaleAction,
   nowMs,
@@ -99,15 +112,20 @@ import {
   randBetween,
   splitPages,
   whalePetStyles as styles,
-  type PanelAnchor,
   type PetFrame,
   type PetQuickActionDef,
+  type PetSheetDetent,
 } from "./whalePetHelpers";
 
 /* eslint-disable react-hooks/immutability, react-hooks/refs --
    Reanimated shared value（坐标 / 速度 / 挤压 / 朝向）本质是跨渲染、跨线程可变的容器，
    手势回调、帧回调与 effect 对其赋值是官方标准用法；手势回调只在事件触发时执行，
    不会在渲染期读 ref。React 编译器的不可变/纯函数假设不适用于这些场景 */
+
+const workletNow = () => {
+  "worklet";
+  return Date.now();
+};
 
 /**
  * 大肥鱼桌宠主舞台（按需懒加载）：
@@ -149,8 +167,6 @@ export function WhalePetStage() {
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
 
-  const panelW = Math.min(width - 24, 324);
-  const panelH = Math.min(436, Math.max(348, height - insets.top - insets.bottom - 92));
   const glassProfile = useMemo(
     () => resolveGlassOpticalProfile(backgroundTint, isDark, hasWallpaper),
     [backgroundTint, isDark, hasWallpaper],
@@ -172,8 +188,11 @@ export function WhalePetStage() {
   const scale = useSharedValue(1);
   const appear = useSharedValue(0);
   const panelProgress = useSharedValue(0);
-  const lastBoundaryHit = useSharedValue(-1400);
-  const boundaryClock = useSharedValue(0);
+  const sheetVisibleHeight = useSharedValue(0);
+  const chatOpenShared = useSharedValue(0);
+  const openStartY = useSharedValue(0);
+  const lastBoundaryHit = useSharedValue(0);
+  const sideUiVisible = useSharedValue(false);
   // 拖拽左右快速摇晃检测（在 UI 线程零拷贝统计方向反转次数）
   const shakeDir = useSharedValue(0);
   const shakeCount = useSharedValue(0);
@@ -189,7 +208,9 @@ export function WhalePetStage() {
 
   const [frame, setFrameState] = useState<PetFrame>("idle");
   const frameRef = useRef<PetFrame>("idle");
+  const lastDanceRef = useRef<PetAnimationKind | null>(null);
   const mountedRef = useRef(true);
+  const animationActiveRef = useRef(animationActive);
   const lastInteraction = useRef(0);
   const lastPainAt = useRef(0);
   const remindedCourseRef = useRef<string>("");
@@ -213,6 +234,51 @@ export function WhalePetStage() {
 
   const [chatOpen, setChatOpen] = useState(false);
   const [panelMounted, setPanelMounted] = useState(false);
+  const [sheetDetent, setSheetDetent] = useState<PetSheetDetent>("compact");
+  const activeBubbleId = useScheduleUndoHistory((s) => s.activeBubbleId);
+  const bubbleSeq = useScheduleUndoHistory((s) => s.bubbleSeq);
+  const undoRecords = useScheduleUndoHistory((s) => s.records);
+
+  const activeUndoRecord = useMemo(() => {
+    if (!activeBubbleId) return null;
+    return (
+      undoRecords.find((r) => r.id === activeBubbleId && !r.undoneAt) ?? null
+    );
+  }, [activeBubbleId, undoRecords]);
+
+  useEffect(() => {
+    sideUiVisible.value = Boolean(bubble || activeUndoRecord);
+  }, [bubble, activeUndoRecord, sideUiVisible]);
+
+  useAnimatedReaction(
+    () => (sideUiVisible.value ? boxX.value > width / 2 : null),
+    (next, prev) => {
+      if (next !== null && next !== prev) {
+        runOnJS(setNearRight)(next);
+      }
+    },
+    [boxX, width, sideUiVisible],
+  );
+
+  const undoBubbleStyle = useAnimatedStyle(() => {
+    const x = boxX.value;
+    const y = boxY.value;
+    const onRight = x > width / 2;
+    const maxBubbleX = Math.max(EDGE, width - CLOUD_UNDO_BUBBLE_WIDTH - EDGE);
+    const bx = onRight
+      ? Math.max(EDGE, x - CLOUD_UNDO_BUBBLE_WIDTH - 22)
+      : Math.min(maxBubbleX, x + SIZE + 22);
+    const topBound = insets.top + 48;
+    const bottomBound = Math.max(
+      topBound,
+      height - insets.bottom - FLOOR_RESERVE - 120,
+    );
+    const by = Math.max(topBound, Math.min(bottomBound, y - 20));
+    return {
+      opacity: phase.value === 1 ? 0 : 1,
+      transform: [{ translateX: bx }, { translateY: by }],
+    };
+  }, [width, height, insets.top, insets.bottom, SIZE]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [chatSession] = useState(createRequestSession);
@@ -256,14 +322,7 @@ export function WhalePetStage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reducedMotion, refreshDesktop, setAutoFollow, setOverlayMode]);
 
-  const [panelAnchor, setPanelAnchor] = useState<PanelAnchor>({
-    left: 12,
-    top: 120,
-    above: true,
-    originOffsetX: 0,
-    pointerLeft: 148,
-  });
-
+  const preOpenPos = useRef<{ x: number; y: number } | null>(null);
   const chatOpenRef = useRef(false);
   const bubbleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frameTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -344,7 +403,9 @@ export function WhalePetStage() {
     bubblePage.current = 0;
     setBubble(bubblePages.current[0] ?? null);
     setNearRight(boxX.value > width / 2);
-    setBubbleBelow(boxY.value < insets.top + 96);
+    setBubbleBelow(
+      chatOpenRef.current ? boxY.value < insets.top + 52 : boxY.value < insets.top + 96,
+    );
     const next = () => {
       bubblePage.current += 1;
       if (bubblePage.current >= bubblePages.current.length) {
@@ -583,8 +644,42 @@ export function WhalePetStage() {
       cancelAnimation(breathEnergy);
       cancelAnimation(face);
       cancelAnimation(panelProgress);
+      cancelAnimation(sheetVisibleHeight);
     },
-    [appear, scale, boxX, boxY, tilt, lift, sqX, sqY, bob, breathEnergy, face, panelProgress],
+    [
+      appear,
+      scale,
+      boxX,
+      boxY,
+      tilt,
+      lift,
+      sqX,
+      sqY,
+      bob,
+      breathEnergy,
+      face,
+      panelProgress,
+      sheetVisibleHeight,
+    ],
+  );
+
+  // 对话抽屉展开/拖拽/弹键盘期间，让大肥鱼实时停留在抽屉顶边上方舞台区
+  useAnimatedReaction(
+    () => {
+      if (chatOpenShared.value !== 1) return null;
+      const stageMinY = insets.top + 12;
+      const targetStageY = Math.max(
+        stageMinY,
+        Math.min(maxY.value, height - sheetVisibleHeight.value - H - SHEET_STAGE_GAP),
+      );
+      return openStartY.value + (targetStageY - openStartY.value) * panelProgress.value;
+    },
+    (nextY) => {
+      if (nextY !== null) {
+        boxY.value = nextY;
+      }
+    },
+    [H, boxY, chatOpenShared, height, insets.top, maxY, openStartY, panelProgress, sheetVisibleHeight],
   );
 
   /* ------------------------------------------------------------------ */
@@ -693,22 +788,28 @@ export function WhalePetStage() {
     };
 
     switch (kind) {
-      case "dance":
-        setFrame("dance");
+      case "dance": {
+        const danceKind = pickNextDanceKind(lastDanceRef.current);
+        lastDanceRef.current = danceKind;
+        setFrame(danceKind);
         emitParticles("note", 4);
         tilt.value = withRepeat(
-          withTiming(8, { duration: 230, easing: Easing.inOut(Easing.quad) }),
+          withTiming(5.5, { duration: 240, easing: Easing.inOut(Easing.quad) }),
           -1,
           true,
         );
-        lift.value = withRepeat(withTiming(-7, { duration: 230 }), -1, true);
-        settle(3200);
+        lift.value = withRepeat(withTiming(-4, { duration: 240 }), -1, true);
+        settle(getPetMotionDurationMs(danceKind) * 2);
         break;
+      }
       case "spin":
         setFrame("spin");
         emitParticles("sparkle", 4);
-        lift.value = withSequence(withTiming(-6, { duration: 200 }), withTiming(0, { duration: 920 }));
-        settle(1120);
+        lift.value = withSequence(
+          withTiming(-5, { duration: 180 }),
+          withTiming(0, { duration: getPetMotionDurationMs("spin") - 180 }),
+        );
+        settle(getPetMotionDurationMs("spin"));
         break;
       case "eat":
         setFrame("eat");
@@ -717,7 +818,16 @@ export function WhalePetStage() {
         useWhaleMemory.getState().applyMood({ pleasure: 10, arousal: 4, reason: "吃到了香香的团子" });
         useWhaleMemory.getState().bumpBond("interaction");
         emitParticles("note", 3);
-        settle(2800);
+        settle(getPetMotionDurationMs("eat"));
+        break;
+      case "drink":
+        setFrame("drink");
+        playSfx("whale_cute_happy", { volume: 0.62 });
+        feedPet();
+        useWhaleMemory.getState().applyMood({ pleasure: 10, arousal: 5, reason: "喝到了海盐珍珠奶茶" });
+        useWhaleMemory.getState().bumpBond("interaction");
+        emitParticles("bubble", 4);
+        settle(getPetMotionDurationMs("drink"));
         break;
       case "study":
         setFrame("study");
@@ -730,20 +840,14 @@ export function WhalePetStage() {
       case "jump":
         setFrame("happy");
         emitParticles("sparkle", 3);
-        squash(0.86);
-        lift.value = withSequence(
-          withTiming(-20, { duration: 170, easing: Easing.out(Easing.quad) }),
-          withTiming(0, { duration: 200, easing: Easing.in(Easing.quad) }),
-          withTiming(-12, { duration: 150 }),
-          withTiming(0, { duration: 180 }),
-        );
-        settle(920);
+        squash(0.88);
+        settle(getPetMotionDurationMs("happy"));
         break;
       case "wave":
         setFrame("wave");
         emitParticles("bubble", 3);
-        tilt.value = withRepeat(withTiming(6, { duration: 170 }), 5, true);
-        settle(1150);
+        tilt.value = withRepeat(withTiming(4.5, { duration: 170 }), 4, true);
+        settle(getPetMotionDurationMs("wave"));
         break;
       case "cuddle":
         setFrame("cuddle");
@@ -751,8 +855,35 @@ export function WhalePetStage() {
         useWhaleMemory.getState().applyMood({ pleasure: 11, arousal: 3, reason: "被温柔摸了摸头" });
         useWhaleMemory.getState().bumpBond("interaction");
         emitParticles("heart", 4);
+        squash(0.89);
+        settle(getPetMotionDurationMs("cuddle"));
+        break;
+      case "heart":
+        setFrame("heart");
+        patPet();
+        useWhaleMemory.getState().applyMood({ pleasure: 12, arousal: 4, reason: "开心地比了小爱心" });
+        useWhaleMemory.getState().bumpBond("interaction");
+        emitParticles("heart", 5);
+        squash(0.91);
+        settle(getPetMotionDurationMs("heart"));
+        break;
+      case "pout":
+        setFrame("pout");
+        playSfx("whale_cute_tsun", { volume: 0.72 });
+        emitParticles("sweat", 3);
         squash(0.87);
-        settle(1750);
+        settle(getPetMotionDurationMs("pout"));
+        break;
+      case "play_tail":
+        setFrame("play_tail");
+        emitParticles("sparkle", 3);
+        settle(getPetMotionDurationMs("play_tail"));
+        break;
+      case "stretch":
+        setFrame("stretch");
+        emitParticles("bubble", 2);
+        squash(0.94);
+        settle(getPetMotionDurationMs("stretch"));
         break;
     }
     const line = customBubble ?? ACTION_LINES[kind];
@@ -848,7 +979,7 @@ export function WhalePetStage() {
       frameTimer.current = null;
       if (mountedRef.current && frameRef.current === "hurt") setFrame("idle");
       if (phase.value === 0) armIdle();
-    }, 850);
+    }, getPetMotionDurationMs("hurt"));
   };
 
   const onShakeDizzy = () => {
@@ -863,6 +994,7 @@ export function WhalePetStage() {
   };
 
   const onLandRest = () => {
+    physicsClock.setActive(false);
     if (frameRef.current !== "hurt") setFrame("idle");
     landed.value = 0;
     syncPosition();
@@ -870,6 +1002,7 @@ export function WhalePetStage() {
   };
 
   const onThrowStart = () => {
+    if (animationActiveRef.current) physicsClock.setActive(true);
     if (frameRef.current !== "hurt") stopAction();
     wake();
     landed.value = 0;
@@ -880,6 +1013,7 @@ export function WhalePetStage() {
   };
 
   const onDragStart = () => {
+    physicsClock.setActive(false);
     stopAction();
     setFrame("dangle");
     wake();
@@ -901,8 +1035,8 @@ export function WhalePetStage() {
   };
 
   const physicsClock = useFrameCallback((info) => {
-    boundaryClock.value = info.timestamp;
     if (phase.value !== 2) return;
+    const now = workletNow();
     const dt = Math.min(Math.max((info.timeSincePreviousFrame ?? 16) / 1000, 0.001), 0.05);
     let x = boxX.value;
     let y = boxY.value;
@@ -948,8 +1082,8 @@ export function WhalePetStage() {
     velocityY.value = vy;
     tilt.value = Math.max(-16, Math.min(16, vx * 0.014));
     if (Math.abs(vx) > 80) face.value = vx > 0 ? 1 : -1;
-    if (boundaryImpact >= 550 && boundaryClock.value - lastBoundaryHit.value >= 1400) {
-      lastBoundaryHit.value = boundaryClock.value;
+    if (boundaryImpact >= 550 && now - lastBoundaryHit.value >= 1400) {
+      lastBoundaryHit.value = now;
       runOnJS(onBoundaryHit)(boundaryImpact, edge);
     }
 
@@ -964,12 +1098,13 @@ export function WhalePetStage() {
       tilt.value = withTiming(0, { duration: 180 });
       runOnJS(onLandRest)();
     }
-  }, true);
+  }, false);
 
   useEffect(() => {
-    physicsClock.setActive(animationActive);
+    animationActiveRef.current = animationActive;
+    physicsClock.setActive(animationActive && phase.value === 2);
     return () => physicsClock.setActive(false);
-  }, [physicsClock, animationActive]);
+  }, [physicsClock, animationActive, phase]);
 
   const pan = Gesture.Pan()
     .enabled(!chatOpen)
@@ -985,6 +1120,7 @@ export function WhalePetStage() {
       runOnJS(onDragStart)();
     })
     .onUpdate((e) => {
+      const now = workletNow();
       const targetX = dragStartX.value + e.translationX;
       const targetY = dragStartY.value + e.translationY;
       const horizontal =
@@ -997,8 +1133,8 @@ export function WhalePetStage() {
         horizontal ? Math.abs(e.velocityX) : 0,
         vertical ? Math.abs(e.velocityY) : 0,
       );
-      if (impact >= 550 && boundaryClock.value - lastBoundaryHit.value >= 1400) {
-        lastBoundaryHit.value = boundaryClock.value;
+      if (impact >= 550 && now - lastBoundaryHit.value >= 1400) {
+        lastBoundaryHit.value = now;
         runOnJS(onBoundaryHit)(
           impact,
           horizontal
@@ -1015,7 +1151,7 @@ export function WhalePetStage() {
       if (Math.abs(e.velocityX) > 650) {
         const dir = e.velocityX > 0 ? 1 : -1;
         if (shakeDir.value !== 0 && shakeDir.value !== dir) {
-          if (boundaryClock.value - shakeLastFlip.value < 420) {
+          if (now - shakeLastFlip.value < 420) {
             shakeCount.value += 1;
             if (shakeCount.value >= 4) {
               shakeCount.value = 0;
@@ -1024,16 +1160,14 @@ export function WhalePetStage() {
           } else {
             shakeCount.value = 1;
           }
-          shakeLastFlip.value = boundaryClock.value;
+          shakeLastFlip.value = now;
         }
         shakeDir.value = dir;
       }
 
-      // 真实钟摆物理倾角：手往右甩身体往左惯性滞后摆动
-      tilt.value = withSpring(Math.max(-22, Math.min(22, -e.velocityX * 0.018)), {
-        damping: 12,
-        stiffness: 165,
-      });
+      // 真实钟摆物理倾角：手往右甩身体往左惯性滞后摆动（零分配指数平滑）
+      const targetTilt = Math.max(-22, Math.min(22, -e.velocityX * 0.018));
+      tilt.value = tilt.value + (targetTilt - tilt.value) * 0.3;
       boxX.value = Math.min(Math.max(targetX, minX.value), maxX.value);
       boxY.value = Math.min(Math.max(targetY, minY.value), maxY.value);
     })
@@ -1096,10 +1230,18 @@ export function WhalePetStage() {
   /* ------------------------------------------------------------------ */
 
   const interactByZone = (locationY: number) => {
+    const wasSleeping = frameRef.current === "sleep";
     stopAction();
     wake();
     const persona = useWhalePersona.getState().persona;
     const emotion = useWhaleMemory.getState().emotion;
+    if (wasSleeping) {
+      emitParticles("sparkle", 3);
+      const wakeLine = "唔…伸个小懒腰醒啦，{{user}}找我玩吗？";
+      showBubble(wakeLine, 2400);
+      say(wakeLine);
+      return;
+    }
     const isHead = locationY < H * 0.46;
 
     const now = nowMs();
@@ -1108,9 +1250,11 @@ export function WhalePetStage() {
     pokes.current.at = now;
 
     if (isHead) {
-      // 上半区：温柔摸头蹭蹭
-      squash(0.86);
-      setFrame("cuddle");
+      // 上半区：温柔摸头蹭蹭（高好感时穿插比心互动）
+      const headClip: PetAnimationKind =
+        useWhalePet.getState().care.bond > 72 && rand() < 0.35 ? "heart" : "cuddle";
+      squash(0.88);
+      setFrame(headClip);
       emitParticles("heart", 4);
       if (now - lastPat.current > 4500) {
         lastPat.current = now;
@@ -1124,18 +1268,18 @@ export function WhalePetStage() {
       if (frameTimer.current) clearTimeout(frameTimer.current);
       frameTimer.current = setTimeout(() => {
         frameTimer.current = null;
-        if (mountedRef.current && frameRef.current === "cuddle") setFrame("idle");
+        if (mountedRef.current && frameRef.current === headClip) setFrame("idle");
         armIdle();
-      }, 1700);
+      }, getPetMotionDurationMs(headClip));
       return;
     }
 
-    // 连续狂戳身体 4 次以上 → 炸毛傲娇抗议
+    // 连续狂戳身体 4 次以上 → 气鼓鼓叉腰跺脚抗议
     if (pokes.current.count >= 4) {
       pokes.current.count = 0;
       playSfx("whale_cute_tsun", { ignoreCooldown: true, volume: 0.78 });
-      squash(0.78);
-      setFrame("hurt");
+      squash(0.82);
+      setFrame("pout");
       emitParticles("sweat", 4);
       if (!reducedMotion) bumpHaptic();
       useWhaleMemory.getState().applyMood({ pleasure: -8, arousal: 16, dominance: 10, reason: "被连续狂戳有点气鼓鼓" });
@@ -1145,26 +1289,22 @@ export function WhalePetStage() {
       if (frameTimer.current) clearTimeout(frameTimer.current);
       frameTimer.current = setTimeout(() => {
         frameTimer.current = null;
-        if (mountedRef.current && frameRef.current === "hurt") setFrame("idle");
+        if (mountedRef.current && frameRef.current === "pout") setFrame("idle");
         armIdle();
-      }, 1300);
+      }, getPetMotionDurationMs("pout"));
       return;
     }
 
     // 下半区：轻戳肚子弹跳反应
-    squash(0.83);
-    lift.value = withSequence(
-      withTiming(-8, { duration: 110, easing: Easing.out(Easing.quad) }),
-      withSpring(0, { damping: 16, stiffness: 220 }),
-    );
+    squash(0.86);
     setFrame("happy");
     emitParticles("sparkle", 3);
     if (frameTimer.current) clearTimeout(frameTimer.current);
     frameTimer.current = setTimeout(() => {
       frameTimer.current = null;
-      if (mountedRef.current) setFrame("idle");
+      if (mountedRef.current && frameRef.current === "happy") setFrame("idle");
       armIdle();
-    }, 1450);
+    }, getPetMotionDurationMs("happy"));
 
     const c = useWhalePet.getState().care;
     const line =
@@ -1178,33 +1318,35 @@ export function WhalePetStage() {
   };
 
   const finishClosePanel = useCallback(() => {
+    chatOpenShared.value = 0;
+    sheetVisibleHeight.value = 0;
+    preOpenPos.current = null;
     if (!mountedRef.current) return;
     setPanelMounted(false);
-  }, [setPanelMounted]);
+  }, [chatOpenShared, setPanelMounted, sheetVisibleHeight]);
 
-  /** 从桌宠位置自然舒展玻璃态互动卡片（锚点精准对齐 + 弹簧微位移绽放） */
+  /** 展开底部液态玻璃抽屉，并让大肥鱼平滑上浮至上方舞台区避免遮挡 */
   const openChat = () => {
     if (chatOpenRef.current) return;
-    setPanelAnchor(
-      computePanelAnchor({
-        px: boxX.value,
-        py: boxY.value,
-        petSize: SIZE,
-        petHeight: H,
-        panelW,
-        panelH,
-        width,
-        height,
-        insetTop: insets.top,
-        insetBottom: insets.bottom,
-      }),
-    );
+    preOpenPos.current = { x: boxX.value, y: boxY.value };
+    openStartY.value = boxY.value;
+    const metrics = computeSheetMetrics({
+      height,
+      insetTop: insets.top,
+      insetBottom: insets.bottom,
+      petHeight: H,
+    });
+    sheetVisibleHeight.value = metrics.compactH;
+    setSheetDetent("compact");
     chatOpenRef.current = true;
+    chatOpenShared.value = 1;
     setChatOpen(true);
     setPanelMounted(true);
     clearBubble();
     setBubble(null);
     stopAction();
+    physicsClock.setActive(false);
+    phase.value = 0;
     cancelAnimation(boxX);
     cancelAnimation(boxY);
     setFrame("idle");
@@ -1215,25 +1357,39 @@ export function WhalePetStage() {
         petMsg("assistant", "{{user}}叫我？想聊什么，还是想给我抛个白饭团子呀～"),
       ]);
     }
+    const stageX = clampNumber((width - SIZE) / 2, minX.value, maxX.value);
+    boxX.value = reducedMotion ? stageX : withSpring(stageX, SHEET_SPRING);
     cancelAnimation(panelProgress);
     if (reducedMotion) {
       panelProgress.value = 1;
     } else {
-      panelProgress.value = withSpring(1, PANEL_SPRING);
+      panelProgress.value = withSpring(1, SHEET_SPRING);
     }
   };
 
-  const closeChat = () => {
+  const closeChat = (immediate?: boolean, skipRestorePos?: boolean) => {
     stopChatRequest();
     if (!chatOpenRef.current && !panelMounted) return;
     chatOpenRef.current = false;
     setChatOpen(false);
     Keyboard.dismiss();
     cancelAnimation(panelProgress);
-    if (reducedMotion) {
+    const savedPos = preOpenPos.current;
+    if (immediate === true || reducedMotion || isOverlayRouteHandoffActive()) {
+      chatOpenShared.value = 0;
+      sheetVisibleHeight.value = 0;
       panelProgress.value = 0;
       setPanelMounted(false);
+      if (!skipRestorePos && savedPos) {
+        boxX.value = clampNumber(savedPos.x, minX.value, maxX.value);
+        boxY.value = clampNumber(savedPos.y, minY.value, maxY.value);
+      }
+      preOpenPos.current = null;
     } else {
+      if (!skipRestorePos && savedPos) {
+        const restoreX = clampNumber(savedPos.x, minX.value, maxX.value);
+        boxX.value = withTiming(restoreX, { duration: 180, easing: Easing.out(Easing.cubic) });
+      }
       panelProgress.value = withTiming(
         0,
         { duration: 155, easing: Easing.in(Easing.cubic) },
@@ -1392,11 +1548,20 @@ export function WhalePetStage() {
       case "pat":
         patHead();
         return;
+      case "drink":
+        playAction("drink");
+        return;
       case "dance":
         playAction("dance");
         return;
+      case "heart":
+        playAction("heart");
+        return;
       case "spin":
         playAction("spin");
+        return;
+      case "stretch":
+        playAction("stretch");
         return;
       case "wave":
         playAction("wave");
@@ -1439,7 +1604,7 @@ export function WhalePetStage() {
     };
 
     const looksLikeSchedule =
-      /课表|课程|改到|换到|加一门|新增|删掉|删除|新建|合并|第[一二三四五六七八九十0-9]+节|周[一二三四五六日天]/.test(
+      /课表|课程|改到|换到|加一门|新增|删掉|删除|新建|合并|撤回|撤销|还原|调课|第[一二三四五六七八九十0-9]+节|周[一二三四五六日天]/.test(
         content,
       );
 
@@ -1448,25 +1613,26 @@ export function WhalePetStage() {
       chatSession.defer(ticket, () => dismiss(), 900);
       return;
     }
-    if (!apiKey && !looksLikeSchedule && /^(喂你|给你|吃饭|吃点|吃个|吃吧)/.test(content)) {
+    const aiReady = isAiConfigured(useSettings.getState());
+    if (!aiReady && !looksLikeSchedule && /^(喂你|给你|吃饭|吃点|吃个|吃吧)/.test(content)) {
       pushReply("白饭！嗷呜——好吃，谢谢{{user}}。");
       playAction("eat");
       return;
     }
-    if (!apiKey && !looksLikeSchedule && /^(摸摸|摸头|抱抱|亲亲|贴贴|rua)/i.test(content)) {
+    if (!aiReady && !looksLikeSchedule && /^(摸摸|摸头|抱抱|亲亲|贴贴|rua)/i.test(content)) {
       pushReply("唔…摸头的话，我就原谅你啦。");
       patHead();
       return;
     }
 
-    const local = looksLikeSchedule || apiKey ? undefined : LOCAL_ACTIONS.find((a) => a.re.test(content));
+    const local = looksLikeSchedule || aiReady ? undefined : LOCAL_ACTIONS.find((a) => a.re.test(content));
     if (local) {
       pushReply(local.reply);
       chatSession.defer(ticket, () => playAction(local.action), 240);
       return;
     }
 
-    if (!apiKey) {
+    if (!aiReady) {
       reply("{{user}}没喂我 Key，我只能自己玩玩…去设置里填一下，我就能陪你聊天啦。");
       return;
     }
@@ -1521,19 +1687,15 @@ export function WhalePetStage() {
     tapHaptic();
     const cx = boxX.value + SIZE / 2;
     const cy = boxY.value + H / 2;
-    useAssistantUi.getState().setLaunchOrigin({
-      x: cx,
-      y: cy,
-      size: SIZE,
-      seq: Date.now(),
-    });
     reportWhaleDockOrigin({ x: cx, y: cy });
     if (!useWhaleMemory.getState().active) {
       useWhaleMemory.getState().restore();
       useWhaleMemory.getState().setActive(true);
     }
-    closeChat();
-    router.push("/assistant");
+    handoffOverlayToRoute(
+      () => closeChat(true),
+      () => router.push("/assistant"),
+    );
   };
 
   const dismiss = () => {
@@ -1541,11 +1703,12 @@ export function WhalePetStage() {
     bumpHaptic();
     playSfx("whale_pet_dismiss", { volume: 0.64 });
     stopWhaleVoice();
-    closeChat();
+    closeChat(true, true);
     stopAction();
     clearBubble();
     setBubble(null);
     emitParticles("bubble", 4);
+    physicsClock.setActive(false);
     phase.value = 0;
     cancelAnimation(boxX);
     cancelAnimation(boxY);
@@ -1676,16 +1839,37 @@ export function WhalePetStage() {
         </Animated.View>
       </GestureDetector>
 
+      {/* 课表变更后的云朵撤销气泡（在交互面板未打开时显示在桌宠旁） */}
+      {activeUndoRecord && !panelMounted ? (
+        <Animated.View
+          pointerEvents="box-none"
+          style={[
+            { position: "absolute", top: 0, left: 0, zIndex: 45 },
+            undoBubbleStyle,
+          ]}
+        >
+          <AssistantCloudUndoBubble
+            record={activeUndoRecord}
+            bubbleSeq={bubbleSeq}
+            tailSide={nearRight ? "right" : "left"}
+            whaleActive
+          />
+        </Animated.View>
+      ) : null}
+
       {/* 互动浮层与迷你对话：仅在展开时挂载，关闭动画结束后立即卸载 */}
       {panelMounted ? (
         <WhalePetPopover
           isDark={isDark}
           height={height}
           insetTop={insets.top}
-          panelW={panelW}
-          panelH={panelH}
-          panelAnchor={panelAnchor}
+          insetBottom={insets.bottom}
+          petHeight={H}
+          detent={sheetDetent}
+          onDetentChange={setSheetDetent}
+          sheetVisibleHeight={sheetVisibleHeight}
           panelProgress={panelProgress}
+          reducedMotion={reducedMotion}
           glassProfile={glassProfile}
           care={care}
           hungry={hungry}
@@ -1694,7 +1878,7 @@ export function WhalePetStage() {
           onChangeInput={setInput}
           onSend={() => sendChat()}
           onStopRequest={stopChatRequest}
-          onClose={closeChat}
+          onClose={() => closeChat()}
           onDismiss={dismiss}
           onQuickAction={handleQuickActionPress}
           onQuickDesktopFollow={() => void handleQuickDesktopFollow()}

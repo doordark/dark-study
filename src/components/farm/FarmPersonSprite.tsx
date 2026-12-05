@@ -5,6 +5,18 @@ import { AnimatedAtlas } from "@/components/AnimatedAtlas";
 import type { FarmEmotionPose } from "@/utils/farmEmotion";
 import { RESIDENTS, type ResidentId } from "@/utils/farmLife";
 import { HERO_IDLE, HERO_WALK } from './marketAssets';
+import {
+  CHARACTER_IDLE_HOLDS,
+  CHARACTER_TALK_HOLDS,
+  EMOTION_ANGRY_HOLDS,
+  EMOTION_HAPPY_HOLDS,
+  EMOTION_SAD_HOLDS,
+  EMOTION_SHY_HOLDS,
+  EMOTION_SLEEPY_HOLDS,
+  farmWalkFrameDuration,
+} from './farmCharacterAnimation';
+import { farmPortraitAnchors, farmSpriteViewport } from './farmPortraitAnchors';
+import { FARM_CHICKEN_SPRITE_SCALE, farmWorldSpriteBounds, farmWorldSpriteGeometry } from './farmWorldSpriteGeometry';
 import { useSettings } from '@/store/useSettings';
 import { renderQuality } from '@/utils/renderQuality';
 
@@ -20,13 +32,6 @@ const MISC_EMOTIONS = require("../../../assets/images/farm-runtime/misc-emotions
 const HERO_LEFT = HERO_WALK;
 const HERO_STEPS = [0, 1, 2, 3, 4, 5, 6, 7];
 const IDLE_HOLDS = [1700, 500, 80, 90, 80, 650];
-const FAMILY_IDLE_HOLDS = [1800, 300, 90, 100, 90, 500, 700, 400];
-const FAMILY_TALK_HOLDS = [280, 180, 230, 320, 220, 250, 300, 240];
-const EMOTION_HAPPY_HOLDS = [220, 160, 180, 220];
-const EMOTION_SAD_HOLDS = [420, 320, 380, 340];
-const EMOTION_ANGRY_HOLDS = [180, 150, 160, 210];
-const EMOTION_SHY_HOLDS = [480, 360, 480, 360];
-const EMOTION_SLEEPY_HOLDS = [620, 420, 620, 420];
 
 export const FarmPersonSprite = memo(function FarmPersonSprite({
   who,
@@ -36,6 +41,7 @@ export const FarmPersonSprite = memo(function FarmPersonSprite({
   active = true,
   walkSpeed = 26,
   centered = false,
+  world = false,
 }: {
   who: ResidentId | "hero";
   activity?: "idle" | "walk" | "talk";
@@ -44,6 +50,7 @@ export const FarmPersonSprite = memo(function FarmPersonSprite({
   active?: boolean;
   walkSpeed?: number;
   centered?: boolean;
+  world?: boolean;
 }) {
   const reducedMotion = useReducedMotion();
   const quality = useSettings(s => s.renderQuality);
@@ -53,6 +60,18 @@ export const FarmPersonSprite = memo(function FarmPersonSprite({
   const row = who === "hero" ? 6 : RESIDENTS[who].row;
   const family = row < 5;
   const useEmotion = !walking && !talking && emotionPose !== "neutral";
+  const portraitAction = useEmotion ? emotionPose : activity;
+  const portraitAnchor = centered
+    ? family ? farmPortraitAnchors.family[portraitAction][row] : farmPortraitAnchors.otherPeople[portraitAction][row - 5]
+    : undefined;
+  const cellHeight = size * (family || useEmotion ? 1.0014 : 1.25);
+  const bounds = who === "hero"
+    ? farmWorldSpriteBounds.hero[portraitAction]
+    : family ? farmWorldSpriteBounds.family[portraitAction][row] : farmWorldSpriteBounds.chicken[portraitAction];
+  const geometry = world
+    ? farmWorldSpriteGeometry(size, cellHeight, bounds, who === "chicken" ? FARM_CHICKEN_SPRITE_SCALE : 1)
+    : undefined;
+  const viewport = farmSpriteViewport(size, cellHeight, portraitAnchor);
 
   const emotionConfig = useMemo(() => {
     if (!useEmotion) return null;
@@ -97,9 +116,11 @@ export const FarmPersonSprite = memo(function FarmPersonSprite({
 
   const columns = family || walking ? 8 : 6;
   const stillPlayer = who === "hero" && activity === "idle" && !useEmotion;
+  const localRow = family ? row : row - 5;
+  const atlasRows = family ? 5 : walking ? 1 : 2;
   const frames = useMemo(
-    () => Array.from({ length: stillPlayer ? 1 : columns }, (_, i) => row * columns + i),
-    [columns, row, stillPlayer],
+    () => Array.from({ length: stillPlayer ? 1 : columns }, (_, i) => localRow * columns + i),
+    [columns, localRow, stillPlayer],
   );
   const source = family
     ? walking ? FAMILY : talking ? FAMILY_TALK : FAMILY_IDLE
@@ -107,12 +128,13 @@ export const FarmPersonSprite = memo(function FarmPersonSprite({
   const holds = walking || (talking && !family)
     ? undefined
     : family
-      ? talking ? FAMILY_TALK_HOLDS : FAMILY_IDLE_HOLDS
+      ? talking ? CHARACTER_TALK_HOLDS : CHARACTER_IDLE_HOLDS
       : IDLE_HOLDS;
 
   if (emotionConfig) {
     return (
-      <View style={{ width: size, height: size * 1.25, paddingTop: size * (centered ? 0.125 : 0.24924) }}>
+      <View style={viewport}>
+        <View style={geometry?.style}>
         <AnimatedAtlas
           source={emotionConfig.source}
           columns={8}
@@ -120,10 +142,11 @@ export const FarmPersonSprite = memo(function FarmPersonSprite({
           frames={emotionConfig.frames}
           holds={emotionConfig.holds}
           frameDuration={200}
-          width={size}
-          height={size * 1.0014}
+          width={geometry?.width ?? size}
+          height={geometry?.height ?? cellHeight}
           active={active && !reducedMotion}
         />
+        </View>
       </View>
     );
   }
@@ -131,24 +154,28 @@ export const FarmPersonSprite = memo(function FarmPersonSprite({
   // Runtime frames bake the original viewport crop; preserve facing convention.
   if (who === "hero" && walking) {
     return (
-      <View style={{ width: size, height: size * 1.25, transform: [{ scaleX: -1 }] }}>
-        <AnimatedAtlas source={HERO_LEFT} columns={8} rows={1} frames={HERO_STEPS} frameDuration={100} width={size} height={size * 1.25} active={active && !reduced} />
+      <View style={farmSpriteViewport(size, cellHeight, portraitAnchor, true)}>
+        <View style={geometry?.style}>
+          <AnimatedAtlas source={HERO_LEFT} columns={8} rows={1} frames={HERO_STEPS} frameDuration={100} width={geometry?.width ?? size} height={geometry?.height ?? cellHeight} active={active && !reduced} />
+        </View>
       </View>
     );
   }
   return (
-    <View style={{ width: size, height: size * 1.25, paddingTop: family ? size * (centered ? 0.125 : 0.24924) : 0 }}>
+    <View style={viewport}>
+      <View style={geometry?.style}>
       <AnimatedAtlas
         source={source}
         columns={columns}
-        rows={family ? 5 : 7}
+        rows={atlasRows}
         frames={frames}
         holds={holds}
-        frameDuration={walking ? Math.max(who === "hero" ? 85 : 45, Math.min(130, 2080 / walkSpeed)) : 110}
-        width={size}
-        height={size * (family ? 1.0014 : 1.25)}
+        frameDuration={walking ? farmWalkFrameDuration(walkSpeed) : 110}
+        width={geometry?.width ?? size}
+        height={geometry?.height ?? cellHeight}
         active={active && !reduced}
       />
+      </View>
     </View>
   );
 });

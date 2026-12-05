@@ -172,3 +172,11 @@ export function resolveAiRuntimeConfig(
     requiresApiKey: preset.requiresApiKey,
   };
 }
+
+/** 判断当前 AI 配置是否可发起请求（允许本地 Ollama 等免密钥服务商在有有效 baseUrl 时直接使用） */
+export function isAiConfigured(
+  settings?: (Partial<AiRuntimeSettingsInput> & { apiKey?: string | null }) | null,
+): boolean {
+  const runtime = resolveAiRuntimeConfig(settings);
+  return Boolean(runtime.baseUrl) && (!runtime.requiresApiKey || Boolean(settings?.apiKey?.trim()));
+}

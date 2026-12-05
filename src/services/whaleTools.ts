@@ -98,7 +98,7 @@ function parseBing(html: string): SearchHit[] {
     const url = decodeEntities(link[1]);
     const title = stripTags(link[2]);
     const snip = block.match(/<p[^>]*>([\s\S]*?)<\/p>/i);
-    if (!title || !url.startsWith("http")) continue;
+    if (!title || !/^https?:\/\//i.test(url)) continue;
     hits.push({ title, url, snippet: snip ? stripTags(snip[1]) : "" });
     if (hits.length >= 6) break;
   }
@@ -114,9 +114,15 @@ function parseDuckDuckGo(html: string): SearchHit[] {
   while ((m = re.exec(html))) {
     let url = decodeEntities(m[1]);
     const uddg = url.match(/[?&]uddg=([^&]+)/);
-    if (uddg) url = decodeURIComponent(uddg[1]);
+    if (uddg) {
+      try {
+        url = decodeURIComponent(uddg[1]);
+      } catch {
+        continue;
+      }
+    }
     if (url.startsWith("//")) url = `https:${url}`;
-    if (!url.startsWith("http")) continue;
+    if (!/^https?:\/\//i.test(url)) continue;
     links.push({ url, title: stripTags(m[2]) });
     if (links.length >= 6) break;
   }
@@ -133,8 +139,11 @@ function parseDuckDuckGo(html: string): SearchHit[] {
 }
 
 function mapOfficialHits(raw: DeepSeekSearchHit[]): SearchHit[] {
-  const qualityFiltered = raw.filter((h) => h.rerankScore >= 0.8);
-  const selected = (qualityFiltered.length ? qualityFiltered : raw).slice(0, 6);
+  const safeRaw = raw.filter(
+    (h) => typeof h?.url === "string" && /^https?:\/\//i.test(h.url.trim()),
+  );
+  const qualityFiltered = safeRaw.filter((h) => h.rerankScore >= 0.8);
+  const selected = (qualityFiltered.length ? qualityFiltered : safeRaw).slice(0, 6);
   return selected.map((h) => ({
     title: h.title,
     url: h.url,
@@ -216,10 +225,14 @@ export async function readWebPage(
   apiKey: string,
   signal?: AbortSignal,
 ): Promise<{ title: string; content: string }> {
+  const cleanUrl = url.trim();
+  if (!/^https?:\/\//i.test(cleanUrl)) {
+    throw new Error("仅支持读取 http 或 https 网页链接");
+  }
   if (!apiKey.trim() || typeof deepseekFetchUrl !== "function") {
     throw new Error("当前环境不支持网页深读");
   }
-  const page = await deepseekFetchUrl(url, apiKey, { signal });
+  const page = await deepseekFetchUrl(cleanUrl, apiKey, { signal });
   return {
     title: page.title,
     content: page.content.slice(0, 5000),

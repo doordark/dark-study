@@ -1,7 +1,7 @@
 import { rgba } from "@/theme/hct";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { usePathname, useRouter } from "expo-router";
-import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useIsFocused, useRouter } from "expo-router";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Keyboard,
   Platform,
@@ -21,12 +21,18 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import {
+  AssistantCloudUndoBubble,
+  CLOUD_UNDO_BUBBLE_WIDTH,
+} from "@/components/assistant/AssistantCloudUndoBubble";
 import { WhaleAvatar } from "@/components/WhaleAvatar";
 import { reportWhaleDockOrigin } from "@/components/WhaleSummonFX";
 import { PrismLiquidGlass, getDockBottomClearance } from "@/components/prism";
-import { useMainTabChromeVisible } from "@/hooks/useMainTabChrome";
+import { GlassSamplingScope } from "@/components/prism/GlassTargetContext";
+import { useInlineTabChromeVisible } from "@/hooks/useMainTabChrome";
 import { useAssistantUi, type OrbEdge } from "@/store/useAssistantUi";
 import { useDesktopPet } from "@/store/useDesktopPet";
+import { useScheduleUndoHistory } from "@/store/useScheduleUndoHistory";
 import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePet } from "@/store/useWhalePet";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
@@ -48,10 +54,16 @@ function clamp(value: number, min: number, max: number): number {
  * - 仅在主 Tab 页展示，松手后轻柔吸附至左右屏边缘并避开状态栏与底部导航栏；
  * - 当应用内桌宠（WhalePet）可见时自动让位隐藏，由桌宠直接接管助手入口。
  */
-export function AssistantFloatingOrb() {
+export function AssistantFloatingOrb({
+  hidden = false,
+  onHomeTab = true,
+}: {
+  hidden?: boolean;
+  onHomeTab?: boolean;
+} = {}) {
   const router = useRouter();
-  const pathname = usePathname();
-  const showChrome = useMainTabChromeVisible();
+  const tabsFocused = useIsFocused();
+  const inlineChrome = useInlineTabChromeVisible();
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
@@ -63,7 +75,16 @@ export function AssistantFloatingOrb() {
   const orbEdge = useAssistantUi((s) => s.orbEdge);
   const orbNormY = useAssistantUi((s) => s.orbNormY);
   const setOrbPosition = useAssistantUi((s) => s.setOrbPosition);
-  const setLaunchOrigin = useAssistantUi((s) => s.setLaunchOrigin);
+  const activeBubbleId = useScheduleUndoHistory((s) => s.activeBubbleId);
+  const bubbleSeq = useScheduleUndoHistory((s) => s.bubbleSeq);
+  const undoRecords = useScheduleUndoHistory((s) => s.records);
+
+  const activeUndoRecord = useMemo(() => {
+    if (!activeBubbleId) return null;
+    return (
+      undoRecords.find((r) => r.id === activeBubbleId && !r.undoneAt) ?? null
+    );
+  }, [activeBubbleId, undoRecords]);
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
 
@@ -108,7 +129,6 @@ export function AssistantFloatingOrb() {
   const widthSV = useSharedValue(width);
   const reducedSV = useSharedValue(Boolean(reducedMotion));
 
-  const orbRef = useRef<ComponentRef<typeof View> | null>(null);
 
   useEffect(() => {
     minXSV.set(minX);
@@ -134,6 +154,11 @@ export function AssistantFloatingOrb() {
 
   useEffect(() => {
     if (isDraggingSV.get() === 1) return;
+    if (Math.abs(orbX.get() - targetX) < 0.5 && Math.abs(orbY.get() - targetY) < 0.5) {
+      orbX.set(targetX);
+      orbY.set(targetY);
+      return;
+    }
     if (reducedMotion) {
       orbX.set(targetX);
       orbY.set(targetY);
@@ -232,24 +257,9 @@ export function AssistantFloatingOrb() {
   const handlePress = useCallback(() => {
     if (isDraggingSV.get() === 1) return;
     tapHaptic();
-    const fallbackX = orbX.get() + ORB_SIZE / 2;
-    const fallbackY = orbY.get() + ORB_SIZE / 2;
-    const node = orbRef.current;
-    if (node) {
-      node.measureInWindow((x, y, w, h) => {
-        const cx = w > 0 ? x + w / 2 : fallbackX;
-        const cy = h > 0 ? y + h / 2 : fallbackY;
-        const size = w > 0 ? Math.max(w, h) : ORB_SIZE;
-        setLaunchOrigin({ x: cx, y: cy, size, seq: Date.now() });
-        reportWhaleDockOrigin({ x: cx, y: cy });
-        router.push("/assistant");
-      });
-      return;
-    }
-    setLaunchOrigin({ x: fallbackX, y: fallbackY, size: ORB_SIZE, seq: Date.now() });
-    reportWhaleDockOrigin({ x: fallbackX, y: fallbackY });
+    reportWhaleDockOrigin({ x: orbX.get() + ORB_SIZE / 2, y: orbY.get() + ORB_SIZE / 2 });
     router.push("/assistant");
-  }, [isDraggingSV, orbX, orbY, router, setLaunchOrigin]);
+  }, [isDraggingSV, orbX, orbY, router]);
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [
@@ -259,14 +269,44 @@ export function AssistantFloatingOrb() {
     ],
   }));
 
-  // 桌宠可见/激活时严格让位隐藏；非主 Tab 页或键盘弹起时隐藏
+  const bubbleAnchorStyle = useAnimatedStyle(() => {
+    const x = orbX.get();
+    const y = orbY.get();
+    const onRight = orbEdge === "right";
+    const maxBubbleX = Math.max(
+      EDGE_MARGIN,
+      widthSV.get() - CLOUD_UNDO_BUBBLE_WIDTH - EDGE_MARGIN,
+    );
+    const bx = onRight
+      ? Math.max(EDGE_MARGIN, x - CLOUD_UNDO_BUBBLE_WIDTH - 22)
+      : Math.min(maxBubbleX, x + ORB_SIZE + 22);
+    const by = clamp(
+      y - 36,
+      minYSV.get(),
+      Math.max(minYSV.get(), maxYSV.get() - 74),
+    );
+    return {
+      opacity: isDraggingSV.get() === 1 ? 0 : 1,
+      transform: [{ translateX: bx }, { translateY: by }],
+    };
+  }, [orbEdge]);
+
+  // 桌宠可见/激活时严格让位隐藏；抽屉/全屏内嵌层或键盘弹起时静默隐藏但保留宿主避免返回重挂载掉帧
   const whalePetTakingOver = petVisible && !desktopPetVisible;
-  if (!showChrome || whalePetTakingOver || keyboardVisible) {
+  if (whalePetTakingOver) {
     return null;
   }
+  const orbHidden = hidden || !inlineChrome || keyboardVisible;
+  const interactive = tabsFocused && !orbHidden;
 
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+    <GlassSamplingScope paused={!interactive} hidden={orbHidden}>
+      <View
+        pointerEvents={interactive ? "box-none" : "none"}
+        accessibilityElementsHidden={!interactive}
+        importantForAccessibility={interactive ? "auto" : "no-hide-descendants"}
+        style={[StyleSheet.absoluteFill, orbHidden ? styles.orbHidden : null]}
+      >
       <GestureDetector gesture={panGesture}>
         <Animated.View
           style={[styles.orbWrap, animStyle]}
@@ -290,7 +330,7 @@ export function AssistantFloatingOrb() {
               },
             ]} />
           ) : null}
-          <View ref={orbRef} collapsable={false} style={StyleSheet.absoluteFill}>
+          <View style={StyleSheet.absoluteFill}>
             <Pressable
               onPress={handlePress}
               onPressIn={() => {
@@ -308,7 +348,7 @@ export function AssistantFloatingOrb() {
               style={styles.orbBtn}
             >
               {whaleActive ? (
-                <WhaleAvatar size={48} variant="orb" active={pathname === "/"} />
+                <WhaleAvatar size={48} variant="orb" active={interactive && onHomeTab} />
               ) : (
                 <Ionicons
                   name="chatbubble-ellipses-outline"
@@ -320,11 +360,28 @@ export function AssistantFloatingOrb() {
           </View>
         </Animated.View>
       </GestureDetector>
-    </View>
+      {activeUndoRecord ? (
+        <Animated.View
+          pointerEvents="box-none"
+          style={[styles.bubbleAnchor, bubbleAnchorStyle]}
+        >
+          <AssistantCloudUndoBubble
+            record={activeUndoRecord}
+            bubbleSeq={bubbleSeq}
+            tailSide={orbEdge === "right" ? "right" : "left"}
+            whaleActive={whaleActive}
+          />
+        </Animated.View>
+      ) : null}
+      </View>
+    </GlassSamplingScope>
   );
 }
 
 const styles = StyleSheet.create({
+  orbHidden: {
+    opacity: 0,
+  },
   orbWrap: {
     position: "absolute",
     top: 0,
@@ -340,5 +397,11 @@ const styles = StyleSheet.create({
     borderRadius: AppCorner.full,
     alignItems: "center",
     justifyContent: "center",
+  },
+  bubbleAnchor: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    zIndex: 36,
   },
 });

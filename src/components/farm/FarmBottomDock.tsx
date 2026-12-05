@@ -5,10 +5,11 @@ import { Pressable, StyleSheet, View } from "react-native";
 import type { CropKind } from "@/utils/farmEconomy";
 import { EXTRA_NAMES } from "@/utils/farmMarket";
 import type { FarmPeriod, FarmWeather } from "@/utils/farmTown";
-import { CropSprite, FarmPropSprite, FarmToolSprite, FarmUiIcon } from "./CropSprite";
+import { CropSprite, FarmBoardIcon, FarmPropSprite, FarmToolSprite, FarmUiIcon } from "./CropSprite";
 import { GearIcon } from "./FarmMarket";
-import { FarmFunctionIcon, FarmSlotFrame, FarmText as Text } from "./FarmSkin";
+import { FarmFunctionIcon, FarmIconBadge, FarmPressable, FarmText as Text } from "./FarmSkin";
 import { CROP_ART } from "./sprites";
+import { selectHaptic, tapHaptic } from "@/utils/haptics";
 
 export interface FarmBottomDockProps {
   insetsBottom: number;
@@ -42,6 +43,7 @@ export interface FarmBottomDockProps {
   bagOpen: boolean;
   focusOpen: boolean;
   onClearTool: () => void;
+  onOpenBagSeeds?: () => void;
   onMarketPress: () => void;
   onTownPress: () => void;
   onGroupPress: () => void;
@@ -95,7 +97,10 @@ function DockTile({
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ selected: active }}
-      onPress={onPress}
+      onPress={() => {
+        selectHaptic();
+        onPress();
+      }}
       onPressIn={() => setPressed(true)}
       onPressOut={() => setPressed(false)}
       android_ripple={{ color: "rgba(160, 134, 96, 0.18)" }}
@@ -106,9 +111,9 @@ function DockTile({
       ]}
     >
       <View style={styles.tileIconWrap}>
-        <FarmSlotFrame size={30} rarity={rarity} selected={active}>
+        <FarmIconBadge size={32} tone={active ? "sage" : rarity >= 4 ? "amber" : "warm"} selected={active}>
           {icon}
-        </FarmSlotFrame>
+        </FarmIconBadge>
         {badgeCount > 0 ? (
           <View style={[styles.badgePill, { backgroundColor: badgeColor }]}>
             <Text style={styles.badgeText}>{badgeCount > 9 ? "9+" : badgeCount}</Text>
@@ -154,6 +159,7 @@ export const FarmBottomDock = memo(function FarmBottomDock({
   bagOpen,
   focusOpen,
   onClearTool,
+  onOpenBagSeeds,
   onMarketPress,
   onTownPress,
   onGroupPress,
@@ -312,32 +318,50 @@ export const FarmBottomDock = memo(function FarmBottomDock({
           <View style={styles.statusRow}>
             {hasToolActive && !shopOpen ? (
               <View style={styles.statusMain}>
-                <View style={[styles.leadBadge, styles.leadBadgeTool]}>
-                  {selectedSeed ? (
-                    <CropSprite kind={selectedSeed} stage={2} size={15} />
-                  ) : (
-                    <FarmToolSprite kind={fertilizing ? "compost" : "seed"} size={15} />
-                  )}
-                </View>
-                <Text numberOfLines={1} style={styles.toolStatusText}>
-                  {selectedSeed
-                    ? `播种：${CROP_ART[selectedSeed].label} ×${selectedSeedCount}`
-                    : fertilizing
-                      ? `施肥模式 · 剩 ${compost}`
-                      : `${EXTRA_NAMES[supply!]} · 剩 ${supplyCount}`}
-                </Text>
-                <Pressable
+                <FarmPressable
+                  accessibilityRole="button"
+                  accessibilityLabel={selectedSeed ? "切换种子" : "打开背包"}
+                  onPress={() => {
+                    tapHaptic();
+                    if (selectedSeed && onOpenBagSeeds) onOpenBagSeeds();
+                    else onBagPress();
+                  }}
+                  style={styles.toolTouchArea}
+                  pressedStyle={styles.capsulePressed}
+                >
+                  <View style={[styles.leadBadge, styles.leadBadgeTool]}>
+                    {selectedSeed ? (
+                      <CropSprite kind={selectedSeed} stage={2} size={15} />
+                    ) : (
+                      <FarmToolSprite kind={fertilizing ? "compost" : "seed"} size={15} />
+                    )}
+                  </View>
+                  <Text numberOfLines={1} style={styles.toolStatusText}>
+                    {supply
+                      ? `${EXTRA_NAMES[supply]} · 剩 ${supplyCount}`
+                      : fertilizing
+                        ? `施肥模式 · 剩 ${compost}`
+                        : selectedSeed
+                          ? `播种：${CROP_ART[selectedSeed].label} ×${selectedSeedCount} · 点空地`
+                          : ""}
+                  </Text>
+                </FarmPressable>
+                <FarmPressable
                   accessibilityRole="button"
                   accessibilityLabel="取消当前手持工具"
-                  onPress={onClearTool}
+                  onPress={() => {
+                    tapHaptic();
+                    onClearTool();
+                  }}
                   hitSlop={6}
                   style={styles.clearToolBtn}
+                  pressedStyle={styles.capsulePressed}
                 >
                   <Ionicons name="close" size={11} color="#5B6B47" />
                   <Text numberOfLines={1} style={styles.clearToolText}>
                     取消
                   </Text>
-                </Pressable>
+                </FarmPressable>
               </View>
             ) : shopOpen ? (
               <View style={styles.statusMain}>
@@ -356,6 +380,7 @@ export const FarmBottomDock = memo(function FarmBottomDock({
                 accessibilityRole="button"
                 accessibilityLabel="查看农情或快捷打水"
                 onPress={() => {
+                  tapHaptic();
                   if (canRust >= 100) {
                     onMarketPress();
                   } else if (water <= 0) {
@@ -392,7 +417,10 @@ export const FarmBottomDock = memo(function FarmBottomDock({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={smartAction.label}
-              onPress={smartAction.onPress}
+              onPress={() => {
+                tapHaptic();
+                smartAction.onPress();
+              }}
               onPressIn={() => setSmartPressed(true)}
               onPressOut={() => setSmartPressed(false)}
               style={[styles.smartBtn, smartStyle, smartPressed && styles.tilePressed]}
@@ -430,7 +458,7 @@ export const FarmBottomDock = memo(function FarmBottomDock({
               active={townOpen}
               badgeDot={townBadgeCount > 0}
               badgeColor="#C85A3F"
-              icon={<FarmUiIcon name="gazette" size={20} />}
+              icon={<FarmBoardIcon name="townBoard" size={20} />}
               onPress={onTownPress}
             />
             <DockTile
@@ -621,6 +649,13 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     fontWeight: "800",
     color: "#3F562A",
+  },
+  toolTouchArea: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
   clearToolBtn: {
     flexShrink: 0,

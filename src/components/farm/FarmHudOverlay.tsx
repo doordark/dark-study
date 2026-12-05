@@ -182,6 +182,7 @@ export interface FarmShopSectionHostProps {
   stacks: BagStack[];
   compost: number;
   vendorPrice: (vendor: Vendor, price: number) => number;
+  vendorPriceDetail?: (vendor: Vendor, price: number) => import("@/utils/farmMarket").VendorPriceBreakdown;
   beginVendorAction: (vendor: Vendor) => boolean;
   onSmithService: (
     service: "bag" | "can" | "bagRepair" | "canRepair" | "hoe",
@@ -199,6 +200,9 @@ export interface FarmShopSectionHostProps {
   onMakeRecipe: (recipe: Recipe) => void;
   onBuildKitchen: () => void;
   onRescueSeeds: () => void;
+  onPayMaintenance?: () => void;
+  onHostFeast?: () => void;
+  onBuyCompostPack?: () => void;
 }
 
 export function FarmShopSectionHost({
@@ -217,6 +221,7 @@ export function FarmShopSectionHost({
   stacks,
   compost,
   vendorPrice,
+  vendorPriceDetail,
   beginVendorAction,
   onSmithService,
   onImproveIrrigation,
@@ -232,6 +237,9 @@ export function FarmShopSectionHost({
   onMakeRecipe,
   onBuildKitchen,
   onRescueSeeds,
+  onPayMaintenance,
+  onHostFeast,
+  onBuyCompostPack,
 }: FarmShopSectionHostProps) {
   return (
     <FarmShopSectionContent
@@ -250,6 +258,7 @@ export function FarmShopSectionHost({
       stacks={stacks}
       compost={compost}
       vendorPrice={vendorPrice}
+      vendorPriceDetail={vendorPriceDetail}
       onSmithService={onSmithService}
       onImproveIrrigation={onImproveIrrigation}
       onBuyCoopSupply={onBuyCoopSupply}
@@ -303,6 +312,9 @@ export function FarmShopSectionHost({
       onMakeRecipe={onMakeRecipe}
       onBuildKitchen={onBuildKitchen}
       onRescueSeeds={onRescueSeeds}
+      onPayMaintenance={onPayMaintenance}
+      onHostFeast={onHostFeast}
+      onBuyCompostPack={onBuyCompostPack}
     />
   );
 }

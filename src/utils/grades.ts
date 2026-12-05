@@ -463,12 +463,16 @@ export function deriveGpa(
   return TEXT_GPA_BY_SCALE[scale][text] ?? null;
 }
 
-/** 解析单门课程在指定制式下的实时绩点（优先根据原始分数换算，无分数字段时回退手填绩点） */
+/** 解析单门课程在指定制式下的实时绩点（遵循 gpaMode：none 不计，manual 保留手填，auto/缺省按分数换算并回退手填） */
 export function resolveGradeGpa(
-  grade: Pick<GradeRecord, "scoreType" | "score" | "gpa">,
+  grade: Pick<GradeRecord, "scoreType" | "score" | "gpa" | "gpaMode">,
   scale: GpaScaleId = "five",
   custom?: CustomGpaScaleConfig,
 ): number | null {
+  if (grade.gpaMode === "none") return null;
+  if (grade.gpaMode === "manual") {
+    return grade.gpa != null && Number.isFinite(grade.gpa) ? grade.gpa : null;
+  }
   const derived = deriveGpa(grade.scoreType, grade.score, scale, custom);
   if (derived !== null) return derived;
   return grade.gpa != null && Number.isFinite(grade.gpa) ? grade.gpa : null;
@@ -517,7 +521,7 @@ export function isGradePassed(grade: GradeRecord): boolean {
     if (/不及格|不合格|未通过|缺考|缓考|待出分|待填|未出分/.test(text)) return false;
     return true;
   }
-  return grade.gpa != null && grade.gpa > 0;
+  return grade.gpaMode !== "none" && grade.gpa != null && grade.gpa > 0;
 }
 
 /** 重修计分策略元信息 */
@@ -620,14 +624,18 @@ function compareGradeHighest(
 ): number {
   const gpaA = resolvedScale
     ? resolveGradeGpa(a.grade, resolvedScale.scale, resolvedScale.custom)
-    : a.grade.gpa != null && Number.isFinite(a.grade.gpa)
-      ? a.grade.gpa
-      : null;
+    : a.grade.gpaMode === "none"
+      ? null
+      : a.grade.gpa != null && Number.isFinite(a.grade.gpa)
+        ? a.grade.gpa
+        : null;
   const gpaB = resolvedScale
     ? resolveGradeGpa(b.grade, resolvedScale.scale, resolvedScale.custom)
-    : b.grade.gpa != null && Number.isFinite(b.grade.gpa)
-      ? b.grade.gpa
-      : null;
+    : b.grade.gpaMode === "none"
+      ? null
+      : b.grade.gpa != null && Number.isFinite(b.grade.gpa)
+        ? b.grade.gpa
+        : null;
 
   if (gpaA !== null && gpaB !== null) {
     if (Math.abs(gpaA - gpaB) > 1e-9) return gpaA - gpaB;
@@ -810,9 +818,11 @@ export function calcGradeStats(
 
     const effectiveGpa = resolvedScale
       ? resolveGradeGpa(grade, resolvedScale.scale, resolvedScale.custom)
-      : grade.gpa != null && Number.isFinite(grade.gpa)
-        ? grade.gpa
-        : null;
+      : grade.gpaMode === "none"
+        ? null
+        : grade.gpa != null && Number.isFinite(grade.gpa)
+          ? grade.gpa
+          : null;
 
     if (effectiveGpa == null || !Number.isFinite(effectiveGpa)) {
       missing += 1;

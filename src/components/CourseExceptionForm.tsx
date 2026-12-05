@@ -93,7 +93,17 @@ export function CourseExceptionForm({
           : kind === "cancel"
             ? "本次停课"
             : "添加补课";
-      if (!commitCourseException(preview, `${action} · ${course.name}`)) {
+      const beforePart = `${preview.beforeDate} ${preview.beforeTime.startTime}–${preview.beforeTime.endTime}`;
+      const afterPart = preview.after
+        ? `${preview.after.date} ${preview.after.time.startTime}–${preview.after.time.endTime}${classroom.trim() ? ` ${classroom.trim()}` : ""}`
+        : "";
+      const detail =
+        kind === "cancel"
+          ? `停课：${course.name}（${beforePart}）`
+          : kind === "extra"
+            ? `补课：${course.name}（${afterPart}）`
+            : `调课：${course.name}（${beforePart} → ${afterPart}）`;
+      if (!commitCourseException(preview, `${action} · ${course.name}`, detail)) {
         setError("课表已更新，请退出并重新打开这门课。");
         return;
       }

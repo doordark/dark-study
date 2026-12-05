@@ -5,6 +5,7 @@ import {
   type BackgroundTint,
 } from "@/constants/backgrounds";
 import { coursePalette, WEEKDAY_LABELS } from "@/constants/palette";
+import { getColorTone, hctToHex, hexToHct } from "@/theme/hct";
 import type { Course, Schedule } from "@/types";
 import {
   addDays,
@@ -20,7 +21,32 @@ export const WALLPAPER_DEFAULT_HEIGHT = 1920;
 const TO_DATA_URL_TIMEOUT_MS = 12_000;
 
 export type WallpaperBgMode = "aurora" | "gradient" | "solid" | "image";
-export type WallpaperCardStyle = "frosted" | "solid" | "bar";
+export type WallpaperCardStyle = "prism" | "glass" | "frosted" | "flat";
+
+export function resolveWallpaperCardStyle(value: unknown): WallpaperCardStyle {
+  if (value === "solid") return "flat";
+  if (value === "bar") return "frosted";
+  if (
+    value === "prism" ||
+    value === "glass" ||
+    value === "frosted" ||
+    value === "flat"
+  ) {
+    return value;
+  }
+  return "frosted";
+}
+
+export function resolvePosterSolidCourseFill(hex: string): string {
+  const tone = getColorTone(hex);
+  if (tone <= 48) return hex;
+  const hct = hexToHct(hex);
+  return hctToHctSafe(hct.hue, hct.chroma, 46);
+}
+
+function hctToHctSafe(hue: number, chroma: number, tone: number): string {
+  return hctToHex(hue, chroma, tone);
+}
 
 export interface WallpaperPosterConfig {
   schedule: Schedule;
@@ -32,7 +58,8 @@ export interface WallpaperPosterConfig {
   bgMode?: WallpaperBgMode;
   bgImageUri?: string | null;
   bgImageDim?: number;
-  cardStyle?: WallpaperCardStyle;
+  cardStyle?: WallpaperCardStyle | "solid" | "bar";
+  showAccentBar?: boolean;
   showClassroom?: boolean;
   showTeacher?: boolean;
   showPeriodTime?: boolean;
@@ -67,6 +94,7 @@ export interface WallpaperCourseBlock {
   height: number;
   rx: number;
   accentColor: string;
+  solidFill: string;
   fillOpacity: number;
   strokeOpacity: number;
   nameLines: string[];
@@ -89,6 +117,7 @@ export interface WallpaperPosterLayout {
   bgImageUri: string | null;
   bgImageDimColor: string;
   cardStyle: WallpaperCardStyle;
+  showAccentBar: boolean;
   showPeriodTime: boolean;
   scheduleName: string;
   dateRange: string;
@@ -256,7 +285,10 @@ export function computeScheduleWallpaperLayout(
   const bgImageDimColor = posterDark
     ? `rgba(6,10,20,${rawDim})`
     : `rgba(248,250,252,${rawDim})`;
-  const cardStyle: WallpaperCardStyle = config.cardStyle ?? "frosted";
+  const rawCardStyle = config.cardStyle;
+  const cardStyle: WallpaperCardStyle = resolveWallpaperCardStyle(rawCardStyle);
+  const showAccentBar =
+    rawCardStyle === "bar" ? true : config.showAccentBar !== false;
   const showClassroom = config.showClassroom !== false;
   const showTeacher = config.showTeacher !== false;
   const showPeriodTime = config.showPeriodTime !== false;
@@ -376,29 +408,33 @@ export function computeScheduleWallpaperLayout(
   const metaFontSize = showWeekend ? 18 : 21;
 
   const fillOpacity =
-    cardStyle === "solid"
-      ? posterDark
-        ? 0.42
-        : 0.34
-      : cardStyle === "bar"
+    cardStyle === "flat"
+      ? 0.96
+      : cardStyle === "glass"
         ? posterDark
-          ? 0.14
-          : 0.1
-        : posterDark
-          ? 0.25
-          : 0.2;
+          ? 0.24
+          : 0.18
+        : cardStyle === "frosted"
+          ? posterDark
+            ? 0.22
+            : 0.15
+          : posterDark
+            ? 0.14
+            : 0.1;
   const strokeOpacity =
-    cardStyle === "solid"
-      ? posterDark
-        ? 0.64
-        : 0.52
-      : cardStyle === "bar"
+    cardStyle === "flat"
+      ? 0
+      : cardStyle === "glass"
         ? posterDark
-          ? 0.22
-          : 0.16
-        : posterDark
-          ? 0.36
-          : 0.3;
+          ? 0.48
+          : 0.42
+        : cardStyle === "frosted"
+          ? posterDark
+            ? 0.36
+            : 0.3
+          : posterDark
+            ? 0.34
+            : 0.28;
 
   interface IndexedCourseSpan {
     course: Course;
@@ -510,7 +546,10 @@ export function computeScheduleWallpaperLayout(
         ? Math.max(14, Math.round(metaFontSize * (laneCount >= 3 ? 0.78 : 0.86)))
         : metaFontSize;
 
-    const textAvailWidth = Math.max(20, bw - (laneCount > 1 ? 18 : 26));
+    const textAvailWidth = Math.max(
+      20,
+      bw - (laneCount > 1 ? (showAccentBar ? 18 : 12) : showAccentBar ? 26 : 18),
+    );
     const maxNameUnits = Math.max(1.8, textAvailWidth / courseNameFontSize);
     const maxMetaUnits = Math.max(2.0, textAvailWidth / courseMetaFontSize);
 
@@ -575,6 +614,7 @@ export function computeScheduleWallpaperLayout(
       height: bh,
       rx: 18,
       accentColor: palette.solid,
+      solidFill: resolvePosterSolidCourseFill(palette.solid),
       fillOpacity,
       strokeOpacity,
       nameLines,
@@ -602,6 +642,7 @@ export function computeScheduleWallpaperLayout(
     bgImageUri,
     bgImageDimColor,
     cardStyle,
+    showAccentBar,
     showPeriodTime,
     scheduleName: scheduleTitle,
     dateRange: allWeeks ? `共 ${totalWeeks} 周` : formatWeekDateRange(schedule, week),
@@ -661,6 +702,19 @@ export function buildScheduleWallpaperSvgMarkup(
     `<stop offset="0%" stop-color="rgb(${l.glowRgb[2]})" stop-opacity="${l.glowOpacities[2]}" />`,
     `<stop offset="100%" stop-color="rgb(${l.glowRgb[2]})" stop-opacity="0" />`,
     "</radialGradient>",
+    `<linearGradient id="wp-bubble-dome" x1="50%" y1="0%" x2="50%" y2="100%">`,
+    `<stop offset="0%" stop-color="#FFFFFF" stop-opacity="${l.posterDark ? 0.34 : 0.76}" />`,
+    `<stop offset="48%" stop-color="#FFFFFF" stop-opacity="${l.posterDark ? 0.06 : 0.16}" />`,
+    `<stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />`,
+    "</linearGradient>",
+    `<linearGradient id="wp-bubble-bounce" x1="50%" y1="0%" x2="50%" y2="100%">`,
+    `<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0" />`,
+    `<stop offset="100%" stop-color="#FFFFFF" stop-opacity="${l.posterDark ? 0.14 : 0.44}" />`,
+    "</linearGradient>",
+    `<linearGradient id="wp-prism-sheen" x1="0%" y1="0%" x2="90%" y2="90%">`,
+    `<stop offset="0%" stop-color="#FFFFFF" stop-opacity="${l.posterDark ? 0.18 : 0.52}" />`,
+    `<stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />`,
+    "</linearGradient>",
   ];
 
   for (const c of l.courses) {
@@ -759,18 +813,49 @@ export function buildScheduleWallpaperSvgMarkup(
   }
 
   // 课程色块
+  const isFlatStyle = l.cardStyle === "flat";
+  const courseTextPrimary = isFlatStyle ? "#FFFFFF" : l.inkPrimary;
+  const courseTextMuted = isFlatStyle ? "rgba(255,255,255,0.88)" : l.inkMuted;
   for (const c of l.courses) {
-    parts.push(
-      `<g clip-path="url(#${escapeSvgXml(c.clipId)})">`,
-      `<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${c.width.toFixed(1)}" height="${c.height.toFixed(1)}" rx="${c.rx}" ry="${c.rx}" fill="${escapeSvgXml(c.accentColor)}" fill-opacity="${c.fillOpacity}" stroke="${escapeSvgXml(c.accentColor)}" stroke-opacity="${c.strokeOpacity}" stroke-width="2" />`,
-      `<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="8" height="${c.height.toFixed(1)}" fill="${escapeSvgXml(c.accentColor)}" />`,
-    );
+    parts.push(`<g clip-path="url(#${escapeSvgXml(c.clipId)})">`);
+    if (isFlatStyle) {
+      parts.push(
+        `<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${c.width.toFixed(1)}" height="${c.height.toFixed(1)}" rx="${c.rx}" ry="${c.rx}" fill="${escapeSvgXml(c.solidFill)}" fill-opacity="0.96" />`,
+      );
+    } else if (l.cardStyle === "frosted") {
+      parts.push(
+        `<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${c.width.toFixed(1)}" height="${c.height.toFixed(1)}" rx="${c.rx}" ry="${c.rx}" fill="${l.posterDark ? "rgba(24,33,49,0.68)" : "rgba(255,255,255,0.68)"}" />`,
+        `<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${c.width.toFixed(1)}" height="${c.height.toFixed(1)}" rx="${c.rx}" ry="${c.rx}" fill="${escapeSvgXml(c.accentColor)}" fill-opacity="${c.fillOpacity}" stroke="${l.posterDark ? "rgba(255,255,255,0.24)" : "rgba(255,255,255,0.88)"}" stroke-width="2" />`,
+      );
+    } else if (l.cardStyle === "glass") {
+      const domeW = Math.max(0, c.width - 6);
+      const domeH = Math.max(12, c.height * 0.45);
+      const bounceW = Math.max(0, c.width - 12);
+      const bounceH = Math.max(8, c.height * 0.22);
+      parts.push(
+        `<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${c.width.toFixed(1)}" height="${c.height.toFixed(1)}" rx="${c.rx}" ry="${c.rx}" fill="${escapeSvgXml(c.accentColor)}" fill-opacity="${c.fillOpacity}" stroke="${escapeSvgXml(c.accentColor)}" stroke-opacity="${c.strokeOpacity}" stroke-width="2.2" />`,
+        `<rect x="${(c.x + 3).toFixed(1)}" y="${(c.y + 2).toFixed(1)}" width="${domeW.toFixed(1)}" height="${domeH.toFixed(1)}" rx="${Math.max(4, c.rx - 2)}" ry="${Math.max(4, c.rx - 2)}" fill="url(#wp-bubble-dome)" />`,
+        `<rect x="${(c.x + 6).toFixed(1)}" y="${(c.y + c.height * 0.77).toFixed(1)}" width="${bounceW.toFixed(1)}" height="${bounceH.toFixed(1)}" rx="${Math.max(3, c.rx - 4)}" ry="${Math.max(3, c.rx - 4)}" fill="url(#wp-bubble-bounce)" />`,
+      );
+    } else {
+      parts.push(
+        `<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${c.width.toFixed(1)}" height="${c.height.toFixed(1)}" rx="${c.rx}" ry="${c.rx}" fill="${escapeSvgXml(c.accentColor)}" fill-opacity="${c.fillOpacity}" stroke="${l.posterDark ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.76)"}" stroke-width="2" />`,
+        `<rect x="${c.x.toFixed(1)}" y="${c.y.toFixed(1)}" width="${c.width.toFixed(1)}" height="${c.height.toFixed(1)}" rx="${c.rx}" ry="${c.rx}" fill="url(#wp-prism-sheen)" />`,
+      );
+    }
 
-    const textX = c.x + 17;
+    if (l.showAccentBar) {
+      const barFill = isFlatStyle ? "rgba(255,255,255,0.74)" : c.accentColor;
+      parts.push(
+        `<rect x="${(c.x + 4).toFixed(1)}" y="${(c.y + 8).toFixed(1)}" width="5.5" height="${Math.max(12, c.height - 16).toFixed(1)}" rx="2.75" fill="${escapeSvgXml(barFill)}" />`,
+      );
+    }
+
+    const textX = l.showAccentBar ? c.x + 17 : c.x + 11;
     let cursorY = c.y + 12 + c.nameFontSize;
     for (const line of c.nameLines) {
       parts.push(
-        `<text x="${textX.toFixed(1)}" y="${cursorY.toFixed(1)}" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="${c.nameFontSize}" font-weight="700">${escapeSvgXml(line)}</text>`,
+        `<text x="${textX.toFixed(1)}" y="${cursorY.toFixed(1)}" fill="${escapeSvgXml(courseTextPrimary)}" font-family="${fontFamily}" font-size="${c.nameFontSize}" font-weight="700">${escapeSvgXml(line)}</text>`,
       );
       cursorY += c.nameLineHeight;
     }
@@ -778,14 +863,14 @@ export function buildScheduleWallpaperSvgMarkup(
     if (c.metaText) {
       cursorY += 4;
       parts.push(
-        `<text x="${textX.toFixed(1)}" y="${cursorY.toFixed(1)}" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="${c.metaFontSize}" font-weight="600">${escapeSvgXml(c.metaText)}</text>`,
+        `<text x="${textX.toFixed(1)}" y="${cursorY.toFixed(1)}" fill="${escapeSvgXml(courseTextMuted)}" font-family="${fontFamily}" font-size="${c.metaFontSize}" font-weight="600">${escapeSvgXml(c.metaText)}</text>`,
       );
       cursorY += c.metaFontSize + 8;
     }
 
     if (c.teacherText && cursorY <= c.y + c.height - 8) {
       parts.push(
-        `<text x="${textX.toFixed(1)}" y="${cursorY.toFixed(1)}" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="${Math.max(16, c.metaFontSize - 2)}" font-weight="500">${escapeSvgXml(c.teacherText)}</text>`,
+        `<text x="${textX.toFixed(1)}" y="${cursorY.toFixed(1)}" fill="${escapeSvgXml(courseTextMuted)}" font-family="${fontFamily}" font-size="${Math.max(16, c.metaFontSize - 2)}" font-weight="500">${escapeSvgXml(c.teacherText)}</text>`,
       );
     }
 

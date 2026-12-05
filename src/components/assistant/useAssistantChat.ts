@@ -2,6 +2,7 @@ import { useFocusEffect, useIsFocused } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppState, Keyboard, Platform } from "react-native";
 
+import { isAiConfigured } from "@/constants/aiProviders";
 import { BACKGROUND_PRESETS, resolveTint } from "@/constants/backgrounds";
 import type { WhaleStickerId } from "@/constants/whaleStickers";
 import { askAssistant, type AssistantResult } from "@/services/ai";
@@ -46,6 +47,7 @@ const SCHEDULE_TYPES = new Set([
   "create_schedule",
   "merge_schedule",
   "add_task",
+  "undo_schedule_change",
 ]);
 const isScheduleAction = (a: AssistantAction): a is ScheduleAction =>
   SCHEDULE_TYPES.has(a.type);
@@ -492,10 +494,14 @@ export function useAssistantChat({
       return;
     }
 
-    if (!apiKey) {
+    const settings = useSettings.getState();
+    if (!isAiConfigured(settings)) {
       setNotice({
         type: "error",
-        text: "你不喂我API Key我咋工作（凶巴巴）",
+        text:
+          settings.aiProvider === "custom" && !settings.aiBaseUrl.trim()
+            ? "请先在「设置 → AI 设置」填写接口地址与密钥"
+            : "你不喂我API Key我咋工作（凶巴巴）",
       });
       return;
     }

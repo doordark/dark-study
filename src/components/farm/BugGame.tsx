@@ -1,8 +1,8 @@
-import { FarmText as Text } from './FarmSkin';
+import { FarmCloseButton, FarmModalFrame, FarmText as Text } from './FarmSkin';
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState } from "react";
-import { Image, Modal, Pressable, View, useWindowDimensions } from "react-native";
-import Animated, { FadeIn, FadeInDown } from "react-native-reanimated";
+import { Image, Pressable, View, useWindowDimensions } from "react-native";
+import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
 
 import { FarmToolSprite } from "./CropSprite";
 import { playSfx, risingRate } from "@/services/soundEffects";
@@ -19,6 +19,7 @@ const GAME_MS = 20_000;
 const SPAWN_MS = 620;
 const BUG_LIFE = 1450;
 const MINUTE = 60_000;
+export const BUG_PASS_SCORE = 6;
 
 interface Bug {
   id: number;
@@ -31,6 +32,7 @@ interface Bug {
  * 抓到的虫越多，游戏结束折算的农场时间越长，作物也跟着长一截。
  */
 export function BugGame({ visible, onClose, onFinish }: BugGameProps) {
+  const reducedMotion = useReducedMotion();
   const { width, height } = useWindowDimensions();
   const [phase, setPhase] = useState<"playing" | "result">("playing");
   const [score, setScore] = useState(0);
@@ -101,45 +103,28 @@ export function BugGame({ visible, onClose, onFinish }: BugGameProps) {
     setRound((r) => r + 1);
   };
 
-  const jumpMs = MINUTE + score * 30_000;
+  const passed = score >= BUG_PASS_SCORE;
+  const jumpMs = passed ? MINUTE + score * 30_000 : 0;
   const areaH = Math.max(200, Math.min(420, Math.round(height * 0.48)));
   const areaW = Math.min(width - 56, 360);
 
   const claim = () => {
     if (claimed) return;
     setClaimed(true);
-    onFinish(score, jumpMs);
+    onFinish(score, passed ? jumpMs : 0);
     onClose();
   };
 
   return (
-    <Modal
+    <FarmModalFrame
       visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-      statusBarTranslucent
+      onClose={onClose}
+      dismissible={phase !== "playing"}
+      backdropColor="rgba(6,12,8,0.76)"
+      dismissLabel="关闭抓虫小游戏"
+      maxWidth={areaW + 24}
+      cardStyle={{ borderRadius: 24, backgroundColor: "#FAF2DF", borderWidth: 1, borderColor: "rgba(246,238,220,0.12)" }}
     >
-      <View
-        style={{
-          flex: 1,
-          backgroundColor: "rgba(6,12,8,0.76)",
-          alignItems: "center",
-          justifyContent: "center",
-          padding: 16,
-        }}
-      >
-        <Animated.View
-          entering={FadeInDown.springify()}
-          style={{
-            width: areaW + 24,
-            borderRadius: 24,
-            backgroundColor: "#FAF2DF",
-            borderWidth: 1,
-            borderColor: "rgba(246,238,220,0.12)",
-            overflow: "hidden",
-          }}
-        >
 
           {/* 顶部 */}
           <View
@@ -169,12 +154,10 @@ export function BugGame({ visible, onClose, onFinish }: BugGameProps) {
                   marginTop: 2,
                 }}
               >
-                帮顾把菜叶上的虫子抓掉，抓得越多时间过得越久
+                {`20 秒内抓满 ${BUG_PASS_SCORE} 只才算除虫成功，未达标会损失品质`}
               </Text>
             </View>
-            <Pressable onPress={onClose} hitSlop={8}>
-              <Ionicons name="close" size={18} color="#8FA08F" />
-            </Pressable>
+            <FarmCloseButton onPress={onClose} label="关闭抓虫小游戏" />
           </View>
 
           {/* 数据 */}
@@ -203,12 +186,12 @@ export function BugGame({ visible, onClose, onFinish }: BugGameProps) {
               <Text
                 style={{
                   marginLeft: 6,
-                  color: "#685338",
+                  color: passed ? "#43612B" : "#685338",
                   fontSize: 12,
                   fontWeight: "700",
                 }}
               >
-                {`抓到 ${score} 只`}
+                {`抓到 ${score}/${BUG_PASS_SCORE} 只`}
               </Text>
             </View>
             <View
@@ -253,7 +236,7 @@ export function BugGame({ visible, onClose, onFinish }: BugGameProps) {
                 {bugs.map((bug) => (
                   <Animated.View
                     key={bug.id}
-                    entering={FadeIn.duration(110)}
+                    entering={reducedMotion ? undefined : FadeIn.duration(110)}
                     style={{
                       position: "absolute",
                       left: `${bug.x}%`,
@@ -285,7 +268,7 @@ export function BugGame({ visible, onClose, onFinish }: BugGameProps) {
             </>
           ) : (
             <Animated.View
-              entering={FadeIn.duration(220)}
+              entering={reducedMotion ? undefined : FadeIn.duration(220)}
               style={{ paddingHorizontal: 18, paddingBottom: 18 }}
             >
               <View
@@ -294,26 +277,33 @@ export function BugGame({ visible, onClose, onFinish }: BugGameProps) {
                   paddingVertical: 14,
                 }}
               >
-                <Ionicons name="checkmark-circle" size={30} color="#A4B887" />
+                <Ionicons
+                  name={passed ? "checkmark-circle" : "alert-circle"}
+                  size={30}
+                  color={passed ? "#A4B887" : "#D36A5E"}
+                />
                 <Text
                   style={{
                     marginTop: 8,
-                    color: "#59432E",
+                    color: passed ? "#59432E" : "#9A342B",
                     fontSize: 13,
                     fontWeight: "700",
                   }}
                 >
-                  {`抓到 ${score} 只虫`}
+                  {passed ? `抓到 ${score} 只虫 · 除虫成功！` : `只抓到 ${score}/${BUG_PASS_SCORE} 只 · 除虫失败`}
                 </Text>
                 <Text
                   style={{
                     marginTop: 5,
-                    color: "#8A785E",
+                    color: passed ? "#8A785E" : "#A14B42",
                     fontSize: 10.5,
                     textAlign: "center",
+                    lineHeight: 16,
                   }}
                 >
-                  {`作物生长加速 ${Math.max(1, Math.round(jumpMs / MINUTE))} 分钟 · 肥料 +${compostReward(score)}`}
+                  {passed
+                    ? `作物生长加速 ${Math.max(1, Math.round(jumpMs / MINUTE))} 分钟 · 肥料 +${compostReward(score)}`
+                    : "除虫未达标，虫害仍留在田里且该株将失去优质品资格！"}
                 </Text>
               </View>
               <View style={{ flexDirection: "row", gap: 8 }}>
@@ -346,24 +336,22 @@ export function BugGame({ visible, onClose, onFinish }: BugGameProps) {
                     alignItems: "center",
                     paddingVertical: 10,
                     borderRadius: 14,
-                    backgroundColor: "#A4B887",
+                    backgroundColor: passed ? "#A4B887" : "#D7928A",
                   }}
                 >
                   <Text
                     style={{
-                      color: "#435532",
+                      color: passed ? "#435532" : "#5F221C",
                       fontSize: 12,
                       fontWeight: "800",
                     }}
                   >
-                    收下奖励
+                    {passed ? "收下奖励" : "确认返回"}
                   </Text>
                 </Pressable>
               </View>
             </Animated.View>
           )}
-        </Animated.View>
-      </View>
-    </Modal>
+    </FarmModalFrame>
   );
 }

@@ -46,6 +46,27 @@ async function run() {
   const schedule = { id:"term",name:"测试学期",kind:"fall",startDate:"2026-09-07",endDate:"2026-12-27",totalWeeks:16,periods,courses:[course,{ ...course,id:"ds-mon",weekday:1 }] };
   const reset = () => store.setState({ schedules:[structuredClone(schedule)],activeScheduleId:"term" });
   const current = () => store.getState().schedules[0];
+
+  reset();
+  const { id: _originalId, ...newCourse } = { ...course, name: "多日实验", weekday: 2, weeks: [1, 4, 6] };
+  const added = store.getState().addCourse(newCourse, [2, 4, 6, 6]);
+  const addedRows = current().courses.filter((row) => row.name === newCourse.name);
+  assert.deepEqual(addedRows.map((row) => row.weekday), [2, 4, 6]);
+  assert.equal(addedRows[0].id, added);
+  assert.equal(new Set(addedRows.map((row) => row.id)).size, 3);
+  assert(addedRows.every((row) => row.weeks.join() === "1,4,6"));
+  const beforeInvalidDay = current();
+  assert.throws(() => store.getState().addCourse(newCourse, [4, 8]), /星期/);
+  assert.equal(current(), beforeInvalidDay);
+
+  reset();
+  store.getState().updateCourse("ds", { classroom: "临时教室" }, [8], [4, 5]);
+  assert.deepEqual(current().courses.find((row) => row.id === "ds").weeks, [7, 9]);
+  assert.deepEqual(current().courses.find((row) => row.id === "ds-mon"), schedule.courses[1]);
+  const scopedRows = current().courses.filter((row) => row.classroom === "临时教室");
+  assert.deepEqual(scopedRows.map((row) => row.weekday), [3, 4, 5]);
+  assert(scopedRows.every((row) => row.weeks.join() === "8"));
+
   const importedCourse = { ...course, startPeriod: 6, endPeriod: 7, weeks: [7, 8, 17, 18] };
   store.setState({ schedules: [{ ...schedule, courses: [importedCourse, schedule.courses[1]] }], activeScheduleId: "term" });
   store.getState().updateCourse("ds", { ...importedCourse, classroom: "C406" });
@@ -90,6 +111,21 @@ async function run() {
   assert.equal(store.getState().activeScheduleId, "other");
   assert.equal(store.getState().schedules.find(s => s.id === "other").courses.find(c => c.id === "ds").classroom, "C3");
   assert.deepEqual(current(), schedule);
+  reset();
+  const { undoScheduleRecordById } = load("src/services/assistantSchedule.ts");
+  const undoHistory = load("src/store/useScheduleUndoHistory.ts").useScheduleUndoHistory;
+  const classroomEdit = [{ type: "update", courseId: "ds", patch: { classroom: "A2" } }];
+  assert(commitSchedulePreview(previewScheduleActions(classroomEdit, current())));
+  const undoId = undoHistory.getState().getActiveRecords()[0].id;
+  store.getState().updateCourse("ds", { teacher: "后来修改的老师" });
+  assert(undoScheduleRecordById(undoId).ok);
+  assert.equal(current().courses.find(course => course.id === "ds").teacher, "后来修改的老师");
+  assert.equal(current().courses.find(course => course.id === "ds").classroom, "A1");
+  assert(commitSchedulePreview(previewScheduleActions(classroomEdit, current())));
+  const conflictingUndo = undoHistory.getState().getActiveRecords()[0].id;
+  store.getState().updateCourse("ds", { classroom: "A3" });
+  assert(!undoScheduleRecordById(conflictingUndo).ok);
+  assert.equal(current().courses.find(course => course.id === "ds").classroom, "A3");
   reset();
   const result = apply([{ type:"update",courseId:"ds",courseName:"数据结构",targetWeeks:[8],targetWeekday:3,patch:{ startTime:"08:00",endTime:"10:40" } }],current());
   assert.match(result[0],/第8周/);

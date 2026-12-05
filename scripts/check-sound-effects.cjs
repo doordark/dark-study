@@ -181,6 +181,59 @@ async function main() {
   sfx.stopAllSfx();
   assert(removed.length >= 2, "stopAllSfx disposes active AudioPlayer handles");
 
+  // Silent mode & LowLatencySfx fast-path + fallback checks
+  const sfxSrc = fs.readFileSync(path.resolve(__dirname, "../src/services/soundEffects.ts"), "utf8");
+  assert(sfxSrc.includes("playsInSilentMode: true"), "soundEffects enables playsInSilentMode");
+  assert.equal(typeof sfx.preloadStarScaleNotes, "function");
+  assert.equal(typeof sfx.releaseStarScalePool, "function");
+
+  const nativeCalls = [];
+  const pooledPlays = [];
+  const sfxNative = load({
+    "react-native": {
+      AppState: appState,
+      Platform: { OS: "android" },
+      NativeModules: {
+        LowLatencySfx: {
+          preload: async (entries) => entries.length,
+          playSync: (id, vol, rate) => {
+            nativeCalls.push({ id, vol, rate });
+            return id === "star_note_1";
+          },
+        },
+      },
+    },
+    "@/store/useSoundEffects": { useSoundEffects: { getState: () => ({ on: true, loaded: true, hydrate: async () => {} }) } },
+    "expo-asset": {
+      Asset: {
+        fromModule: (mod) => ({ localUri: `file:///cache/${mod}.mp3`, uri: `file:///cache/${mod}.mp3`, downloadAsync: async () => {} }),
+      },
+    },
+    "expo-audio": {
+      setAudioModeAsync: async () => {},
+      createAudioPlayer: (source) => ({
+        volume: 1,
+        shouldCorrectPitch: true,
+        addListener: () => ({ remove: () => {} }),
+        play: () => pooledPlays.push(source),
+        pause: () => {},
+        seekTo: async () => {},
+        remove: () => {},
+      }),
+    },
+    ...Object.fromEntries(EXPECTED_IDS.map((id) => [`../../assets/sfx/${id}.mp3`, id])),
+  })("src/services/soundEffects.ts");
+
+  await sfxNative.preloadStarScaleNotes();
+  sfxNative.playStarScaleNote(0, { volume: 0.8 });
+  assert.equal(nativeCalls.length, 1);
+  assert.equal(nativeCalls[0].id, "star_note_1");
+  assert.equal(pooledPlays.length, 0, "native SoundPool fast-path handles loaded notes directly");
+  sfxNative.playStarScaleNote(1, { volume: 0.7 });
+  assert.equal(pooledPlays.length, 1, "falls back to preloaded expo-audio pool when native note is not ready");
+  assert.equal(pooledPlays[0], "star_note_2");
+  sfxNative.releaseStarScalePool();
+
   console.log(
     `PASS: ${EXPECTED_IDS.length} SFX assets verified (${(totalBytes / 1024).toFixed(1)} KB total), cooldown, mute, bypass, pitch-rise & whale cute mood checks passed.`,
   );

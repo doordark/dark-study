@@ -1,6 +1,15 @@
 import { RESIDENTS, type ResidentId, type ResidentLine, type ResidentConversation } from './farmLife';
 import type { FarmWeather } from './farmTown';
 
+export interface FarmAmbientSceneContext {
+  yardFeastActive?: boolean;
+  mealLabel?: string;
+  tvChannelLabel?: string;
+  yujieClutterCount?: number;
+  sleepSeverity?: 'none' | 'mild' | 'severe';
+  roomOrSpotLabel?: string;
+}
+
 type Exchange = readonly [string, string];
 
 function callName(from: ResidentId, to: ResidentId): string {
@@ -13,7 +22,24 @@ function callName(from: ResidentId, to: ResidentId): string {
   return RESIDENTS[to].name;
 }
 
-const SCENES: { place?: RegExp; night?: boolean; weather?: FarmWeather; rainbow?: boolean; lines: readonly Exchange[] }[] = [
+const SCENES: {
+  place?: RegExp;
+  night?: boolean;
+  weather?: FarmWeather;
+  rainbow?: boolean;
+  yardFeast?: boolean;
+  meal?: boolean;
+  hasTv?: boolean;
+  hasClutter?: boolean;
+  sleepSeverity?: 'mild' | 'severe';
+  lines: readonly Exchange[];
+}[] = [
+  { yardFeast: true, lines: [['{to}，广场这桌院子聚餐摆得真热闹，香味飘半个院子啦！', '可不是嘛，大伙儿难得一起坐在院子里边吹风边吃，多夹两筷子！'], ['刚看坤坤都在桌子底下转悠等掉落菜渣呢。', '哈哈，给它留几粒玉米，今儿全家都放开吃个痛快！']] },
+  { meal: true, lines: [['{to}，屋里开{meal}啦！再不进去饭菜都要被玉洁挑走最香的那几块了。', '走走走，顾手艺本来就香，刚进玄关我就闻见热汤味了！'], ['吃完这顿正好精神满满回来干活。', '对头，先填饱肚子要紧，边吃边聊！']] },
+  { sleepSeverity: 'severe', lines: [['{to}……哈欠……昨晚恐怖徐睡阴打瓦吼得我都快耳鸣了，今儿眼皮沉得像挂了铅。', '别提了，我到现在脑子里还是“A大五个”！待会儿一定得喝碗顾熬的安神汤或者补个觉！'], ['先别硬撑着干重活，能歇会儿就歇会儿。', '嗯，咱俩互相盯着点，困了就进屋躺一会儿。']] },
+  { sleepSeverity: 'mild', lines: [['{to}，昨晚徐睡阴闹那一下还好及时赶走了，就是今儿还是有点轻度犯困。', '哈欠，是有点没睡踏实，不过吃顿热饭或者小憩一会儿应该就能缓过来！'], ['行，等会儿进屋喝口热汤顺顺气。', '好呀，今儿干活节奏稍微放慢点。']] },
+  { hasClutter: true, lines: [['{to}，刚刚经过走廊瞥见玉洁屋里地上还堆着{clutter}件衣服呢……', '哈哈别提了，他每次喊着待会儿就叠，结果一转头就戴耳机听歌去了！'], ['要不要进去搭把手帮他顺手收两件？', '走，顺便嘴两句逗逗他，看他脸红不红。']] },
+  { hasTv: true, lines: [['{to}，刚才客厅电视正放「{tv}」呢，屋里笑声一阵一阵的。', '难怪刚才听见客厅那么热闹，待会儿歇脚咱也进去凑沙发看两眼！'], ['行，顺便泡壶热茶端茶几上。', '就这么说定了，不准抢我遥控器啊！']] },
   { weather: 'rain', lines: [['{to}，这雨下得还挺密，咱先在屋檐下避一会儿吧！', '可不是嘛，刚好菜地省得浇水了，老天爷替咱们干活。'], ['听着雨点打瓦片噼里啪啦的，突然有点想喝热汤。', '走呀，待会儿回屋顺便把窗关紧点，别飘湿了。'], ['行，等雨小点再溜达出去看两眼。', '成，趁现在先偷会儿懒。']] },
   { weather: 'rain', night: false, lines: [['{to}，刚跑过来鞋湿了没？院子里全是水洼。', '沾了一点边，差点一脚踩水坑里溅一身。'], ['哈哈，下雨天正好名正言顺摸会儿鱼！', '那咱俩就在檐下边躲雨边瞎唠两句呗。'], ['等会儿停雨说不定能碰上彩虹呢。', '真出了你喊我一嗓子，别自己偷偷看完！']] },
   { rainbow: true, lines: [['{to}！快抬头看天边，刚才那场雨过后居然出彩虹了！', '哇，颜色好清楚！刚好挂在咱们院子上空。'], ['难得撞见这么亮的彩虹，瞬间精神了。', '赶紧多看两眼，不然待会儿云一飘就没了。'], ['今天这趟雨淋得值啦！', '确实，感觉全院子都亮堂起来了。']] },
@@ -48,6 +74,7 @@ export function ambientConversation(
   roll: number,
   weather: FarmWeather = 'clear',
   rainbow = false,
+  sceneContext?: FarmAmbientSceneContext,
 ): Omit<ResidentLine, 'at'>[] {
   const previous = history.filter(record => record.source === 'encounter' && pair.every(id => record.participants.includes(id)));
   const recent = new Set(previous.slice(-4).map(record => record.lines[0]?.text));
@@ -65,17 +92,32 @@ export function ambientConversation(
         if (scene.night !== undefined && scene.night !== night) return [];
         if (scene.weather && scene.weather !== weather) return [];
         if (scene.rainbow && !rainbow) return [];
+        if (scene.yardFeast && !sceneContext?.yardFeastActive) return [];
+        if (scene.meal && !sceneContext?.mealLabel) return [];
+        if (scene.hasTv && !sceneContext?.tvChannelLabel) return [];
+        if (scene.hasClutter && !(sceneContext?.yujieClutterCount && sceneContext.yujieClutterCount > 0)) return [];
+        if (scene.sleepSeverity && scene.sleepSeverity !== sceneContext?.sleepSeverity) return [];
         const weatherHit = (scene.weather === 'rain' && weather === 'rain') || (scene.rainbow && rainbow);
+        const contextHit =
+          Boolean(scene.yardFeast && sceneContext?.yardFeastActive) ||
+          Boolean(scene.meal && sceneContext?.mealLabel) ||
+          Boolean(scene.sleepSeverity && scene.sleepSeverity === sceneContext?.sleepSeverity) ||
+          Boolean(scene.hasClutter && sceneContext?.yujieClutterCount && (pair.includes('yujie') || sceneContext.yujieClutterCount >= 3)) ||
+          Boolean(scene.hasTv && sceneContext?.tvChannelLabel);
         return [
           scene.lines,
-          ...(weatherHit ? [scene.lines, scene.lines] : []),
+          ...(weatherHit || contextHit ? [scene.lines, scene.lines] : []),
           ...(scene.place?.test(place) || scene.night === night ? [scene.lines] : []),
           ...(pair.some(id => preferences[id]?.includes(index)) ? [scene.lines] : []),
         ];
       });
   const order = pet && pair[0] === 'chicken' ? [pair[1], pair[0]] : pair;
   const renderLine = (text: string, speaker: ResidentId, partner: ResidentId) =>
-    text.replaceAll('{to}', callName(speaker, partner));
+    text
+      .replaceAll('{to}', callName(speaker, partner))
+      .replaceAll('{meal}', sceneContext?.mealLabel || '饭')
+      .replaceAll('{tv}', sceneContext?.tvChannelLabel || '农情节目')
+      .replaceAll('{clutter}', String(sceneContext?.yujieClutterCount ?? 0));
   const linesFor = (lines: readonly Exchange[]) => lines.flatMap((exchange, round) =>
     pair.map(speaker => {
       const partner = speaker === pair[0] ? pair[1] : pair[0];

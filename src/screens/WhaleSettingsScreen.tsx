@@ -1,7 +1,9 @@
+import { PageHeader } from "@/components/PageHeader";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -12,8 +14,10 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PrismSegmentedControl } from "@/components/prism/PrismSegmentedControl";
+import { GlassSamplingScope } from "@/components/prism/GlassTargetContext";
 import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import { Backdrop } from "@/components/Backdrop";
+import { Collapse } from "@/components/Collapse";
 import { PersonaSlider } from "@/components/PersonaSlider";
 import { DesktopPetSettings } from "@/components/DesktopPetSettings";
 import { WhaleVoiceSettings } from "@/components/WhaleVoiceSettings";
@@ -177,6 +181,10 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
   const [showSliders, setShowSliders] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [loadedTemplateName, setLoadedTemplateName] = useState<string | null>(null);
+  const [lastTemplateName, setLastTemplateName] = useState<string | null>(null);
+  if (loadedTemplateName && loadedTemplateName !== lastTemplateName) {
+    setLastTemplateName(loadedTemplateName);
+  }
 
   const save = useWhalePersona((s) => s.save);
   const updateAgent = useWhalePersona((s) => s.updateAgent);
@@ -412,7 +420,7 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
           />
         </PrismCard>
 
-        {showSliders ? (
+        <Collapse open={showSliders}>
           <PrismCard
             radius={AppCorner.md}
             padding={12}
@@ -451,7 +459,7 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
               ))}
             </PrismCard>
           </PrismCard>
-        ) : null}
+        </Collapse>
 
         <PrismButton
           label="保存 Agent 人设"
@@ -503,7 +511,7 @@ function PersonaAgentEditor({ persona }: { persona: WhalePersona }) {
         visible={loadedTemplateName !== null}
         onClose={() => setLoadedTemplateName(null)}
         title="灵魂载入成功~~~"
-        message={loadedTemplateName ? `已套用「${loadedTemplateName}」` : undefined}
+        message={lastTemplateName ? `已套用「${lastTemplateName}」` : undefined}
         actions={[
           {
             label: "好耶",
@@ -527,10 +535,12 @@ function AgentSkillsEditor() {
 
   const agent = getWhaleAgentConfig(persona);
   const [showPromptPreview, setShowPromptPreview] = useState(false);
+  const [everShownPrompt, setEverShownPrompt] = useState(false);
+  if (showPromptPreview && !everShownPrompt) setEverShownPrompt(true);
 
   const promptPreview = useMemo(
-    () => (showPromptPreview ? buildWhaleAgentPromptPreview(persona) : ""),
-    [persona, showPromptPreview],
+    () => (everShownPrompt ? buildWhaleAgentPromptPreview(persona) : ""),
+    [persona, everShownPrompt],
   );
 
   const skillItems: readonly {
@@ -652,7 +662,7 @@ function AgentSkillsEditor() {
             color={colorScheme.onSurfaceVariant}
           />
         </Pressable>
-        {showPromptPreview ? (
+        <Collapse open={showPromptPreview}>
           <PrismCard radius={AppCorner.md} padding={12} style={{ marginTop: 12 }}>
             <Text
               selectable
@@ -661,7 +671,7 @@ function AgentSkillsEditor() {
               {promptPreview}
             </Text>
           </PrismCard>
-        ) : null}
+        </Collapse>
       </Card>
     </>
   );
@@ -1322,17 +1332,37 @@ function CompanionSettingsPanel() {
   );
 }
 
-export function WhaleSettingsScreen() {
+type WhaleSettingsTab = "soul" | "skills" | "memory" | "companion";
+
+export function WhaleSettingsScreen({
+  initialTab = "soul",
+}: {
+  initialTab?: WhaleSettingsTab;
+} = {}) {
   const { colorScheme } = usePrismTheme();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const listInsets = getListInsets(width);
-  const headerTitleSize = useScaledFont(22);
 
   const persona = useWhalePersona((s) => s.persona);
   const personaHydrated = useWhalePersona((s) => s.hydrated);
   const memoryHydrated = useWhaleMemory((s) => s.hydrated);
-  const [tab, setTab] = useState<"soul" | "skills" | "memory" | "companion">("soul");
+  const [tab, setTab] = useState<WhaleSettingsTab>(initialTab);
+  const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<WhaleSettingsTab>>(
+    () => new Set<WhaleSettingsTab>(initialTab === "companion" ? [] : [initialTab]),
+  );
+  const selectTab = useCallback((nextTab: WhaleSettingsTab) => {
+    Keyboard?.dismiss?.();
+    setTab(nextTab);
+    if (nextTab === "companion") return;
+    setVisitedTabs((prev) =>
+      prev.has(nextTab) ? prev : new Set([...prev, nextTab]),
+    );
+  }, []);
+
+  const mountSoul = tab === "soul" || visitedTabs.has("soul");
+  const mountSkills = tab === "skills" || visitedTabs.has("skills");
+  const mountMemory = tab === "memory" || visitedTabs.has("memory");
 
   return (
     <View style={{ flex: 1 }}>
@@ -1341,34 +1371,10 @@ export function WhaleSettingsScreen() {
           behavior={Platform.OS === "ios" ? "padding" : "height"}
           style={{ flex: 1 }}
         >
-          <View
-            style={{
-              flexDirection: "row",
-              alignItems: "center",
-              paddingHorizontal: listInsets.margin,
-              paddingBottom: 12,
-              paddingTop: 10,
-              gap: 12,
-            }}
-          >
-            <PrismButton
-              icon="chevron-back"
-              variant="glass"
-              size="bar"
-              accessibilityLabel="返回"
-              onPress={() =>
-                router.canGoBack() ? router.back() : router.replace("/")
-              }
-            />
-            <View style={{ flex: 1 }}>
-              <Text
-                numberOfLines={1}
-                style={{ fontSize: headerTitleSize, fontWeight: "800", color: colorScheme.onSurface }}
-              >
-                关于大肥鱼
-              </Text>
-            </View>
-          </View>
+          <PageHeader
+            title="关于大肥鱼"
+            onBack={() => router.canGoBack() ? router.back() : router.replace("/")}
+          />
 
           <PrismSegmentedControl
             style={{ marginHorizontal: listInsets.margin, marginBottom: 16 }}
@@ -1377,7 +1383,7 @@ export function WhaleSettingsScreen() {
             shadow="dock"
             role="tab"
             value={tab}
-            onChange={setTab}
+            onChange={selectTab}
             options={[
               { key: "soul", label: "灵魂人设" },
               { key: "skills", label: "技能大脑" },
@@ -1396,15 +1402,27 @@ export function WhaleSettingsScreen() {
           >
             {personaHydrated && memoryHydrated ? (
               <>
-                <View style={{ display: tab === "soul" ? "flex" : "none" }}>
-                  <PersonaAgentEditor persona={persona} />
-                </View>
-                <View style={{ display: tab === "skills" ? "flex" : "none" }}>
-                  <AgentSkillsEditor />
-                </View>
-                <View style={{ display: tab === "memory" ? "flex" : "none" }}>
-                  <MemoryEditor />
-                </View>
+                {mountSoul ? (
+                  <GlassSamplingScope paused={tab !== "soul"} hidden={tab !== "soul"}>
+                    <View style={{ display: tab === "soul" ? "flex" : "none" }}>
+                      <PersonaAgentEditor persona={persona} />
+                    </View>
+                  </GlassSamplingScope>
+                ) : null}
+                {mountSkills ? (
+                  <GlassSamplingScope paused={tab !== "skills"} hidden={tab !== "skills"}>
+                    <View style={{ display: tab === "skills" ? "flex" : "none" }}>
+                      <AgentSkillsEditor />
+                    </View>
+                  </GlassSamplingScope>
+                ) : null}
+                {mountMemory ? (
+                  <GlassSamplingScope paused={tab !== "memory"} hidden={tab !== "memory"}>
+                    <View style={{ display: tab === "memory" ? "flex" : "none" }}>
+                      <MemoryEditor />
+                    </View>
+                  </GlassSamplingScope>
+                ) : null}
                 {tab === "companion" ? <CompanionSettingsPanel /> : null}
               </>
             ) : (

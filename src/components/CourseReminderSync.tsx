@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, DeviceEventEmitter } from "react-native";
 import { syncCourseReminders } from "@/services/courseReminders";
 import { syncLiveClassNotification } from "@/services/liveClassNotification";
+import { useDataSession } from "@/store/useDataSession";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 
@@ -15,6 +16,8 @@ export function CourseReminderSync() {
   const count = useSettings((s) => s.reminderCount);
   const liveClassNotification = useSettings((s) => s.liveClassNotification);
   const [ready, setReady] = useState(false);
+  const restoring = useDataSession(s => s.restoring);
+  const revision = useDataSession(s => s.revision);
   const [resume, setResume] = useState(0);
   const [foreground, setForeground] = useState(AppState.currentState === "active");
   useEffect(() => {
@@ -27,26 +30,43 @@ export function CourseReminderSync() {
       setForeground(isActive);
       if (isActive) setResume((v) => v + 1);
     });
-    return () => { a(); b(); listener.remove(); };
+    const timeSub = DeviceEventEmitter?.addListener?.("CourseSystemTimeChanged", () => {
+      setResume((v) => v + 1);
+    });
+    return () => { a(); b(); listener.remove(); timeSub?.remove(); };
   }, []);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || restoring) return;
     const timer = setTimeout(() => syncCourseReminders(schedule, enabled, minutes, count, courseTasks), 250);
     return () => clearTimeout(timer);
-  }, [ready, schedule, courseTasks, enabled, minutes, count, resume]);
+  }, [ready, restoring, revision, schedule, courseTasks, enabled, minutes, count, resume]);
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || restoring) return;
     const timer = setTimeout(() => {
       void syncLiveClassNotification(schedule, liveClassNotification, minutes);
     }, 250);
     return () => clearTimeout(timer);
-  }, [ready, schedule, liveClassNotification, minutes, resume]);
+  }, [ready, restoring, revision, schedule, liveClassNotification, minutes, resume]);
   useEffect(() => {
-    if (!ready || !liveClassNotification || !foreground) return;
-    const interval = setInterval(() => {
-      void syncLiveClassNotification(schedule, liveClassNotification, minutes);
-    }, LIVE_CLASS_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [ready, schedule, liveClassNotification, minutes, foreground]);
+    if (!ready || restoring || !liveClassNotification || !foreground) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      const delay = Math.max(
+        250,
+        LIVE_CLASS_INTERVAL_MS - (Date.now() % LIVE_CLASS_INTERVAL_MS) + 60,
+      );
+      timer = setTimeout(() => {
+        if (!active) return;
+        void syncLiveClassNotification(schedule, liveClassNotification, minutes);
+        arm();
+      }, delay);
+    };
+    arm();
+    return () => {
+      active = false;
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [ready, restoring, revision, schedule, liveClassNotification, minutes, foreground]);
   return null;
 }

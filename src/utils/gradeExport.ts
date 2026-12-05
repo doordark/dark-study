@@ -28,6 +28,8 @@ import {
 } from "@/utils/grades";
 import {
   escapeSvgXml,
+  resolvePosterSolidCourseFill,
+  resolveWallpaperCardStyle,
   WALLPAPER_DEFAULT_WIDTH,
   wrapPosterText,
   type WallpaperBgMode,
@@ -72,7 +74,8 @@ export interface GradePosterConfig {
   bgMode?: WallpaperBgMode;
   bgImageUri?: string | null;
   bgImageDim?: number;
-  cardStyle?: WallpaperCardStyle;
+  cardStyle?: WallpaperCardStyle | "solid" | "bar";
+  showAccentBar?: boolean;
   showSummary?: boolean;
   showScore?: boolean;
   showGpa?: boolean;
@@ -80,16 +83,36 @@ export interface GradePosterConfig {
   width?: number;
 }
 
+export interface GradePosterMetric {
+  label: string;
+  value: string;
+  sublabel: string;
+  accent?: boolean;
+}
+
+export interface GradePosterGroupHeader {
+  key: string;
+  title: string;
+  countText: string;
+  x: number;
+  y: number;
+  width: number;
+}
+
 export interface GradePosterCourseRow {
   id: string;
+  x: number;
   y: number;
+  width: number;
   height: number;
+  rx: number;
   nameLines: string[];
   metaText: string;
   scoreText: string;
   gpaText: string;
   included: boolean;
   accentColor: string;
+  solidFill: string;
 }
 
 export interface GradePosterLayout {
@@ -101,6 +124,7 @@ export interface GradePosterLayout {
   bgImageUri: string | null;
   bgImageDimColor: string;
   cardStyle: WallpaperCardStyle;
+  showAccentBar: boolean;
   gradientColors: readonly [string, string, string];
   glowRgb: readonly [string, string, string];
   glowOpacities: readonly [number, number, number];
@@ -114,17 +138,28 @@ export interface GradePosterLayout {
   ruleBadge: string;
   showSummary: boolean;
   summaryCard: { x: number; y: number; width: number; height: number; rx: number };
+  summaryMetrics: GradePosterMetric[];
   gpaText: string;
   maxGpaText: string;
   weightedScoreText: string;
   metaLine: string;
   listCard: { x: number; y: number; width: number; height: number; rx: number };
+  groups: GradePosterGroupHeader[];
   rows: GradePosterCourseRow[];
   hiddenCount: number;
   footerY: number;
 }
 
-const MAX_POSTER_ROWS = 34;
+const MAX_POSTER_ROWS = 40;
+
+const TINT_ACCENT_HEX: Record<BackgroundTint, string> = {
+  sky: "#0EA5E9",
+  rose: "#EC4899",
+  mint: "#10B981",
+  amber: "#D97706",
+  violet: "#8B5CF6",
+  noir: "#475569",
+};
 
 export function resolveGradeExportData(
   grades: readonly GradeRecord[],
@@ -201,8 +236,11 @@ export function resolveGradeExportData(
   };
 }
 
-function escapeCsvCell(value: string): string {
-  const clean = value.replace(/\r?\n/g, " ");
+const CSV_FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+
+export function escapeCsvCell(value: string): string {
+  const neutralized = CSV_FORMULA_PREFIX_RE.test(value) ? `'${value}` : value;
+  const clean = neutralized.replace(/\r\n|\r|\n/g, " ");
   if (/[",]/.test(clean)) {
     return `"${clean.replace(/"/g, '""')}"`;
   }
@@ -309,6 +347,8 @@ export function formatGradesExportText(
   return lines.join("\n");
 }
 
+let csvShareSeq = 0;
+
 export async function shareGradesCsvFile(
   data: ResolvedGradeExportData,
 ): Promise<void> {
@@ -318,6 +358,7 @@ export async function shareGradesCsvFile(
       .replace(/[\\/:*?"<>|\s·]+/g, "_")
       .slice(0, 40) || "grades";
   const fileName = `DarkStudy-${safeName}.csv`;
+  const dialogTitle = `${data.scopeLabel} (.csv)`;
 
   if (Platform.OS === "web") {
     if (
@@ -340,15 +381,64 @@ export async function shareGradesCsvFile(
     return;
   }
 
-  const { File, Paths } = await import("expo-file-system");
-  const file = new File(Paths.cache, fileName);
-  file.create({ overwrite: true });
-  await file.write(`\uFEFF${csv}`);
+  const Sharing = Platform.OS !== "ios" ? await import("expo-sharing") : null;
+  if (Sharing && !(await Sharing.isAvailableAsync())) {
+    await Share.share({ title: dialogTitle, message: csv });
+    return;
+  }
 
-  if (Platform.OS === "ios") {
-    await Share.share({ url: file.uri, title: `${data.scopeLabel} (.csv)` });
+  const { Directory, File, Paths } = await import("expo-file-system");
+  const exportDir = new Directory(Paths.cache, "grade-exports");
+  if (exportDir.exists) {
+    try {
+      for (const entry of exportDir.list()) {
+        if (entry instanceof File && entry.name.endsWith(".csv")) {
+          entry.delete();
+        }
+      }
+    } catch {
+      // ignore stale cache cleanup failure
+    }
   } else {
-    await Share.share({ title: `${data.scopeLabel} (.csv)`, message: csv });
+    exportDir.create({ idempotent: true, intermediates: true });
+  }
+
+  const seq = ++csvShareSeq;
+  const file = new File(exportDir, fileName);
+  let handedOff = false;
+  try {
+    file.create({ overwrite: true });
+    await file.write(`\uFEFF${csv}`);
+
+    if (Platform.OS === "ios") {
+      await Share.share({ url: file.uri, title: dialogTitle });
+    } else {
+      await Sharing!.shareAsync(file.uri, {
+        mimeType: "text/csv",
+        dialogTitle,
+      });
+    }
+    handedOff = true;
+  } finally {
+    if (!handedOff) {
+      try {
+        if (file.exists) file.delete();
+      } catch {
+        // ignore temp cleanup failure
+      }
+    } else {
+      const timer = setTimeout(() => {
+        if (seq !== csvShareSeq) return;
+        try {
+          if (file.exists) file.delete();
+        } catch {
+          // ignore delayed temp cleanup failure
+        }
+      }, 60_000);
+      if (typeof timer === "object" && timer !== null && "unref" in timer) {
+        (timer as { unref?: () => void }).unref?.();
+      }
+    }
   }
 }
 
@@ -376,7 +466,10 @@ export function computeGradePosterLayout(
   const bgImageDimColor = posterDark
     ? `rgba(6,10,20,${rawDim})`
     : `rgba(248,250,252,${rawDim})`;
-  const cardStyle: WallpaperCardStyle = config.cardStyle ?? "frosted";
+  const rawCardStyle = config.cardStyle;
+  const cardStyle: WallpaperCardStyle = resolveWallpaperCardStyle(rawCardStyle);
+  const showAccentBar =
+    rawCardStyle === "bar" ? true : config.showAccentBar !== false;
   const showSummary = config.showSummary !== false;
   const showScore = config.showScore !== false;
   const showGpa = config.showGpa !== false;
@@ -411,73 +504,146 @@ export function computeGradePosterLayout(
   const surfaceBorder = posterDark
     ? "rgba(255,255,255,0.18)"
     : "rgba(255,255,255,0.88)";
-  const accentColor = `rgb(${glowRgb[0]})`;
+  const accentHex = TINT_ACCENT_HEX[tint] ?? "#0EA5E9";
+  const accentColor = accentHex;
+  const solidFill = resolvePosterSolidCourseFill(accentHex);
 
-  const padX = Math.round(width * 0.052);
+  const padX = Math.round(width * 0.048);
   const contentWidth = width - padX * 2;
-  const headerTopY = 76;
+  const headerTopY = 72;
 
-  const summaryCardY = 204;
-  const summaryCardH = showSummary ? 210 : 0;
+  const summaryCardY = 196;
+  const summaryCardH = showSummary ? 154 : 0;
   const summaryCard = {
     x: padX,
     y: summaryCardY,
     width: contentWidth,
     height: summaryCardH,
-    rx: 34,
+    rx: 30,
   };
 
-  const listTopY = showSummary ? summaryCardY + summaryCardH + 26 : 204;
+  const gpaText = formatGpa(data.stats.value);
+  const maxGpaText = `满绩 ${data.resolvedScale.maxGpa}`;
+  const weightedScoreText = formatWeightedScore(data.stats.weightedScore);
+  const summaryMetrics: GradePosterMetric[] = [
+    { label: "加权绩点", value: gpaText, sublabel: maxGpaText, accent: true },
+    { label: "加权均分", value: weightedScoreText, sublabel: "百分制均分" },
+    { label: "计入学分", value: `${data.stats.credits}`, sublabel: "有效学分" },
+    {
+      label: "计入门数",
+      value: `${data.stats.count}/${data.stats.total}`,
+      sublabel: "计入/总门数",
+    },
+  ];
+
+  const listTopY = showSummary ? summaryCardY + summaryCardH + 22 : 196;
   const visibleRows = data.rows.slice(0, MAX_POSTER_ROWS);
   const hiddenCount = Math.max(0, data.rows.length - visibleRows.length);
 
-  const rowHeight = 96;
-  const listHeaderPad = 24;
-  const rows: GradePosterCourseRow[] = [];
-  let cursorY = listTopY + listHeaderPad;
-
-  for (let i = 0; i < visibleRows.length; i++) {
-    const r = visibleRows[i];
-    const nameLines = wrapPosterText(r.name, 17, 1);
-    const metaParts: string[] = [];
-    if (showType) metaParts.push(r.typeName);
-    metaParts.push(r.credit != null ? `${r.credit} 学分` : "学分待补");
-    metaParts.push(`${r.yearName}·${r.semesterName}`);
-    if (r.overridden) metaParts.push("覆盖");
-    else if (!r.included) metaParts.push("未计入");
-
-    rows.push({
-      id: r.id,
-      y: cursorY,
-      height: rowHeight,
-      nameLines: nameLines.length ? nameLines : [r.name],
-      metaText: metaParts.join(" · "),
-      scoreText: showScore ? r.score || "待填" : "",
-      gpaText: showGpa ? `${formatCourseGpa(r.displayGpa)} 绩点` : "",
-      included: r.included,
-      accentColor,
-    });
-    cursorY += rowHeight;
+  // 按学年·学期分组，若仅有单个学期则省略冗余分组标题
+  const groupedItems: { key: string; title: string; items: GradeExportRow[] }[] = [];
+  const groupIndexMap = new Map<string, number>();
+  for (const r of visibleRows) {
+    const key = `${r.yearId}::${r.semester}`;
+    const existingIdx = groupIndexMap.get(key);
+    if (existingIdx != null) {
+      groupedItems[existingIdx].items.push(r);
+    } else {
+      groupIndexMap.set(key, groupedItems.length);
+      groupedItems.push({
+        key,
+        title: `${r.yearName} · ${r.semesterName}`,
+        items: [r],
+      });
+    }
   }
+  const showGroupHeaders = groupedItems.length >= 2;
 
-  const emptyH = visibleRows.length === 0 ? 220 : 0;
-  const extraHintH = hiddenCount > 0 ? 52 : 0;
+  const listPadX = 24;
+  const listPadY = 24;
+  const innerWidth = contentWidth - listPadX * 2;
+  const colGap = 14;
+  const rowGap = 14;
+  const cardW = (innerWidth - colGap) / 2;
+  const cardH = 104;
+  const cardRx = 20;
+  const groupHeaderH = 40;
+  const groupGap = 18;
+
+  const groups: GradePosterGroupHeader[] = [];
+  const rows: GradePosterCourseRow[] = [];
+  let cursorY = listTopY + listPadY;
+
+  groupedItems.forEach((grp, gIdx) => {
+    if (gIdx > 0) cursorY += groupGap;
+    if (showGroupHeaders) {
+      groups.push({
+        key: grp.key,
+        title: grp.title,
+        countText: `${grp.items.length} 门`,
+        x: padX + listPadX,
+        y: cursorY,
+        width: innerWidth,
+      });
+      cursorY += groupHeaderH;
+    }
+
+    for (let i = 0; i < grp.items.length; i += 2) {
+      const pair = grp.items.slice(i, i + 2);
+      pair.forEach((r, colIdx) => {
+        const cx = padX + listPadX + colIdx * (cardW + colGap);
+        const scoreText = showScore ? r.score || "待填" : "";
+        const gpaTextItem = showGpa ? `${formatCourseGpa(r.displayGpa)} 绩点` : "";
+        const hasRightCol = Boolean(scoreText || gpaTextItem);
+        const textAvailW =
+          cardW - (showAccentBar ? 22 : 16) - (hasRightCol ? 112 : 16);
+        const maxUnits = Math.max(6, textAvailW / 22);
+        const nameLines = wrapPosterText(r.name, maxUnits, 2);
+
+        const metaParts: string[] = [];
+        if (showType) metaParts.push(r.typeName);
+        metaParts.push(r.credit != null ? `${r.credit}学分` : "待补学分");
+        if (r.overridden) metaParts.push("覆盖");
+        else if (!r.included) metaParts.push("未计入");
+
+        rows.push({
+          id: r.id,
+          x: cx,
+          y: cursorY,
+          width: cardW,
+          height: cardH,
+          rx: cardRx,
+          nameLines: nameLines.length ? nameLines : [r.name],
+          metaText: wrapPosterText(metaParts.join(" · "), maxUnits + 2, 1)[0] ?? "",
+          scoreText,
+          gpaText: gpaTextItem,
+          included: r.included,
+          accentColor,
+          solidFill,
+        });
+      });
+      cursorY += cardH + (i + 2 < grp.items.length ? rowGap : 0);
+    }
+  });
+
+  const emptyH = visibleRows.length === 0 ? 200 : 0;
+  const extraHintH = hiddenCount > 0 ? 48 : 0;
   const listHeight = Math.max(
     220,
-    listHeaderPad * 2 + visibleRows.length * rowHeight + emptyH + extraHintH,
+    cursorY - listTopY + listPadY + emptyH + extraHintH,
   );
   const listCard = {
     x: padX,
     y: listTopY,
     width: contentWidth,
     height: listHeight,
-    rx: 34,
+    rx: 32,
   };
 
-  const minHeight = 1440;
-  const naturalHeight = listCard.y + listCard.height + 110;
+  const minHeight = 860;
+  const naturalHeight = listCard.y + listCard.height + 92;
   const height = Math.max(minHeight, naturalHeight);
-  const footerY = height - 48;
+  const footerY = height - 42;
 
   const semSummary = GRADE_SEMESTERS.length ? data.stats : data.stats;
   const metaLine = `计入 ${semSummary.count} 门 · 计入学分 ${semSummary.credits} · 共 ${semSummary.total} 门`;
@@ -491,6 +657,7 @@ export function computeGradePosterLayout(
     bgImageUri,
     bgImageDimColor,
     cardStyle,
+    showAccentBar,
     gradientColors,
     glowRgb,
     glowOpacities,
@@ -504,11 +671,13 @@ export function computeGradePosterLayout(
     ruleBadge: `${data.ruleName} · ${data.resolvedScale.shortLabel}`,
     showSummary,
     summaryCard,
-    gpaText: formatGpa(data.stats.value),
+    summaryMetrics,
+    gpaText,
     maxGpaText: `加权绩点（满绩 ${data.resolvedScale.maxGpa}）`,
-    weightedScoreText: formatWeightedScore(data.stats.weightedScore),
+    weightedScoreText,
     metaLine,
     listCard,
+    groups,
     rows,
     hiddenCount,
     footerY: Math.max(footerY, headerTopY + 120),
@@ -540,6 +709,15 @@ export function buildGradePosterSvgMarkup(config: GradePosterConfig): string {
     `<stop offset="0%" stop-color="rgb(${l.glowRgb[2]})" stop-opacity="${l.glowOpacities[2]}" />`,
     `<stop offset="100%" stop-color="rgb(${l.glowRgb[2]})" stop-opacity="0" />`,
     "</radialGradient>",
+    `<linearGradient id="gp-bubble-dome" x1="50%" y1="0%" x2="50%" y2="100%">`,
+    `<stop offset="0%" stop-color="#FFFFFF" stop-opacity="${l.posterDark ? 0.28 : 0.72}" />`,
+    `<stop offset="50%" stop-color="#FFFFFF" stop-opacity="${l.posterDark ? 0.05 : 0.14}" />`,
+    `<stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />`,
+    "</linearGradient>",
+    `<linearGradient id="gp-prism-sheen" x1="0%" y1="0%" x2="90%" y2="90%">`,
+    `<stop offset="0%" stop-color="#FFFFFF" stop-opacity="${l.posterDark ? 0.16 : 0.48}" />`,
+    `<stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />`,
+    "</linearGradient>",
     "</defs>",
   ];
 
@@ -566,21 +744,31 @@ export function buildGradePosterSvgMarkup(config: GradePosterConfig): string {
   }
 
   parts.push(
-    `<text x="${l.listCard.x}" y="98" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="22" font-weight="700" letter-spacing="3.5">DARK STUDY · TRANSCRIPT</text>`,
-    `<text x="${l.listCard.x}" y="158" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="44" font-weight="800">${escapeSvgXml(l.scopeLabel)}</text>`,
-    `<text x="${l.listCard.x + l.listCard.width}" y="154" text-anchor="end" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="24" font-weight="700">${escapeSvgXml(l.ruleBadge)}</text>`,
+    `<text x="${l.listCard.x}" y="94" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="21" font-weight="700" letter-spacing="3.5">DARK STUDY · TRANSCRIPT</text>`,
+    `<text x="${l.listCard.x}" y="152" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="42" font-weight="800">${escapeSvgXml(l.scopeLabel)}</text>`,
+    `<text x="${l.listCard.x + l.listCard.width}" y="148" text-anchor="end" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="23" font-weight="700">${escapeSvgXml(l.ruleBadge)}</text>`,
   );
 
   if (l.showSummary) {
     const s = l.summaryCard;
     parts.push(
       `<rect x="${s.x}" y="${s.y}" width="${s.width}" height="${s.height}" rx="${s.rx}" ry="${s.rx}" fill="${escapeSvgXml(l.surfaceBg)}" stroke="${escapeSvgXml(l.surfaceBorder)}" stroke-width="2" />`,
-      `<text x="${s.x + 36}" y="${s.y + 88}" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="74" font-weight="800">${escapeSvgXml(l.gpaText)}</text>`,
-      `<text x="${s.x + 36}" y="${s.y + 128}" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="22" font-weight="600">${escapeSvgXml(l.maxGpaText)}</text>`,
-      `<text x="${s.x + 320}" y="${s.y + 86}" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="44" font-weight="700">${escapeSvgXml(l.weightedScoreText)}</text>`,
-      `<text x="${s.x + 320}" y="${s.y + 128}" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="22" font-weight="600">加权均分</text>`,
-      `<text x="${s.x + 36}" y="${s.y + 178}" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="22" font-weight="600">${escapeSvgXml(l.metaLine)}</text>`,
     );
+    const colW = s.width / 4;
+    l.summaryMetrics.forEach((m, idx) => {
+      const cx = s.x + colW * (idx + 0.5);
+      if (idx > 0) {
+        const lx = s.x + colW * idx;
+        parts.push(
+          `<line x1="${lx.toFixed(1)}" y1="${s.y + 26}" x2="${lx.toFixed(1)}" y2="${s.y + s.height - 26}" stroke="${escapeSvgXml(l.gridLine)}" stroke-width="1.5" />`,
+        );
+      }
+      parts.push(
+        `<text x="${cx.toFixed(1)}" y="${s.y + 40}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="19" font-weight="600">${escapeSvgXml(m.label)}</text>`,
+        `<text x="${cx.toFixed(1)}" y="${s.y + 94}" text-anchor="middle" fill="${escapeSvgXml(m.accent ? l.accentColor : l.inkPrimary)}" font-family="${fontFamily}" font-size="${idx === 0 ? 46 : 40}" font-weight="800">${escapeSvgXml(m.value)}</text>`,
+        `<text x="${cx.toFixed(1)}" y="${s.y + 128}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="18" font-weight="500">${escapeSvgXml(m.sublabel)}</text>`,
+      );
+    });
   }
 
   const c = l.listCard;
@@ -590,47 +778,88 @@ export function buildGradePosterSvgMarkup(config: GradePosterConfig): string {
 
   if (l.rows.length === 0) {
     parts.push(
-      `<text x="${c.x + c.width / 2}" y="${c.y + c.height / 2 + 8}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="26" font-weight="600">当前范围暂无成绩记录</text>`,
+      `<text x="${c.x + c.width / 2}" y="${c.y + c.height / 2 + 8}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="25" font-weight="600">当前范围暂无成绩记录</text>`,
     );
   } else {
-    l.rows.forEach((row, idx) => {
-      if (idx > 0) {
-        parts.push(
-          `<line x1="${c.x + 32}" y1="${row.y}" x2="${c.x + c.width - 32}" y2="${row.y}" stroke="${escapeSvgXml(l.gridLine)}" stroke-width="1.5" />`,
-        );
-      }
-      const opacity = row.included ? 1 : 0.52;
-      if (l.cardStyle === "bar") {
-        parts.push(
-          `<rect x="${c.x + 24}" y="${row.y + 20}" width="6" height="${row.height - 40}" rx="3" fill="${escapeSvgXml(row.accentColor)}" fill-opacity="${opacity}" />`,
-        );
-      }
-      const leftX = c.x + (l.cardStyle === "bar" ? 46 : 34);
+    for (const grp of l.groups) {
       parts.push(
-        `<text x="${leftX}" y="${row.y + 42}" fill="${escapeSvgXml(l.inkPrimary)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="28" font-weight="700">${escapeSvgXml(row.nameLines[0] ?? "")}</text>`,
-        `<text x="${leftX}" y="${row.y + 74}" fill="${escapeSvgXml(l.inkMuted)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="21" font-weight="500">${escapeSvgXml(row.metaText)}</text>`,
+        `<rect x="${grp.x}" y="${grp.y + 7}" width="6" height="22" rx="3" fill="${escapeSvgXml(l.accentColor)}" />`,
+        `<text x="${grp.x + 16}" y="${grp.y + 26}" fill="${escapeSvgXml(l.inkPrimary)}" font-family="${fontFamily}" font-size="22" font-weight="800">${escapeSvgXml(grp.title)}</text>`,
+        `<text x="${grp.x + grp.width}" y="${grp.y + 25}" text-anchor="end" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="19" font-weight="600">${escapeSvgXml(grp.countText)}</text>`,
       );
-      const rightX = c.x + c.width - 34;
+    }
+
+    const isFlatStyle = l.cardStyle === "flat";
+    for (const row of l.rows) {
+      const opacity = row.included ? 1 : 0.54;
+      const cardInkPrimary = isFlatStyle ? "#FFFFFF" : l.inkPrimary;
+      const cardInkMuted = isFlatStyle ? "rgba(255,255,255,0.84)" : l.inkMuted;
+      const cardGpaColor = isFlatStyle ? "#FFFFFF" : row.accentColor;
+
+      if (isFlatStyle) {
+        parts.push(
+          `<rect x="${row.x.toFixed(1)}" y="${row.y.toFixed(1)}" width="${row.width.toFixed(1)}" height="${row.height.toFixed(1)}" rx="${row.rx}" ry="${row.rx}" fill="${escapeSvgXml(row.solidFill)}" fill-opacity="${opacity * 0.94}" />`,
+        );
+      } else if (l.cardStyle === "frosted") {
+        parts.push(
+          `<rect x="${row.x.toFixed(1)}" y="${row.y.toFixed(1)}" width="${row.width.toFixed(1)}" height="${row.height.toFixed(1)}" rx="${row.rx}" ry="${row.rx}" fill="${l.posterDark ? "rgba(24,33,49,0.58)" : "rgba(255,255,255,0.72)"}" fill-opacity="${opacity}" />`,
+          `<rect x="${row.x.toFixed(1)}" y="${row.y.toFixed(1)}" width="${row.width.toFixed(1)}" height="${row.height.toFixed(1)}" rx="${row.rx}" ry="${row.rx}" fill="${escapeSvgXml(row.accentColor)}" fill-opacity="${(l.posterDark ? 0.14 : 0.08) * opacity}" stroke="${l.posterDark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.9)"}" stroke-width="1.5" />`,
+        );
+      } else if (l.cardStyle === "glass") {
+        parts.push(
+          `<rect x="${row.x.toFixed(1)}" y="${row.y.toFixed(1)}" width="${row.width.toFixed(1)}" height="${row.height.toFixed(1)}" rx="${row.rx}" ry="${row.rx}" fill="${escapeSvgXml(row.accentColor)}" fill-opacity="${(l.posterDark ? 0.2 : 0.12) * opacity}" stroke="${escapeSvgXml(row.accentColor)}" stroke-opacity="${(l.posterDark ? 0.42 : 0.34) * opacity}" stroke-width="1.8" />`,
+          `<rect x="${(row.x + 3).toFixed(1)}" y="${(row.y + 2).toFixed(1)}" width="${(row.width - 6).toFixed(1)}" height="${(row.height * 0.45).toFixed(1)}" rx="${Math.max(4, row.rx - 2)}" ry="${Math.max(4, row.rx - 2)}" fill="url(#gp-bubble-dome)" />`,
+        );
+      } else {
+        parts.push(
+          `<rect x="${row.x.toFixed(1)}" y="${row.y.toFixed(1)}" width="${row.width.toFixed(1)}" height="${row.height.toFixed(1)}" rx="${row.rx}" ry="${row.rx}" fill="${escapeSvgXml(row.accentColor)}" fill-opacity="${(l.posterDark ? 0.12 : 0.07) * opacity}" stroke="${l.posterDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.72)"}" stroke-width="1.5" />`,
+          `<rect x="${row.x.toFixed(1)}" y="${row.y.toFixed(1)}" width="${row.width.toFixed(1)}" height="${row.height.toFixed(1)}" rx="${row.rx}" ry="${row.rx}" fill="url(#gp-prism-sheen)" />`,
+        );
+      }
+
+      if (l.showAccentBar) {
+        const barFill = isFlatStyle ? "rgba(255,255,255,0.76)" : row.accentColor;
+        parts.push(
+          `<rect x="${(row.x + 8).toFixed(1)}" y="${(row.y + 16).toFixed(1)}" width="5" height="${(row.height - 32).toFixed(1)}" rx="2.5" fill="${escapeSvgXml(barFill)}" fill-opacity="${opacity}" />`,
+        );
+      }
+
+      const leftX = row.x + (l.showAccentBar ? 22 : 16);
+      const rightX = row.x + row.width - 16;
+      if (row.nameLines.length >= 2) {
+        parts.push(
+          `<text x="${leftX.toFixed(1)}" y="${(row.y + 33).toFixed(1)}" fill="${escapeSvgXml(cardInkPrimary)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="21" font-weight="700">${escapeSvgXml(row.nameLines[0] ?? "")}</text>`,
+          `<text x="${leftX.toFixed(1)}" y="${(row.y + 58).toFixed(1)}" fill="${escapeSvgXml(cardInkPrimary)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="21" font-weight="700">${escapeSvgXml(row.nameLines[1] ?? "")}</text>`,
+          `<text x="${leftX.toFixed(1)}" y="${(row.y + 85).toFixed(1)}" fill="${escapeSvgXml(cardInkMuted)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="16" font-weight="500">${escapeSvgXml(row.metaText)}</text>`,
+        );
+      } else {
+        parts.push(
+          `<text x="${leftX.toFixed(1)}" y="${(row.y + 44).toFixed(1)}" fill="${escapeSvgXml(cardInkPrimary)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="23" font-weight="700">${escapeSvgXml(row.nameLines[0] ?? "")}</text>`,
+          `<text x="${leftX.toFixed(1)}" y="${(row.y + 78).toFixed(1)}" fill="${escapeSvgXml(cardInkMuted)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="17" font-weight="500">${escapeSvgXml(row.metaText)}</text>`,
+        );
+      }
+
       if (row.scoreText) {
         parts.push(
-          `<text x="${rightX}" y="${row.y + 44}" text-anchor="end" fill="${escapeSvgXml(l.inkPrimary)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="30" font-weight="800">${escapeSvgXml(row.scoreText)}</text>`,
+          `<text x="${rightX.toFixed(1)}" y="${(row.y + 45).toFixed(1)}" text-anchor="end" fill="${escapeSvgXml(cardInkPrimary)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="27" font-weight="800">${escapeSvgXml(row.scoreText)}</text>`,
         );
       }
       if (row.gpaText) {
         parts.push(
-          `<text x="${rightX}" y="${row.y + (row.scoreText ? 76 : 56)}" text-anchor="end" fill="${escapeSvgXml(row.accentColor)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="21" font-weight="700">${escapeSvgXml(row.gpaText)}</text>`,
+          `<text x="${rightX.toFixed(1)}" y="${(row.y + (row.scoreText ? 77 : 58)).toFixed(1)}" text-anchor="end" fill="${escapeSvgXml(cardGpaColor)}" fill-opacity="${opacity}" font-family="${fontFamily}" font-size="17" font-weight="700">${escapeSvgXml(row.gpaText)}</text>`,
         );
       }
-    });
+    }
+
     if (l.hiddenCount > 0) {
       parts.push(
-        `<text x="${c.x + c.width / 2}" y="${c.y + c.height - 22}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="20" font-weight="600">另有 ${l.hiddenCount} 门课程，可通过下方文本或 CSV 导出查看完整记录</text>`,
+        `<text x="${c.x + c.width / 2}" y="${c.y + c.height - 20}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="19" font-weight="600">另有 ${l.hiddenCount} 门课程，可通过下方文本或 CSV 导出查看完整记录</text>`,
       );
     }
   }
 
   parts.push(
-    `<text x="${l.width / 2}" y="${l.footerY}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="21" font-weight="600">Dark Study · 成绩单导出</text>`,
+    `<text x="${l.width / 2}" y="${l.footerY}" text-anchor="middle" fill="${escapeSvgXml(l.inkMuted)}" font-family="${fontFamily}" font-size="20" font-weight="600">Dark Study · 成绩单导出</text>`,
     "</svg>",
   );
 

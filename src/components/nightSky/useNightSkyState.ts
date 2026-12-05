@@ -43,6 +43,14 @@ import {
   type SecretBadgeId,
 } from "@/utils/nightSkyData";
 
+export interface WhaleSkyBubbleState {
+  text: string;
+  mood: "happy" | "tsun";
+  tapCount: number;
+  key: number;
+  speakerName: string;
+}
+
 export interface UseNightSkyStateOptions {
   w: number;
   h: number;
@@ -73,24 +81,24 @@ export function useNightSkyState({
   const whalePersona = useWhalePersona((s) => s.persona);
   const compact = h < 740;
 
-  // 锁住单调不收缩的底部面板高度，彻底消除切语录/出成就时的星图垂直抖动
+  // 锁住单调不收缩的底部诗笺高度，彻底消除切语录时的星图垂直抖动
   const [panelState, setPanelState] = useState(() => ({
     viewport: `${w}x${h}`,
-    height: compact ? 268 : 292,
+    height: compact ? 176 : 196,
   }));
   const stablePanelHeight =
     panelState.viewport === `${w}x${h}`
       ? panelState.height
       : compact
-        ? 268
-        : 292;
+        ? 176
+        : 196;
 
   const handlePanelLayout = useCallback(
     (event: LayoutChangeEvent) => {
       const measured = Math.ceil(event.nativeEvent.layout.height);
       const vp = `${w}x${h}`;
       setPanelState((prev) => {
-        const base = prev.viewport === vp ? prev.height : compact ? 268 : 292;
+        const base = prev.viewport === vp ? prev.height : compact ? 176 : 196;
         return measured > base || prev.viewport !== vp
           ? { viewport: vp, height: Math.max(base, measured) }
           : prev;
@@ -127,7 +135,8 @@ export function useNightSkyState({
   const [swarmToken, setSwarmToken] = useState(0);
   const [swarmActive, setSwarmActive] = useState(false);
   const [skyBanner, setSkyBanner] = useState("");
-  const [whaleBubble, setWhaleBubble] = useState("");
+  const [whaleBubble, setWhaleBubble] = useState<WhaleSkyBubbleState | null>(null);
+  const [whaleBubbleVisible, setWhaleBubbleVisible] = useState(false);
   const [ripples, setRipples] = useState<SkyRippleItem[]>([]);
 
   const closingRef = useRef(false);
@@ -142,6 +151,7 @@ export function useNightSkyState({
   const recentNotesRef = useRef<number[]>([]);
   const moonTapsRef = useRef<number[]>([]);
   const whaleTapCountRef = useRef(0);
+  const whaleBubbleKeyRef = useRef(0);
   const wishCountRef = useRef(0);
   const rippleIdRef = useRef(0);
 
@@ -351,7 +361,7 @@ export function useNightSkyState({
       echoTimer.current = setTimeout(() => {
         if (!alive || closingRef.current) return;
         playStarScaleNote(6, { volume: 0.56 });
-        launchWishMeteor(`✦ 昔日星愿回响：「${echo.text}」`, 4600);
+        launchWishMeteor(`昔日心愿：「${echo.text}」`, 4600);
         const marked = markWishEchoed(wishesRef.current, echo.id);
         wishesRef.current = marked;
         setWishes(marked);
@@ -489,7 +499,7 @@ export function useNightSkyState({
       playStarScaleNote(6, { volume: 0.66 });
       const whisper =
         WISH_METEOR_LINES[wishCountRef.current % WISH_METEOR_LINES.length];
-      launchWishMeteor(`✦ ${whisper}`, 3200);
+      launchWishMeteor(whisper, 3200);
     },
     [activeConstellation.name, launchWishMeteor],
   );
@@ -548,7 +558,7 @@ export function useNightSkyState({
         successHaptic();
         setOwlBounceToken((prev) => prev + 1);
         showOwlHint(match.message, 3800);
-        showSkyBanner(`✦ ${match.title}`, 3200);
+        showSkyBanner(match.title.replace(/\s*·\s*/g, " "), 3200);
       }
     },
     [allowRichDecor, showOwlHint, showSkyBanner, unlockBadge],
@@ -585,6 +595,8 @@ export function useNightSkyState({
     if (closingRef.current) return;
     const tapIndex = whaleTapCountRef.current;
     whaleTapCountRef.current += 1;
+    const tapCount = tapIndex + 1;
+    const speakerName = whalePersona.name?.trim().slice(0, 12) || "大肥鱼";
     const line = buildWhaleSkyLine({
       whaleName: whalePersona.name,
       userName: whalePersona.userName,
@@ -592,15 +604,28 @@ export function useNightSkyState({
       constellationName: activeConstellation.name,
       tapCount: tapIndex,
     });
+    const isTripleSpin = tapCount % 3 === 0;
     playSfx(
-      line.mood === "tsun" ? "whale_cute_tsun" : "whale_cute_happy",
+      isTripleSpin
+        ? "whale_cute_excited"
+        : line.mood === "tsun"
+          ? "whale_cute_tsun"
+          : "whale_cute_happy",
       { volume: 0.72 },
     );
     tapHaptic();
     unlockBadge("whale-watcher");
-    setWhaleBubble(line.text);
+    const nextKey = ++whaleBubbleKeyRef.current;
+    setWhaleBubble({
+      text: line.text,
+      mood: line.mood,
+      tapCount,
+      key: nextKey,
+      speakerName,
+    });
+    setWhaleBubbleVisible(true);
     if (whaleTimer.current) clearTimeout(whaleTimer.current);
-    whaleTimer.current = setTimeout(() => setWhaleBubble(""), 4200);
+    whaleTimer.current = setTimeout(() => setWhaleBubbleVisible(false), 4800);
   }, [
     activeConstellation.name,
     unlockBadge,
@@ -608,6 +633,19 @@ export function useNightSkyState({
     whalePersona.traits.tsundere,
     whalePersona.userName,
   ]);
+
+  const dismissWhaleBubble = useCallback(() => {
+    if (whaleTimer.current) {
+      clearTimeout(whaleTimer.current);
+      whaleTimer.current = null;
+    }
+    tapHaptic();
+    setWhaleBubbleVisible(false);
+  }, []);
+
+  const clearWhaleBubbleAfterExit = useCallback((exitedKey: number) => {
+    setWhaleBubble((prev) => (prev && prev.key === exitedKey ? null : prev));
+  }, []);
 
   /* ---------------- 几何排版与星空装饰派生 ---------------- */
   const coursePool = useMemo(
@@ -734,6 +772,7 @@ export function useNightSkyState({
     swarmActive,
     skyBanner,
     whaleBubble,
+    whaleBubbleVisible,
     ripples,
     activeConstellation,
     picked,
@@ -785,5 +824,7 @@ export function useNightSkyState({
     handlePlayHarpNote,
     handlePopCourseMeteor,
     handleWhaleTap,
+    dismissWhaleBubble,
+    clearWhaleBubbleAfterExit,
   };
 }

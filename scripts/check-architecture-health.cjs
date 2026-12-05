@@ -330,7 +330,6 @@ for (const categoryModule of [
 for (const heavyWidget of [
   "CourseWidgetSettings",
   "DesktopPetSettings",
-  "WebdavSyncCard",
   "PerformanceSettings",
 ]) {
   assert.ok(
@@ -353,22 +352,43 @@ assert.ok(
     gradesScreenSrc.includes("removeClippedSubviews"),
   "GradesScreen.tsx must virtualize grade list with configured FlatList",
 );
-for (const gate of [
-  "editorVisible ?",
-  "yearVisible ?",
-  "ruleVisible ?",
-  "importSheet ?",
-  "pasteOpen ?",
-  "projectionOpen ?",
-  "scheduleImportOpen ?",
-  'analyticsOpen && yearScope === "all" ?',
-  "graduationOpen ?",
+for (const [flag, presence] of [
+  ["editorVisible", "editorVisibleSheet"],
+  ["yearVisible", "yearVisibleSheet"],
+  ["ruleVisible", "ruleVisibleSheet"],
+  ["importSheet", "importSheetSheet"],
+  ["pasteOpen", "pasteOpenSheet"],
+  ["projectionOpen", "projectionOpenSheet"],
+  ["scheduleImportOpen", "scheduleImportOpenSheet"],
 ]) {
   assert.ok(
-    gradesScreenSrc.includes(gate),
-    `GradesScreen.tsx must conditionally mount lazy modal/card behind "${gate}"`,
+    gradesScreenSrc.includes(`${presence} = useSheetPresence(${flag})`),
+    `GradesScreen.tsx must track exit presence for ${flag}`,
+  );
+  assert.ok(
+    gradesScreenSrc.includes(`${presence}.present ?`),
+    `GradesScreen.tsx must lazily mount ${flag}`,
+  );
+  assert.ok(
+    gradesScreenSrc.includes(`visible={${flag}}`),
+    `GradesScreen.tsx must keep visibility separate from mounting for ${flag}`,
+  );
+  assert.ok(
+    gradesScreenSrc.includes(`${presence}.onExited`),
+    `GradesScreen.tsx must release ${flag} after exit`,
   );
 }
+const gradesHeaderSrc = readRel("src/components/grades/GradesHeaderSection.tsx");
+assert.ok(
+  gradesScreenSrc.includes('analyticsOpen && yearScope === "all" ?') ||
+    (gradesHeaderSrc.includes('yearScope === "all" ?') &&
+      gradesHeaderSrc.includes("<Collapse open={analyticsOpen}>{analyticsSlot}</Collapse>")),
+  'GradesScreen/GradesHeaderSection must conditionally mount lazy analytics card behind yearScope === "all" & analyticsOpen',
+);
+assert.ok(
+  gradesScreenSrc.includes("graduationOpen ?"),
+  'GradesScreen.tsx must conditionally mount lazy modal/card behind "graduationOpen ?"',
+);
 
 // 5d. WhalePet.tsx
 const whalePetSrc = readRel("src/components/WhalePet.tsx");
@@ -406,16 +426,32 @@ assert.ok(
     farmSheetsHostSrc.includes("<Suspense"),
   "FarmSheetsHost.tsx must lazy-load farm sheets with React.lazy + <Suspense>",
 );
+for (const [flag, presence, condition] of [
+  ["bagOpen", "bagOpenSheet", "bagOpen"],
+  ["groupOpen", "groupOpenSheet", "groupOpen"],
+  ["townOpen", "townOpenSheet", "townOpen"],
+  ["visitorSpeaker", "visitorSheet", "visitorSpeaker !== null"],
+  ["festivalOpen", "festivalOpenSheet", "festivalOpen"],
+  ["storiesOpen", "storiesOpenSheet", "storiesOpen"],
+  ["decorOpen", "decorOpenSheet", "decorOpen"],
+  ["eventChronicleOpen", "eventChronicleOpenSheet", "eventChronicleOpen"],
+]) {
+  assert.ok(
+    farmSheetsHostSrc.includes(`${presence} = useSheetPresence(${condition})`),
+    `FarmSheetsHost.tsx must track exit presence for ${flag}`,
+  );
+  assert.ok(
+    farmSheetsHostSrc.includes(`${presence}.present`),
+    `FarmSheetsHost.tsx must lazily mount ${flag}`,
+  );
+  assert.ok(
+    farmSheetsHostSrc.includes(`${presence}.onExited`),
+    `FarmSheetsHost.tsx must release ${flag} after exit`,
+  );
+}
 for (const gate of [
-  "bagOpen ?",
-  "groupOpen ?",
-  "townOpen ?",
-  "visitorSpeaker !== null ?",
   "focusOpen ?",
-  "festivalOpen ?",
   "fishingOpen ?",
-  "storiesOpen ?",
-  "decorOpen ?",
   "houseOpen ?",
   "randomEventModalOpen",
   "gameOpen ?",

@@ -2,9 +2,11 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
+  BackHandler,
   Keyboard,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -12,7 +14,17 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  cancelAnimation,
+  interpolate,
+  runOnJS,
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  type SharedValue,
+} from "react-native-reanimated";
 
 import { ChatImage } from "@/components/ChatImage";
 import { ScheduleChangeDialog } from "@/components/ScheduleChangeDialog";
@@ -28,6 +40,13 @@ import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import type { WhaleCare } from "@/store/useWhalePet";
 import { useWhaleVoice } from "@/store/useWhaleVoice";
+import { rgba, shiftColorTone } from "@/theme/hct";
+import {
+  ElevatedSurfaceTheme,
+  SheetScope,
+  usePrismTheme,
+} from "@/theme/PrismThemeProvider";
+import { resolveSurfaceColor } from "@/theme/prismTokens";
 import type { ChatMessage } from "@/types";
 import { successHaptic, tapHaptic } from "@/utils/haptics";
 import { describeWhaleEmotion } from "@/utils/whaleEmotion";
@@ -35,18 +54,24 @@ import { renderPersonaText } from "@/utils/whalePersona";
 
 import {
   PET_QUICK_ACTIONS,
-  POPOVER_CHROME_H,
+  SHEET_CLOSE_PULL_THRESHOLD,
+  SHEET_CLOSE_VELOCITY_THRESHOLD,
+  SHEET_FULLSCREEN_PULL_THRESHOLD,
+  SHEET_SPRING,
+  SHEET_VELOCITY_THRESHOLD,
   clampNumber,
+  computeSheetMetrics,
   parsePetBubbleText,
   tintHex,
   whalePetStyles as styles,
-  type PanelAnchor,
   type PetQuickActionDef,
+  type PetSheetDetent,
 } from "./whalePetHelpers";
 
 const QUICK_ACTION_ROWS: readonly (readonly PetQuickActionDef[])[] = [
   PET_QUICK_ACTIONS.slice(0, 3),
   PET_QUICK_ACTIONS.slice(3, 6),
+  PET_QUICK_ACTIONS.slice(6, 9),
 ];
 
 interface PetTactilePressableProps
@@ -116,6 +141,8 @@ function CareBar({
   onPress: () => void;
   accessibilityLabel: string;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
   const rounded = Math.round(clampNumber(value, 0, 100));
   const isZero = rounded <= 0;
 
@@ -130,27 +157,15 @@ function CareBar({
         styles.careCard,
         {
           backgroundColor: highlight
-            ? isDark
-              ? "rgba(245,158,11,0.18)"
-              : "rgba(254,243,199,0.80)"
+            ? colorScheme.warningContainer
             : isZero
-              ? isDark
-                ? tintHex(color, 0.11)
-                : tintHex(color, 0.08)
-              : isDark
-                ? "rgba(255,255,255,0.06)"
-                : "rgba(255,255,255,0.88)",
+              ? rgba(color, isDark ? 0.14 : 0.1)
+              : cardSurface,
           borderColor: highlight
-            ? isDark
-              ? "rgba(251,191,36,0.58)"
-              : "rgba(245,158,11,0.54)"
+            ? rgba(colorScheme.warning, 0.56)
             : isZero
-              ? isDark
-                ? tintHex(color, 0.36)
-                : tintHex(color, 0.4)
-              : isDark
-                ? "rgba(186,230,253,0.16)"
-                : "rgba(148,163,184,0.24)",
+              ? rgba(color, 0.38)
+              : rgba(colorScheme.outlineVariant, 0.32),
         },
       ]}
     >
@@ -159,7 +174,7 @@ function CareBar({
           <Ionicons
             name={icon}
             size={10.5}
-            color={highlight ? (isDark ? "#FBBF24" : "#D97706") : color}
+            color={highlight ? colorScheme.warning : color}
           />
           <Text
             numberOfLines={1}
@@ -167,12 +182,8 @@ function CareBar({
               styles.careLabel,
               {
                 color: highlight
-                  ? isDark
-                    ? "#FDE68A"
-                    : "#92400E"
-                  : isDark
-                    ? "rgba(186,230,253,0.84)"
-                    : "#475569",
+                  ? colorScheme.onWarningContainer
+                  : colorScheme.onSurfaceVariant,
               },
             ]}
           >
@@ -184,16 +195,10 @@ function CareBar({
             styles.careValue,
             {
               color: highlight
-                ? isDark
-                  ? "#FDE68A"
-                  : "#B45309"
+                ? colorScheme.onWarningContainer
                 : isZero
-                  ? isDark
-                    ? "rgba(226,232,240,0.78)"
-                    : "#64748B"
-                  : isDark
-                    ? "#F1F5F9"
-                    : "#0F172A",
+                  ? colorScheme.onSurfaceVariant
+                  : colorScheme.onSurface,
             },
           ]}
         >
@@ -205,16 +210,10 @@ function CareBar({
           styles.careTrack,
           {
             backgroundColor: highlight
-              ? isDark
-                ? "rgba(251,191,36,0.22)"
-                : "rgba(245,158,11,0.20)"
+              ? rgba(colorScheme.warning, 0.22)
               : isZero
-                ? isDark
-                  ? tintHex(color, 0.16)
-                  : tintHex(color, 0.14)
-                : isDark
-                  ? "rgba(255,255,255,0.11)"
-                  : "rgba(148,163,184,0.22)",
+                ? rgba(color, 0.16)
+                : rgba(colorScheme.onSurface, 0.12),
           },
         ]}
       >
@@ -222,8 +221,15 @@ function CareBar({
           style={[
             styles.careFill,
             isZero
-              ? { width: 8, backgroundColor: color, opacity: 0.52 }
-              : { width: `${clampNumber(value, 6, 100)}%`, backgroundColor: color },
+              ? {
+                  width: 8,
+                  backgroundColor: highlight ? colorScheme.warning : color,
+                  opacity: 0.52,
+                }
+              : {
+                  width: `${clampNumber(value, 6, 100)}%`,
+                  backgroundColor: highlight ? colorScheme.warning : color,
+                },
           ]}
         />
       </View>
@@ -241,11 +247,14 @@ const WhalePetBubble = memo(function WhalePetBubble({
   isDark: boolean;
   onApply: (id: string) => void;
 }) {
+  const { colorScheme } = usePrismTheme();
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
   const isUser = m.role === "user";
   const parsed = useMemo(
     () => (isUser ? { stageNote: null, body: m.content } : parsePetBubbleText(m.content)),
     [isUser, m.content],
   );
+  const userGradEnd = shiftColorTone(colorScheme.primary, isDark ? -6 : 6);
 
   return (
     <View style={{ alignItems: isUser ? "flex-end" : "flex-start" }}>
@@ -256,9 +265,7 @@ const WhalePetBubble = memo(function WhalePetBubble({
             borderRadius: 14,
             overflow: "hidden",
             borderWidth: 1,
-            borderColor: isDark
-              ? "rgba(186,230,253,0.24)"
-              : "rgba(56,189,248,0.45)",
+            borderColor: rgba(colorScheme.primary, 0.36),
           }}
         >
           <ChatImage uri={m.imageUri} aspectRatio={m.imageAspect} />
@@ -275,27 +282,19 @@ const WhalePetBubble = memo(function WhalePetBubble({
           paddingHorizontal: 12,
           paddingVertical: 8.5,
           overflow: "hidden",
-          backgroundColor: isUser
-            ? "#0EA5E9"
-            : isDark
-              ? "rgba(28,50,82,0.92)"
-              : "#FFFFFF",
+          backgroundColor: isUser ? colorScheme.primary : cardSurface,
           borderWidth: 1,
           borderColor: isUser
-            ? "rgba(255,255,255,0.28)"
-            : isDark
-              ? "rgba(125,211,252,0.28)"
-              : "rgba(56,189,248,0.46)",
+            ? rgba(colorScheme.onPrimary, 0.25)
+            : rgba(colorScheme.outlineVariant, 0.36),
           boxShadow: [
             {
               offsetX: 0,
               offsetY: 2,
               blurRadius: 7,
               color: isUser
-                ? "rgba(14,165,233,0.26)"
-                : isDark
-                  ? "rgba(2,8,20,0.34)"
-                  : "rgba(15,41,66,0.09)",
+                ? rgba(colorScheme.primary, 0.26)
+                : rgba(colorScheme.shadow, isDark ? 0.34 : 0.09),
             },
           ],
         }}
@@ -303,7 +302,7 @@ const WhalePetBubble = memo(function WhalePetBubble({
         {isUser ? (
           <LinearGradient
             pointerEvents="none"
-            colors={isDark ? ["#0284C7", "#3B82F6"] : ["#0EA5E9", "#2563EB"]}
+            colors={[colorScheme.primary, userGradEnd]}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFill}
@@ -321,21 +320,19 @@ const WhalePetBubble = memo(function WhalePetBubble({
               borderRadius: 999,
               paddingHorizontal: 7,
               paddingVertical: 2,
-              backgroundColor: isDark
-                ? "rgba(56,189,248,0.16)"
-                : "rgba(224,242,254,0.85)",
+              backgroundColor: rgba(colorScheme.primary, isDark ? 0.18 : 0.12),
             }}
           >
             <Ionicons
               name="sparkles"
               size={9}
-              color={isDark ? "#7DD3FC" : "#0284C7"}
+              color={colorScheme.primary}
             />
             <Text
               style={{
                 fontSize: 9.5,
                 fontWeight: "600",
-                color: isDark ? "#BAE6FD" : "#0369A1",
+                color: colorScheme.primary,
               }}
             >
               {parsed.stageNote}
@@ -348,7 +345,7 @@ const WhalePetBubble = memo(function WhalePetBubble({
             fontSize: 12,
             lineHeight: 18,
             letterSpacing: 0.1,
-            color: isUser ? "#FFFFFF" : isDark ? "#EFF8FF" : "#0F2942",
+            color: isUser ? colorScheme.onPrimary : colorScheme.onSurface,
           }}
         >
           {parsed.body}
@@ -368,25 +365,21 @@ const WhalePetBubble = memo(function WhalePetBubble({
               borderRadius: 999,
               paddingHorizontal: 10,
               paddingVertical: 4.5,
-              backgroundColor: isDark
-                ? "rgba(16,185,129,0.26)"
-                : "rgba(16,185,129,0.14)",
+              backgroundColor: colorScheme.successContainer,
               borderWidth: 1,
-              borderColor: isDark
-                ? "rgba(52,211,153,0.48)"
-                : "rgba(16,185,129,0.38)",
+              borderColor: rgba(colorScheme.success, 0.42),
             }}
           >
             <Ionicons
               name="calendar-outline"
               size={11}
-              color={isDark ? "#6EE7B7" : "#047857"}
+              color={colorScheme.success}
             />
             <Text
               style={{
                 fontSize: 10.5,
                 fontWeight: "700",
-                color: isDark ? "#A7F3D0" : "#065F46",
+                color: colorScheme.onSuccessContainer,
               }}
             >
               预览课表变更 · {m.actions.length} 项
@@ -402,10 +395,13 @@ export interface WhalePetPopoverProps {
   isDark: boolean;
   height: number;
   insetTop: number;
-  panelW: number;
-  panelH: number;
-  panelAnchor: PanelAnchor;
+  insetBottom: number;
+  petHeight: number;
+  detent: PetSheetDetent;
+  onDetentChange: (next: PetSheetDetent) => void;
+  sheetVisibleHeight: SharedValue<number>;
   panelProgress: SharedValue<number>;
+  reducedMotion: boolean;
   glassProfile: GlassOpticalProfile;
   care: WhaleCare;
   hungry: boolean;
@@ -422,14 +418,27 @@ export interface WhalePetPopoverProps {
 }
 
 /** 仅在桌宠互动浮层展开期间挂载的养护面板与迷你对话浮层（关闭即卸载，零闲置开销） */
-export function WhalePetPopover({
+export function WhalePetPopover(props: WhalePetPopoverProps) {
+  return (
+    <ElevatedSurfaceTheme>
+      <SheetScope inSheet>
+        <WhalePetPopoverInner {...props} />
+      </SheetScope>
+    </ElevatedSurfaceTheme>
+  );
+}
+
+function WhalePetPopoverInner({
   isDark,
   height,
   insetTop,
-  panelW,
-  panelH,
-  panelAnchor,
+  insetBottom,
+  petHeight,
+  detent,
+  onDetentChange,
+  sheetVisibleHeight,
   panelProgress,
+  reducedMotion,
   glassProfile,
   care,
   hungry,
@@ -444,6 +453,11 @@ export function WhalePetPopover({
   onQuickDesktopFollow,
   onExpandToAssistant,
 }: WhalePetPopoverProps) {
+  const { colorScheme } = usePrismTheme();
+  const pageSurface = resolveSurfaceColor(colorScheme, "page");
+  const cardSurface = resolveSurfaceColor(colorScheme, "card");
+  const blockSurface = resolveSurfaceColor(colorScheme, "block");
+
   const personaName = useWhalePersona((s) => s.persona.name);
   const emotionRaw = useWhaleMemory((s) => s.emotion);
   const emotionDesc = useMemo(() => describeWhaleEmotion(emotionRaw), [emotionRaw]);
@@ -456,10 +470,40 @@ export function WhalePetPopover({
   const schedule = useActiveSchedule();
 
   const [kbHeight, setKbHeight] = useState(0);
+  const [armedFullscreen, setArmedFullscreen] = useState(false);
   const [scheduleChange, setScheduleChange] = useState<{
     preview: ScheduleActionPreview;
     id: string;
   } | null>(null);
+
+  const metrics = useMemo(
+    () => computeSheetMetrics({ height, insetTop, insetBottom, petHeight }),
+    [height, insetTop, insetBottom, petHeight],
+  );
+  const safeBottom = Math.max(insetBottom, 8);
+  const kbChromeH = 138;
+  const kbChatMaxH =
+    kbHeight > 0 && detent === "expanded"
+      ? clampNumber(height - kbHeight - insetTop - petHeight - 28 - kbChromeH, 92, 220)
+      : 0;
+  const kbCardH = detent === "expanded" ? kbChromeH + kbChatMaxH : kbChromeH;
+  const targetCardH =
+    kbHeight > 0 ? kbCardH : detent === "expanded" ? metrics.expandedH : metrics.compactH;
+
+  const sheetH = useSharedValue(targetCardH);
+  const dragStartH = useSharedValue(targetCardH);
+  const overPull = useSharedValue(0);
+  const fullArmed = useSharedValue(false);
+  const isDragging = useSharedValue(false);
+  const kbHeightShared = useSharedValue(0);
+
+  const triggerHaptic = useCallback(() => {
+    tapHaptic();
+  }, []);
+
+  const dismissKeyboard = useCallback(() => {
+    Keyboard.dismiss();
+  }, []);
 
   // 键盘高度监听仅在浮层展开时注册，关闭即注销
   useEffect(() => {
@@ -473,22 +517,168 @@ export function WhalePetPopover({
     };
   }, []);
 
+  // 同步档位与键盘高度到抽屉动画高度
+  useEffect(() => {
+    kbHeightShared.set(kbHeight);
+    if (isDragging.value) return;
+    cancelAnimation(sheetH);
+    sheetH.set(reducedMotion ? targetCardH : withSpring(targetCardH, SHEET_SPRING));
+  }, [kbHeight, kbHeightShared, isDragging, reducedMotion, sheetH, targetCardH]);
+
+  useEffect(
+    () => () => {
+      cancelAnimation(sheetH);
+      cancelAnimation(overPull);
+    },
+    [overPull, sheetH],
+  );
+
+  // 在 UI 线程实时将可见抽屉总高度同步给大肥鱼舞台追踪
+  useAnimatedReaction(
+    () => sheetH.value + kbHeightShared.value + Math.min(36, overPull.value * 0.35),
+    (visibleH) => {
+      sheetVisibleHeight.set(visibleH);
+    },
+    [kbHeightShared, overPull, sheetH, sheetVisibleHeight],
+  );
+
+  // Android 物理返回键：先关闭课表变更确认弹窗，否则收起抽屉
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (scheduleChange) {
+        setScheduleChange(null);
+        return true;
+      }
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onClose, scheduleChange]);
+
+  const sheetPan = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetY([-6, 6])
+        .failOffsetX([-28, 28])
+        .onStart(() => {
+          if (kbHeightShared.value > 0) return;
+          isDragging.set(true);
+          dragStartH.set(sheetH.value);
+          overPull.set(0);
+          fullArmed.set(false);
+          cancelAnimation(sheetH);
+        })
+        .onUpdate((e) => {
+          if (kbHeightShared.value > 0) return;
+          const rawH = dragStartH.value - e.translationY;
+          if (rawH > metrics.expandedH) {
+            sheetH.set(metrics.expandedH);
+            const rawOver = rawH - metrics.expandedH;
+            overPull.set(rawOver);
+            const armed = rawOver >= SHEET_FULLSCREEN_PULL_THRESHOLD;
+            if (armed !== fullArmed.value) {
+              fullArmed.set(armed);
+              runOnJS(setArmedFullscreen)(armed);
+              runOnJS(triggerHaptic)();
+            }
+          } else {
+            overPull.set(0);
+            if (fullArmed.value) {
+              fullArmed.set(false);
+              runOnJS(setArmedFullscreen)(false);
+            }
+            sheetH.set(Math.max(120, rawH));
+          }
+        })
+        .onEnd((e) => {
+          if (kbHeightShared.value > 0) {
+            if (e.translationY > 36 || e.velocityY > 500) {
+              runOnJS(dismissKeyboard)();
+            }
+            return;
+          }
+          isDragging.set(false);
+          const wasArmed = fullArmed.value;
+          overPull.set(withSpring(0, SHEET_SPRING));
+          if (fullArmed.value) {
+            fullArmed.set(false);
+            runOnJS(setArmedFullscreen)(false);
+          }
+          if (wasArmed) {
+            runOnJS(onExpandToAssistant)();
+            return;
+          }
+          const currentH = sheetH.value;
+          const vy = e.velocityY;
+          const midH = (metrics.compactH + metrics.expandedH) / 2;
+          const shouldClose =
+            currentH < metrics.compactH - SHEET_CLOSE_PULL_THRESHOLD ||
+            (dragStartH.value <= metrics.compactH + 10 && vy > SHEET_CLOSE_VELOCITY_THRESHOLD) ||
+            (vy > 1350 && currentH < midH);
+          if (shouldClose) {
+            runOnJS(onClose)();
+            return;
+          }
+          if (vy < -SHEET_VELOCITY_THRESHOLD || currentH >= midH) {
+            sheetH.set(
+              reducedMotion ? metrics.expandedH : withSpring(metrics.expandedH, SHEET_SPRING),
+            );
+            runOnJS(onDetentChange)("expanded");
+          } else {
+            sheetH.set(
+              reducedMotion ? metrics.compactH : withSpring(metrics.compactH, SHEET_SPRING),
+            );
+            runOnJS(onDetentChange)("compact");
+          }
+        })
+        .onFinalize(() => {
+          isDragging.set(false);
+          if (overPull.value > 0) {
+            overPull.set(withSpring(0, SHEET_SPRING));
+          }
+          if (fullArmed.value) {
+            fullArmed.set(false);
+            runOnJS(setArmedFullscreen)(false);
+          }
+        }),
+    [
+      dismissKeyboard,
+      dragStartH,
+      fullArmed,
+      isDragging,
+      kbHeightShared,
+      metrics.compactH,
+      metrics.expandedH,
+      onClose,
+      onDetentChange,
+      onExpandToAssistant,
+      overPull,
+      reducedMotion,
+      sheetH,
+      triggerHaptic,
+    ],
+  );
+
   const panelScrimStyle = useAnimatedStyle(() => ({
     opacity: panelProgress.value,
   }));
 
-  const panelCardStyle = useAnimatedStyle(() => {
+  const sheetAnimatedStyle = useAnimatedStyle(() => {
     const p = panelProgress.value;
-    const dy = panelAnchor.above ? 24 : -24;
+    const visualH = sheetH.value + Math.min(36, overPull.value * 0.35);
     return {
-      opacity: Math.max(0, Math.min(1, p)),
-      transform: [
-        { translateX: (1 - p) * panelAnchor.originOffsetX * 0.42 },
-        { translateY: (1 - p) * dy },
-        { scale: 0.84 + p * 0.16 },
-      ],
+      height: visualH,
+      opacity: Math.max(0, Math.min(1, p * 1.35)),
+      transform: [{ translateY: (1 - p) * (visualH + 36) }],
     };
   });
+
+  const pullHintAnimStyle = useAnimatedStyle(() => ({
+    height: interpolate(overPull.value, [6, 34], [0, 24], "clamp"),
+    marginTop: interpolate(overPull.value, [6, 30], [0, 6], "clamp"),
+    opacity: interpolate(overPull.value, [6, 30], [0, 1], "clamp"),
+  }));
 
   const applyPending = useCallback(
     (id: string) => {
@@ -506,49 +696,48 @@ export function WhalePetPopover({
     [isDark, applyPending],
   );
 
-  const kbAvailableH =
-    kbHeight > 0 ? Math.max(320, height - kbHeight - insetTop - 16) : panelH;
   const chatMaxHeight =
     kbHeight > 0
-      ? clampNumber(Math.min(panelH, kbAvailableH) - POPOVER_CHROME_H, 76, 136)
-      : clampNumber(panelH - POPOVER_CHROME_H, 92, 150);
-  const effectivePanelH =
-    kbHeight > 0 ? Math.min(panelH, POPOVER_CHROME_H + chatMaxHeight) : panelH;
-  const panelTop =
-    kbHeight > 0
-      ? Math.max(insetTop + 8, height - kbHeight - effectivePanelH - 8)
-      : panelAnchor.top;
+      ? kbChatMaxH
+      : clampNumber(metrics.expandedH - (248 + safeBottom), 140, 340);
 
   const footerHint = hungry
     ? {
         icon: "restaurant-outline" as const,
         text: "肚子饿啦，点「抛白饭」喂喂她～",
-        iconColor: isDark ? "#FBBF24" : "#D97706",
-        textColor: isDark ? "#FDE68A" : "#B45309",
+        iconColor: colorScheme.warning,
+        textColor: colorScheme.warning,
       }
     : care.mood < 35
       ? {
           icon: "heart-outline" as const,
           text: "心情有点低落，摸摸头哄哄她吧～",
-          iconColor: isDark ? "#F472B6" : "#DB2777",
-          textColor: isDark ? "#FBCFE8" : "#BE185D",
+          iconColor: colorScheme.tertiary,
+          textColor: colorScheme.tertiary,
         }
       : {
           icon: "sparkles-outline" as const,
           text: "轻点上方状态卡也能直接互动哦",
-          iconColor: isDark ? "#7DD3FC" : "#0284C7",
-          textColor: isDark ? "rgba(186,230,253,0.76)" : "#475569",
+          iconColor: colorScheme.primary,
+          textColor: colorScheme.onSurfaceVariant,
         };
+
+  const handleSendFromSheet = useCallback(() => {
+    if (detent === "compact") {
+      onDetentChange("expanded");
+    }
+    onSend();
+  }, [detent, onDetentChange, onSend]);
 
   return (
     <>
-      {/* 点击空白处流畅收起桌宠互动浮层的柔和遮罩 */}
+      {/* 极浅透明遮罩：大肥鱼与团子亮显在上方，点击空白柔和收起抽屉 */}
       <Animated.View
         style={[
           StyleSheet.absoluteFill,
           styles.scrim,
           {
-            backgroundColor: isDark ? "rgba(3,9,20,0.34)" : "rgba(15,23,42,0.12)",
+            backgroundColor: isDark ? "rgba(4, 10, 22, 0.24)" : "rgba(15, 23, 42, 0.12)",
           },
           panelScrimStyle,
         ]}
@@ -557,61 +746,29 @@ export function WhalePetPopover({
           style={StyleSheet.absoluteFill}
           onPress={onClose}
           accessibilityRole="button"
-          accessibilityLabel="点击空白处收起桌宠互动卡片"
+          accessibilityLabel="点击空白处收起桌宠互动抽屉"
         />
       </Animated.View>
 
-      {/* 灵动玻璃态桌宠互动浮层：点桌宠三下或长按，从角色位置自然弹簧绽放 */}
+      {/* 底部全宽液态玻璃抽屉：顶部居中可拖拽小灰条支持两段展开与顶拉全屏 */}
       <Animated.View
         style={[
-          styles.popoverOuter,
-          {
-            left: panelAnchor.left,
-            top: panelTop,
-            width: panelW,
-          },
-          panelCardStyle,
+          styles.sheetOuter,
+          { bottom: kbHeight },
+          sheetAnimatedStyle,
         ]}
       >
-        {/* 锚点外置裁剪光滴指针（严格位于卡片外沿，零半透明叠影与内框线） */}
-        {kbHeight === 0 ? (
-          <View
-            pointerEvents="none"
-            style={[
-              styles.pointerClip,
-              {
-                left: panelAnchor.pointerLeft - 3,
-                ...(panelAnchor.above ? { bottom: -8 } : { top: -8 }),
-              },
-            ]}
-          >
-            <View
-              style={[
-                styles.pointerDiamond,
-                {
-                  ...(panelAnchor.above ? { bottom: 3 } : { top: 3 }),
-                  backgroundColor: isDark ? "rgba(18,31,54,0.95)" : "rgba(246,251,255,0.96)",
-                  ...(panelAnchor.above
-                    ? { borderRightWidth: 1, borderBottomWidth: 1 }
-                    : { borderTopWidth: 1, borderLeftWidth: 1 }),
-                  borderColor: isDark ? "rgba(186,230,253,0.26)" : "rgba(125,211,252,0.52)",
-                },
-              ]}
-            />
-          </View>
-        ) : null}
-
         <View
           style={[
-            styles.popoverCard,
+            styles.sheetCard,
             {
-              backgroundColor: isDark ? "rgba(15,26,46,0.94)" : "rgba(246,251,255,0.95)",
-              borderColor: isDark ? "rgba(186,230,253,0.24)" : "rgba(125,211,252,0.52)",
+              backgroundColor: pageSurface,
+              borderColor: rgba(colorScheme.primary, 0.28),
               boxShadow: [
                 {
                   offsetX: 0,
-                  offsetY: 16,
-                  blurRadius: 36,
+                  offsetY: -10,
+                  blurRadius: 32,
                   color: glassProfile.shadowColor,
                 },
               ],
@@ -628,13 +785,66 @@ export function WhalePetPopover({
             style={StyleSheet.absoluteFill}
           />
 
-          {/* 顶栏：角色头像 + 名称/心情胶囊 + 桌面随行/语音/关闭 */}
-          <View style={styles.headerRow}>
+          {/* 可拖拽小灰条 + 顶栏热区 */}
+          <GestureDetector gesture={sheetPan}>
+            <View collapsable={false}>
+              <View style={styles.grabberZone}>
+                <View
+                  style={[
+                    styles.grabberPill,
+                    {
+                      backgroundColor: armedFullscreen
+                        ? colorScheme.primary
+                        : rgba(colorScheme.onSurfaceVariant, isDark ? 0.42 : 0.28),
+                    },
+                  ]}
+                />
+                <Animated.View
+                  pointerEvents="none"
+                  style={[{ overflow: "hidden" }, pullHintAnimStyle]}
+                >
+                  <View
+                    style={[
+                      styles.pullHintPill,
+                      {
+                        marginTop: 0,
+                        backgroundColor: armedFullscreen
+                          ? rgba(colorScheme.primary, isDark ? 0.22 : 0.14)
+                          : blockSurface,
+                        borderColor: armedFullscreen
+                          ? rgba(colorScheme.primary, 0.44)
+                          : rgba(colorScheme.outlineVariant, 0.32),
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={armedFullscreen ? "expand" : "chevron-up"}
+                      size={11}
+                      color={armedFullscreen ? colorScheme.primary : colorScheme.onSurfaceVariant}
+                    />
+                    <Text
+                      style={[
+                        styles.pullHintText,
+                        {
+                          color: armedFullscreen
+                            ? colorScheme.primary
+                            : colorScheme.onSurfaceVariant,
+                        },
+                      ]}
+                    >
+                      {armedFullscreen ? "松手进入全屏助手" : "继续上拉进入全屏助手"}
+                    </Text>
+                  </View>
+                </Animated.View>
+              </View>
+
+              {/* 顶栏：角色头像 + 名称/心情胶囊 + 桌面随行/语音/全屏/关闭 */}
+              <View style={styles.headerRow}>
             <View
               style={[
                 styles.avatarFrame,
                 {
-                  backgroundColor: isDark ? "rgba(56,189,248,0.18)" : "rgba(224,242,254,0.92)",
+                  backgroundColor: rgba(colorScheme.primary, isDark ? 0.18 : 0.12),
                   borderColor: emotionDesc.color,
                 },
               ]}
@@ -646,7 +856,7 @@ export function WhalePetPopover({
                 numberOfLines={1}
                 style={[
                   styles.headerName,
-                  { color: isDark ? "#EBF6FF" : "#0C4A6E" },
+                  { color: colorScheme.onSurface },
                 ]}
               >
                 {personaName}
@@ -657,7 +867,7 @@ export function WhalePetPopover({
                   numberOfLines={1}
                   style={[
                     styles.moodLabel,
-                    { color: isDark ? "#BAE6FD" : "#0369A1" },
+                    { color: colorScheme.primary },
                   ]}
                 >
                   {emotionDesc.label}
@@ -678,20 +888,12 @@ export function WhalePetPopover({
                     {
                       backgroundColor:
                         autoFollow && desktopPermission
-                          ? isDark
-                            ? "rgba(56,189,248,0.22)"
-                            : "rgba(14,165,233,0.14)"
-                          : isDark
-                            ? "rgba(255,255,255,0.08)"
-                            : "rgba(148,163,184,0.14)",
+                          ? rgba(colorScheme.primary, isDark ? 0.22 : 0.14)
+                          : blockSurface,
                       borderColor:
                         autoFollow && desktopPermission
-                          ? isDark
-                            ? "rgba(125,211,252,0.42)"
-                            : "rgba(14,165,233,0.32)"
-                          : isDark
-                            ? "rgba(255,255,255,0.12)"
-                            : "rgba(148,163,184,0.24)",
+                          ? rgba(colorScheme.primary, 0.4)
+                          : rgba(colorScheme.outlineVariant, 0.3),
                     },
                   ]}
                 >
@@ -700,12 +902,8 @@ export function WhalePetPopover({
                     size={12}
                     color={
                       autoFollow && desktopPermission
-                        ? isDark
-                          ? "#7DD3FC"
-                          : "#0284C7"
-                        : isDark
-                          ? "#94A3B8"
-                          : "#64748B"
+                        ? colorScheme.primary
+                        : colorScheme.onSurfaceVariant
                     }
                   />
                   <Text
@@ -715,12 +913,8 @@ export function WhalePetPopover({
                       {
                         color:
                           autoFollow && desktopPermission
-                            ? isDark
-                              ? "#7DD3FC"
-                              : "#0284C7"
-                            : isDark
-                              ? "#94A3B8"
-                              : "#64748B",
+                            ? colorScheme.primary
+                            : colorScheme.onSurfaceVariant,
                       },
                     ]}
                   >
@@ -750,26 +944,18 @@ export function WhalePetPopover({
                   styles.roundIconBtn,
                   {
                     backgroundColor: voiceOn
-                      ? isDark
-                        ? "rgba(56,189,248,0.20)"
-                        : "rgba(14,165,233,0.13)"
-                      : isDark
-                        ? "rgba(255,255,255,0.08)"
-                        : "rgba(148,163,184,0.14)",
+                      ? rgba(colorScheme.primary, isDark ? 0.2 : 0.13)
+                      : blockSurface,
                     borderColor: voiceOn
-                      ? isDark
-                        ? "rgba(125,211,252,0.34)"
-                        : "rgba(14,165,233,0.28)"
-                      : isDark
-                        ? "rgba(255,255,255,0.12)"
-                        : "rgba(148,163,184,0.22)",
+                      ? rgba(colorScheme.primary, 0.34)
+                      : rgba(colorScheme.outlineVariant, 0.3),
                   },
                 ]}
               >
                 <Ionicons
                   name={voiceOn ? "volume-high" : "volume-mute"}
                   size={14}
-                  color={voiceOn ? (isDark ? "#7DD3FC" : "#0284C7") : isDark ? "#94A3B8" : "#64748B"}
+                  color={voiceOn ? colorScheme.primary : colorScheme.onSurfaceVariant}
                 />
               </PetTactilePressable>
 
@@ -782,15 +968,15 @@ export function WhalePetPopover({
                 style={[
                   styles.roundIconBtn,
                   {
-                    backgroundColor: isDark ? "rgba(56,189,248,0.16)" : "rgba(14,165,233,0.11)",
-                    borderColor: isDark ? "rgba(125,211,252,0.32)" : "rgba(14,165,233,0.26)",
+                    backgroundColor: rgba(colorScheme.primary, isDark ? 0.18 : 0.12),
+                    borderColor: rgba(colorScheme.primary, 0.32),
                   },
                 ]}
               >
                 <Ionicons
                   name="expand-outline"
                   size={13.5}
-                  color={isDark ? "#7DD3FC" : "#0284C7"}
+                  color={colorScheme.primary}
                 />
               </PetTactilePressable>
 
@@ -803,229 +989,306 @@ export function WhalePetPopover({
                 style={[
                   styles.roundIconBtn,
                   {
-                    backgroundColor: isDark ? "rgba(255,255,255,0.09)" : "rgba(148,163,184,0.15)",
-                    borderColor: isDark ? "rgba(255,255,255,0.14)" : "rgba(148,163,184,0.24)",
+                    backgroundColor: cardSurface,
+                    borderColor: rgba(colorScheme.outlineVariant, 0.3),
                   },
                 ]}
               >
-                <Ionicons name="close" size={15} color={isDark ? "#BAE6FD" : "#0284C7"} />
+                <Ionicons name="close" size={15} color={colorScheme.onSurfaceVariant} />
               </PetTactilePressable>
             </View>
           </View>
+            </View>
+          </GestureDetector>
 
-          {/* 养护数值条（轻盈玻璃态交互卡：轻点直接喂食 / 摸头 / 打招呼） */}
-          <View style={styles.careRow}>
-            <CareBar
-              label="饱食"
-              value={care.fullness}
-              color="#FBBF24"
-              icon="restaurant"
-              isDark={isDark}
-              highlight={hungry}
-              onPress={() => {
-                tapHaptic();
-                onQuickAction("feed");
-              }}
-              accessibilityLabel={`饱食度 ${Math.round(care.fullness)}，轻点${hungry ? "抛白饭" : "抛团子"}喂食`}
-            />
-            <CareBar
-              label="心情"
-              value={care.mood}
-              color="#38BDF8"
-              icon="happy"
-              isDark={isDark}
-              onPress={() => {
-                tapHaptic();
-                onQuickAction("pat");
-              }}
-              accessibilityLabel={`心情 ${Math.round(care.mood)}，轻点摸摸头`}
-            />
-            <CareBar
-              label="好感"
-              value={care.bond}
-              color="#F472B6"
-              icon="heart"
-              isDark={isDark}
-              onPress={() => {
-                tapHaptic();
-                onQuickAction("wave");
-              }}
-              accessibilityLabel={`好感 ${Math.round(care.bond)}，轻点打个招呼`}
-            />
-          </View>
+          {/* 养护数值条（键盘收起时显示，轻点直接喂食 / 摸头 / 打招呼） */}
+          {kbHeight === 0 ? (
+            <View style={styles.careRow}>
+              <CareBar
+                label="饱食"
+                value={care.fullness}
+                color={colorScheme.warning}
+                icon="restaurant"
+                isDark={isDark}
+                highlight={hungry}
+                onPress={() => {
+                  tapHaptic();
+                  onQuickAction("feed");
+                }}
+                accessibilityLabel={`饱食度 ${Math.round(care.fullness)}，轻点${hungry ? "抛白饭" : "抛团子"}喂食`}
+              />
+              <CareBar
+                label="心情"
+                value={care.mood}
+                color={colorScheme.primary}
+                icon="happy"
+                isDark={isDark}
+                onPress={() => {
+                  tapHaptic();
+                  onQuickAction("pat");
+                }}
+                accessibilityLabel={`心情 ${Math.round(care.mood)}，轻点摸摸头`}
+              />
+              <CareBar
+                label="好感"
+                value={care.bond}
+                color={colorScheme.tertiary}
+                icon="heart"
+                isDark={isDark}
+                onPress={() => {
+                  tapHaptic();
+                  onQuickAction("wave");
+                }}
+                accessibilityLabel={`好感 ${Math.round(care.bond)}，轻点打个招呼`}
+              />
+            </View>
+          ) : null}
 
-          {/* 与全屏助手共用的统一单消息流聊天组件（compact 模式） */}
-          <UnifiedChatView
-            variant="compact"
-            messages={chatMsgs}
-            whale
-            personaName={personaName}
-            isDark={isDark}
-            input={input}
-            onChangeText={onChangeInput}
-            onSend={onSend}
-            onStop={onStopRequest}
-            busy={busy}
-            placeholder="跟她说点什么…"
-            bottomInset={5}
-            compactMaxHeight={chatMaxHeight}
-            compactListContentStyle={styles.chatListContent}
-            compactRenderMessage={renderPetMessage}
-            quickStrip={
-              <>
-                {/* 3×2 对称快捷互动网格（零盲划、零 flex 塌陷，高频互动一目了然） */}
-                <View style={styles.quickGrid}>
-                  {QUICK_ACTION_ROWS.map((row, rowIndex) => (
-                    <View key={rowIndex} style={styles.quickGridRow}>
-                      {row.map((action) => {
-                        const isHungryFeed = action.id === "feed" && hungry;
-                        const textLabel =
-                          isHungryFeed && action.hungryLabel ? action.hungryLabel : action.label;
-                        return (
-                          <PetTactilePressable
-                            key={action.id}
-                            onPress={() => {
-                              tapHaptic();
-                              onQuickAction(action.id);
-                            }}
-                            accessibilityRole="button"
-                            accessibilityLabel={textLabel}
-                            pressedOpacity={0.78}
-                            pressedScale={0.96}
-                            style={[
-                              styles.quickPill,
-                              {
-                                borderColor: isHungryFeed
-                                  ? isDark
-                                    ? "rgba(251,191,36,0.72)"
-                                    : "rgba(245,158,11,0.68)"
-                                  : isDark
-                                    ? tintHex(action.accent, 0.34)
-                                    : tintHex(action.accent, 0.32),
-                                backgroundColor: isHungryFeed
-                                  ? isDark
-                                    ? "rgba(245,158,11,0.26)"
-                                    : "rgba(254,243,199,0.96)"
-                                  : isDark
-                                    ? tintHex(action.accent, 0.14)
-                                    : tintHex(action.accent, 0.1),
-                                boxShadow: [
-                                  {
-                                    offsetX: 0,
-                                    offsetY: 1,
-                                    blurRadius: isHungryFeed ? 6 : 4,
-                                    color: isHungryFeed
-                                      ? isDark
-                                        ? "rgba(245,158,11,0.24)"
-                                        : "rgba(245,158,11,0.18)"
-                                      : isDark
-                                        ? "rgba(2,8,20,0.24)"
-                                        : "rgba(15,41,66,0.05)",
-                                  },
-                                ],
-                              },
-                            ]}
-                          >
-                            <Ionicons
-                              name={action.icon}
-                              size={12}
-                              color={
-                                isHungryFeed
-                                  ? isDark
-                                    ? "#FBBF24"
-                                    : "#D97706"
-                                  : action.accent
-                              }
-                            />
-                            <Text
-                              numberOfLines={1}
+          <View style={{ flex: 1, justifyContent: "flex-end" }}>
+            {detent === "compact" && kbHeight === 0 ? (
+              <PetTactilePressable
+                onPress={() => {
+                  tapHaptic();
+                  onDetentChange("expanded");
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="展开聊天记录"
+                pressedOpacity={0.76}
+                pressedScale={0.99}
+                style={[
+                  styles.expandChatBar,
+                  {
+                    backgroundColor: blockSurface,
+                    borderColor: rgba(colorScheme.outlineVariant, 0.34),
+                  },
+                ]}
+              >
+                <Ionicons name="chevron-up" size={13} color={colorScheme.primary} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.expandChatBarText, { color: colorScheme.onSurfaceVariant }]}
+                >
+                  {chatMsgs.length > 0
+                    ? `上拉或轻点查看聊天记录 · ${chatMsgs.length} 条`
+                    : "上拉或轻点展开对话"}
+                </Text>
+              </PetTactilePressable>
+            ) : null}
+
+            {/* 与全屏助手共用的统一单消息流聊天组件（compact 模式） */}
+            <UnifiedChatView
+              variant="compact"
+              compactHideMessages={detent === "compact"}
+              messages={chatMsgs}
+              whale
+              personaName={personaName}
+              isDark={isDark}
+              input={input}
+              onChangeText={onChangeInput}
+              onSend={handleSendFromSheet}
+              onStop={onStopRequest}
+              busy={busy}
+              placeholder="跟她说点什么…"
+              bottomInset={kbHeight > 0 ? 6 : safeBottom}
+              compactMaxHeight={chatMaxHeight}
+              compactFrameStyle={{
+                backgroundColor: blockSurface,
+                borderColor: rgba(colorScheme.outlineVariant, 0.32),
+              }}
+              compactListContentStyle={styles.chatListContent}
+              compactRenderMessage={renderPetMessage}
+              quickStrip={
+                kbHeight > 0 ? null : (
+                  <>
+                    {detent === "compact" ? (
+                      /* 紧凑档：3×3 对称快捷互动网格 */
+                      <View style={styles.quickGrid}>
+                        {QUICK_ACTION_ROWS.map((row, rowIndex) => (
+                          <View key={rowIndex} style={styles.quickGridRow}>
+                            {row.map((action) => {
+                              const isHungryFeed = action.id === "feed" && hungry;
+                              const textLabel =
+                                isHungryFeed && action.hungryLabel ? action.hungryLabel : action.label;
+                              return (
+                                <PetTactilePressable
+                                  key={action.id}
+                                  onPress={() => {
+                                    tapHaptic();
+                                    onQuickAction(action.id);
+                                  }}
+                                  accessibilityRole="button"
+                                  accessibilityLabel={textLabel}
+                                  pressedOpacity={0.78}
+                                  pressedScale={0.96}
+                                  style={[
+                                    styles.quickPill,
+                                    {
+                                      borderColor: isHungryFeed
+                                        ? rgba(colorScheme.warning, 0.65)
+                                        : tintHex(action.accent, 0.34),
+                                      backgroundColor: isHungryFeed
+                                        ? colorScheme.warningContainer
+                                        : tintHex(action.accent, isDark ? 0.15 : 0.11),
+                                      boxShadow: [
+                                        {
+                                          offsetX: 0,
+                                          offsetY: 1,
+                                          blurRadius: isHungryFeed ? 6 : 4,
+                                          color: isHungryFeed
+                                            ? rgba(colorScheme.warning, 0.22)
+                                            : rgba(colorScheme.shadow, isDark ? 0.24 : 0.05),
+                                        },
+                                      ],
+                                    },
+                                  ]}
+                                >
+                                  <Ionicons
+                                    name={action.icon}
+                                    size={12}
+                                    color={isHungryFeed ? colorScheme.warning : action.accent}
+                                  />
+                                  <Text
+                                    numberOfLines={1}
+                                    style={[
+                                      styles.quickPillText,
+                                      {
+                                        color: isHungryFeed
+                                          ? colorScheme.onWarningContainer
+                                          : colorScheme.onSurface,
+                                      },
+                                    ]}
+                                  >
+                                    {textLabel}
+                                  </Text>
+                                </PetTactilePressable>
+                              );
+                            })}
+                          </View>
+                        ))}
+                      </View>
+                    ) : (
+                      /* 展开聊天档：单行横滑快捷胶囊，释放更多聊天视野 */
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        style={styles.quickStripScroll}
+                        contentContainerStyle={styles.quickStripContent}
+                      >
+                        {PET_QUICK_ACTIONS.map((action) => {
+                          const isHungryFeed = action.id === "feed" && hungry;
+                          const textLabel =
+                            isHungryFeed && action.hungryLabel ? action.hungryLabel : action.label;
+                          return (
+                            <PetTactilePressable
+                              key={action.id}
+                              onPress={() => {
+                                tapHaptic();
+                                onQuickAction(action.id);
+                              }}
+                              accessibilityRole="button"
+                              accessibilityLabel={textLabel}
+                              pressedOpacity={0.78}
+                              pressedScale={0.96}
                               style={[
-                                styles.quickPillText,
+                                styles.quickStripPill,
                                 {
-                                  color: isHungryFeed
-                                    ? isDark
-                                      ? "#FDE68A"
-                                      : "#92400E"
-                                    : isDark
-                                      ? "#E8F5FF"
-                                      : "#0F2942",
+                                  borderColor: isHungryFeed
+                                    ? rgba(colorScheme.warning, 0.65)
+                                    : tintHex(action.accent, 0.34),
+                                  backgroundColor: isHungryFeed
+                                    ? colorScheme.warningContainer
+                                    : tintHex(action.accent, isDark ? 0.15 : 0.11),
                                 },
                               ]}
                             >
-                              {textLabel}
-                            </Text>
-                          </PetTactilePressable>
-                        );
-                      })}
+                              <Ionicons
+                                name={action.icon}
+                                size={12}
+                                color={isHungryFeed ? colorScheme.warning : action.accent}
+                              />
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.quickPillText,
+                                  {
+                                    color: isHungryFeed
+                                      ? colorScheme.onWarningContainer
+                                      : colorScheme.onSurface,
+                                  },
+                                ]}
+                              >
+                                {textLabel}
+                              </Text>
+                            </PetTactilePressable>
+                          );
+                        })}
+                      </ScrollView>
+                    )}
+
+                    {/* 轻盈底栏：左侧情境照料提示 + 右侧常驻「收起来」控制 */}
+                    <View style={styles.utilityRow}>
+                      <View style={styles.utilityHintWrap}>
+                        <Ionicons name={footerHint.icon} size={11.5} color={footerHint.iconColor} />
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.utilityHintText, { color: footerHint.textColor }]}
+                        >
+                          {footerHint.text}
+                        </Text>
+                      </View>
+
+                      <PetTactilePressable
+                        onPress={onDismiss}
+                        hitSlop={4}
+                        accessibilityRole="button"
+                        accessibilityLabel="收起桌宠"
+                        pressedOpacity={0.78}
+                        pressedScale={0.96}
+                        style={[
+                          styles.dismissPill,
+                          {
+                            borderColor: rgba(colorScheme.outlineVariant, 0.34),
+                            backgroundColor: blockSurface,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="moon-outline"
+                          size={11.5}
+                          color={colorScheme.onSurfaceVariant}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.dismissPillText,
+                            { color: colorScheme.onSurface },
+                          ]}
+                        >
+                          收起来
+                        </Text>
+                      </PetTactilePressable>
                     </View>
-                  ))}
-                </View>
-
-                {/* 轻盈底栏：左侧情境照料提示 + 右侧常驻「收起来」控制 */}
-                <View style={styles.utilityRow}>
-                  <View style={styles.utilityHintWrap}>
-                    <Ionicons name={footerHint.icon} size={11.5} color={footerHint.iconColor} />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.utilityHintText, { color: footerHint.textColor }]}
-                    >
-                      {footerHint.text}
-                    </Text>
-                  </View>
-
-                  <PetTactilePressable
-                    onPress={onDismiss}
-                    hitSlop={4}
-                    accessibilityRole="button"
-                    accessibilityLabel="收起桌宠"
-                    pressedOpacity={0.78}
-                    pressedScale={0.96}
-                    style={[
-                      styles.dismissPill,
-                      {
-                        borderColor: isDark
-                          ? "rgba(148,163,184,0.28)"
-                          : "rgba(148,163,184,0.36)",
-                        backgroundColor: isDark
-                          ? "rgba(30,41,59,0.78)"
-                          : "rgba(241,245,249,0.95)",
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="moon-outline"
-                      size={11.5}
-                      color={isDark ? "#CBD5E1" : "#475569"}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.dismissPillText,
-                        { color: isDark ? "#E2E8F0" : "#334155" },
-                      ]}
-                    >
-                      收起来
-                    </Text>
-                  </PetTactilePressable>
-                </View>
-              </>
-            }
-          />
-
-          {scheduleChange ? (
-            <ScheduleChangeDialog
-              preview={scheduleChange.preview}
-              onClose={() => setScheduleChange(null)}
-              onApplied={() => {
-                successHaptic();
-                setChatMsgs((previous) =>
-                  previous.map((message) =>
-                    message.id === scheduleChange.id ? { ...message, actions: undefined } : message,
-                  ),
-                );
-              }}
+                  </>
+                )
+              }
             />
-          ) : null}
+          </View>
+
+          <ScheduleChangeDialog
+            visible={Boolean(scheduleChange)}
+            preview={scheduleChange?.preview ?? null}
+            onClose={() => setScheduleChange(null)}
+            onApplied={() => {
+              if (!scheduleChange) return;
+              const appliedId = scheduleChange.id;
+              successHaptic();
+              setChatMsgs((previous) =>
+                previous.map((message) =>
+                  message.id === appliedId ? { ...message, actions: undefined } : message,
+                ),
+              );
+            }}
+          />
         </View>
       </Animated.View>
     </>

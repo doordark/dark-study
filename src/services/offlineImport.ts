@@ -18,9 +18,12 @@ import {
 } from "@/utils/documentParser";
 import {
   parseEduCourses,
+  parseEduHtmlTable,
+  parseEduWeeks,
   parseEduGrades,
   parseEduPeriods,
 } from "@/utils/eduAdapters";
+import type { EduPageTable } from "@/utils/eduPage";
 import { normalizeGradeInput, resolveGradeTypeId } from "@/utils/grades";
 import {
   addDays,
@@ -515,7 +518,7 @@ const SCHEDULE_HEADER_PATTERNS: [ScheduleColumnKey, RegExp][] = [
   ["classroom", /教室|地点|场地/],
   ["weekday", /星期|周几/],
   ["period", /节次|节数|上课时间/],
-  ["weeks", /周次|起止周/],
+  ["weeks", /周次|起止周|开课周|上课周|教学周|周数/],
   ["credits", /学分/],
 ];
 
@@ -576,7 +579,7 @@ function parseScheduleJson(text: string, totalWeeks: number): Course[] {
   }
 }
 
-function parseScheduleCsvTable(lines: string[], totalWeeks: number): Course[] {
+function parseScheduleCsvTable(lines: string[], totalWeeks: number, schoolPage = false): Course[] {
   const detectDelimiter = (line: string) =>
     /\t/.test(line) ? /\t/ : /[,，;；]/.test(line) ? /[,，;；]/ : /\s{2,}/;
 
@@ -630,9 +633,13 @@ function parseScheduleCsvTable(lines: string[], totalWeeks: number): Course[] {
         if (single) return [Number(single[1]), Number(single[1])] as [number, number];
         return null;
       })();
+    if (schoolPage && !parsedPeriod) continue;
     const startPeriod = parsedPeriod ? Math.max(1, parsedPeriod[0]) : 1;
     const endPeriod = parsedPeriod ? Math.max(startPeriod, parsedPeriod[1]) : Math.min(2, DEFAULT_PERIODS.length);
-    const weeks = parseWeeks(pick("weeks") || rawLine, totalWeeks);
+    const weeks = schoolPage
+      ? parseEduWeeks(pick("weeks"), totalWeeks, Math.max(totalWeeks, 52))
+      : parseWeeks(pick("weeks") || rawLine, totalWeeks);
+    if (!weeks.length) continue;
     const creditNum = Number(pick("credits"));
 
     courses.push({
@@ -929,6 +936,22 @@ export function recognizeScheduleFromTextOffline(
     );
   }
   return buildSchedule(courses, ctx);
+}
+
+export function recognizeScheduleFromEduPage(tables: EduPageTable[], ctx: OfflineScheduleContext): Schedule {
+  const totalWeeks = ctx.totalWeeks ?? resolveSemester().totalWeeks;
+  let courses: Course[] = [];
+  for (const table of tables) {
+    const parsed = table.format === "grid"
+      ? parseEduHtmlTable(table.text, totalWeeks, Math.max(totalWeeks, 52))
+      : parseScheduleCsvTable(table.text.split(/\r?\n/), totalWeeks, true);
+    if (parsed.length > courses.length) courses = parsed;
+  }
+  if (!courses.length) {
+    throw new Error("已读取页面表格，但没有识别到课程。请查询学期课表，或切换到「列表」后重试。");
+  }
+  const weeks = courses.reduce((max, course) => Math.max(max, ...course.weeks), totalWeeks);
+  return buildSchedule(courses, ctx, { totalWeeks: weeks });
 }
 
 /* ------------------------------------------------------------------ */

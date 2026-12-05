@@ -1,6 +1,8 @@
 package __PACKAGE__
 
 import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
@@ -8,17 +10,26 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
+import android.media.SoundPool
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule
@@ -26,19 +37,181 @@ import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.bridge.ReadableArray
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
 import org.json.JSONObject
+import java.io.File
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 class CourseWidgetPackage : ReactPackage {
-  override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> = listOf(CourseWidgetModule(context))
+  override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> =
+    listOf(CourseWidgetModule(context), LowLatencySfxModule(context))
   override fun createViewManagers(context: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
 }
 
+private object CourseTimeEventBridge {
+  @Volatile
+  private var reactContextRef: WeakReference<ReactApplicationContext>? = null
+
+  fun attach(ctx: ReactApplicationContext) {
+    reactContextRef = WeakReference(ctx)
+  }
+
+  fun emitSystemTimeChanged(reason: String) {
+    val ctx = reactContextRef?.get() ?: return
+    try {
+      if (ctx.hasActiveReactInstance()) {
+        ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+          .emit("CourseSystemTimeChanged", reason)
+      }
+    } catch (_: Exception) {
+    }
+  }
+}
+
+class LowLatencySfxModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  override fun getName() = "LowLatencySfx"
+
+  private val poolLock = Any()
+  @Volatile
+  private var soundPool: SoundPool? = null
+  private val soundIds = ConcurrentHashMap<String, Int>()
+  private val loadedIds = ConcurrentHashMap.newKeySet<Int>()
+  private val keyBySoundId = ConcurrentHashMap<Int, String>()
+
+  private fun getOrCreatePoolLocked(): SoundPool {
+    soundPool?.let { return it }
+    val attrs = AudioAttributes.Builder()
+      .setUsage(AudioAttributes.USAGE_GAME)
+      .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+      .build()
+    val pool = SoundPool.Builder()
+      .setMaxStreams(12)
+      .setAudioAttributes(attrs)
+      .build()
+    pool.setOnLoadCompleteListener { sp, sampleId, status ->
+      synchronized(poolLock) {
+        if (sp === soundPool && status == 0) {
+          loadedIds.add(sampleId)
+        }
+      }
+    }
+    soundPool = pool
+    return pool
+  }
+
+  @ReactMethod
+  fun preload(entries: ReadableArray, promise: Promise) {
+    try {
+      val items = ArrayList<Pair<String, String>>(entries.size())
+      for (i in 0 until entries.size()) {
+        val item = entries.getMap(i) ?: continue
+        val id = item.getString("id")?.trim().orEmpty()
+        val uri = item.getString("uri")?.trim().orEmpty()
+        if (id.isNotEmpty() && uri.isNotEmpty()) {
+          items.add(id to uri)
+        }
+      }
+      val total = synchronized(poolLock) {
+        val pool = getOrCreatePoolLocked()
+        for ((id, uri) in items) {
+          val existingId = soundIds[id]
+          if (existingId != null) {
+            if (loadedIds.contains(existingId)) continue
+            runCatching { pool.unload(existingId) }
+            soundIds.remove(id)
+            loadedIds.remove(existingId)
+            keyBySoundId.remove(existingId)
+          }
+
+          val sid = try {
+            when {
+              uri.startsWith("file://") -> {
+                val filePath = Uri.parse(uri).path.orEmpty()
+                if (filePath.isNotEmpty() && File(filePath).exists()) pool.load(filePath, 1) else 0
+              }
+              uri.startsWith("content://") || uri.startsWith("android.resource://") -> {
+                context.contentResolver.openAssetFileDescriptor(Uri.parse(uri), "r")?.use { afd ->
+                  pool.load(afd, 1)
+                } ?: 0
+              }
+              File(uri).exists() -> pool.load(uri, 1)
+              else -> {
+                val resId = context.resources.getIdentifier(uri, "raw", context.packageName)
+                if (resId != 0) pool.load(context, resId, 1) else 0
+              }
+            }
+          } catch (_: Exception) {
+            0
+          }
+          if (sid > 0) {
+            soundIds[id] = sid
+            keyBySoundId[sid] = id
+          }
+        }
+        soundIds.size
+      }
+      promise.resolve(total)
+    } catch (error: Exception) {
+      promise.reject("LOW_LATENCY_SFX_PRELOAD", error)
+    }
+  }
+
+  @ReactMethod(isBlockingSynchronousMethod = true)
+  fun isLoaded(id: String): Boolean = synchronized(poolLock) {
+    val sid = soundIds[id] ?: return false
+    loadedIds.contains(sid)
+  }
+
+  @ReactMethod(isBlockingSynchronousMethod = true)
+  fun playSync(id: String, volume: Double, rate: Double): Boolean = synchronized(poolLock) {
+    val pool = soundPool ?: return false
+    val sid = soundIds[id] ?: return false
+    if (!loadedIds.contains(sid)) return false
+    val vol = volume.toFloat().coerceIn(0f, 1f)
+    val spd = rate.toFloat().coerceIn(0.5f, 2.0f)
+    try {
+      pool.play(sid, vol, vol, 1, 0, spd) != 0
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  @ReactMethod
+  fun release() {
+    val poolToRelease: SoundPool?
+    synchronized(poolLock) {
+      soundIds.clear()
+      loadedIds.clear()
+      keyBySoundId.clear()
+      poolToRelease = soundPool
+      soundPool = null
+    }
+    try {
+      poolToRelease?.release()
+    } catch (_: Exception) {
+    }
+  }
+
+  override fun invalidate() {
+    release()
+    super.invalidate()
+  }
+}
+
 class CourseWidgetModule(private val context: ReactApplicationContext) : ReactContextBaseJavaModule(context) {
+  init {
+    CourseTimeEventBridge.attach(context)
+  }
+
   override fun getName() = "CourseWidget"
 
   private fun readSystemProp(key: String): String {
@@ -108,8 +281,24 @@ class CourseWidgetModule(private val context: ReactApplicationContext) : ReactCo
         throw IllegalStateException("Could not save widget data")
       }
       CourseWidgetEngine.refresh(context)
+      LiveClassNotificationEngine.refresh(context)
       promise.resolve(null)
     } catch (error: Exception) { promise.reject("WIDGET_SYNC", error) }
+  }
+
+  @ReactMethod
+  fun syncLiveNotification(payload: String, promise: Promise) {
+    try {
+      val incoming = JSONObject(payload)
+      val prefs = context.getSharedPreferences(CourseWidgetEngine.PREFS, Context.MODE_PRIVATE)
+      if (!prefs.edit().putString("live_notification", incoming.toString()).commit()) {
+        throw IllegalStateException("Could not save live notification data")
+      }
+      LiveClassNotificationEngine.refresh(context)
+      promise.resolve(null)
+    } catch (error: Exception) {
+      promise.reject("LIVE_NOTIFICATION_SYNC", error)
+    }
   }
 
   @ReactMethod
@@ -154,7 +343,18 @@ class RectangleCourseWidget : CourseWidgetProvider()
 class LargeCourseWidget : CourseWidgetProvider()
 
 class CourseWidgetRefreshReceiver : BroadcastReceiver() {
-  override fun onReceive(context: Context, intent: Intent) { CourseWidgetEngine.refresh(context) }
+  override fun onReceive(context: Context, intent: Intent) {
+    val action = intent.action.orEmpty()
+    when (action) {
+      "${context.packageName}.LIVE_CLASS_REFRESH" -> LiveClassNotificationEngine.refresh(context)
+      "${context.packageName}.COURSE_WIDGET_REFRESH" -> CourseWidgetEngine.refresh(context)
+      else -> {
+        CourseWidgetEngine.refresh(context)
+        LiveClassNotificationEngine.refresh(context)
+        CourseTimeEventBridge.emitSystemTimeChanged(action)
+      }
+    }
+  }
 }
 
 /** No JS process is required: recompute the full recurrence in the current timezone. */
@@ -166,7 +366,7 @@ object CourseWidgetEngine {
   private const val WIDE_MIN_ROW_HEIGHT = 48
   private const val COMPACT_BASE_ROW_HEIGHT = 47
   private const val COMPACT_MIN_ROW_HEIGHT = 46
-  private data class Lesson(
+  internal data class Lesson(
     val courseId: String,
     val week: Int,
     val weekday: Int,
@@ -307,6 +507,17 @@ object CourseWidgetEngine {
   private fun lessons(schedule: JSONObject?, now: Long): List<Lesson> =
     expandLessons(schedule, now, null).sortedWith(compareBy<Lesson> { it.start }.thenBy { it.name })
 
+  internal fun expandLessonsPublic(schedule: JSONObject?, now: Long): List<Lesson> =
+    expandLessons(schedule, now, null).sortedWith(
+      compareBy<Lesson> { it.start }.thenBy { it.end }.thenBy { it.name },
+    )
+
+  internal fun readSchedule(context: Context): JSONObject? =
+    readPayload(context).optJSONObject("schedule")
+
+  internal fun courseClickIntentPublic(context: Context, lesson: Lesson, requestCode: Int): PendingIntent =
+    courseClickIntent(context, lesson, requestCode)
+
   private fun weekLessons(schedule: JSONObject?, now: Long): List<Lesson> {
     val week = activeWeek(schedule, now) ?: return emptyList()
     return expandLessons(schedule, null, week).sortedWith(
@@ -378,6 +589,50 @@ object CourseWidgetEngine {
     return if (id != 0) id else fallback
   }
 
+  private fun styledDrawable(context: Context, primaryName: String, legacyName: String, fallback: Int): Int {
+    val primaryId = context.resources.getIdentifier(primaryName, "drawable", context.packageName)
+    if (primaryId != 0) return primaryId
+    val legacyId = context.resources.getIdentifier(legacyName, "drawable", context.packageName)
+    return if (legacyId != 0) legacyId else fallback
+  }
+
+  private fun configureBarStyle(row: RemoteViews, surfaceStyle: String, compact: Boolean) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+    when (surfaceStyle) {
+      "prism" -> row.setViewLayoutWidth(R.id.widget_course_bar, if (compact) 2.5f else 3f, TypedValue.COMPLEX_UNIT_DIP)
+      "glass" -> {
+        row.setViewLayoutWidth(R.id.widget_course_bar, if (compact) 5f else 6f, TypedValue.COMPLEX_UNIT_DIP)
+        row.setViewLayoutHeight(R.id.widget_course_bar, if (compact) 14f else 16f, TypedValue.COMPLEX_UNIT_DIP)
+      }
+      "frosted" -> row.setViewLayoutWidth(R.id.widget_course_bar, if (compact) 4.5f else 5f, TypedValue.COMPLEX_UNIT_DIP)
+    }
+  }
+
+  private fun configureProgress(
+    row: RemoteViews,
+    ongoing: Boolean,
+    start: Long,
+    end: Long,
+    now: Long,
+    accentColor: Int,
+    solidRow: Boolean,
+  ) {
+    if (ongoing && end > start && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val pct = (((now - start) * 100L) / (end - start)).toInt().coerceIn(0, 100)
+      val tint = if (solidRow) Color.WHITE else accentColor
+      row.setViewVisibility(R.id.widget_course_progress, View.VISIBLE)
+      row.setProgressBar(R.id.widget_course_progress, 100, pct, false)
+      row.setColorStateList(R.id.widget_course_progress, "setProgressTintList", ColorStateList.valueOf(tint))
+      row.setColorStateList(
+        R.id.widget_course_progress,
+        "setProgressBackgroundTintList",
+        ColorStateList.valueOf(withAlpha(tint, 0x40)),
+      )
+    } else {
+      row.setViewVisibility(R.id.widget_course_progress, View.GONE)
+    }
+  }
+
   private fun courseColor(colorPalette: JSONObject?, name: String): Int {
     val hex = colorPalette?.optString(name)?.takeIf { Regex("#[0-9a-fA-F]{6}").matches(it) } ?: "#38BDF8"
     return try { Color.parseColor(hex) } catch (_: Exception) { Color.parseColor("#38BDF8") }
@@ -422,6 +677,7 @@ object CourseWidgetEngine {
     themeColors: JSONObject,
     style: String,
     dark: Boolean,
+    brand: Int,
   ): Bitmap {
     val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
     val w = 360
@@ -482,6 +738,24 @@ object CourseWidgetEngine {
         setBounds(0, 0, w, h)
       }.draw(canvas)
     }
+    if (style != "flat") {
+      val glowAlpha = when (style) {
+        "glass" -> if (dark) 0x33 else 0x40
+        "prism" -> if (dark) 0x29 else 0x33
+        else -> if (dark) 0x1A else 0x1F
+      }
+      val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(
+          w * 0.92f,
+          h * 0.04f,
+          w * 0.55f,
+          withAlpha(brand, glowAlpha),
+          Color.TRANSPARENT,
+          Shader.TileMode.CLAMP,
+        )
+      }
+      canvas.drawRoundRect(RectF(0f, 0f, w.toFloat(), h.toFloat()), radiusPx, radiusPx, glowPaint)
+    }
     return bmp
   }
 
@@ -531,7 +805,7 @@ object CourseWidgetEngine {
     if (useDynamicTheme && themeColors != null) {
       view.setInt(android.R.id.background, "setBackgroundResource", android.R.color.transparent)
       view.setViewVisibility(R.id.widget_dynamic_bg, View.VISIBLE)
-      view.setImageViewBitmap(R.id.widget_dynamic_bg, buildThemeBgBitmap(context, themeColors, surfaceStyle, dark))
+      view.setImageViewBitmap(R.id.widget_dynamic_bg, buildThemeBgBitmap(context, themeColors, surfaceStyle, dark, brand))
     } else {
       view.setViewVisibility(R.id.widget_dynamic_bg, View.GONE)
       view.setInt(android.R.id.background, "setBackgroundResource", background)
@@ -600,32 +874,54 @@ object CourseWidgetEngine {
         val ongoing = primary.start <= now && primary.end > now
         val isTodayRow = sameDay(primary.start, now)
         val isNextHighlight = ongoing || isTodayRow
-        val itemDrawable = drawableResource(
+        val state = if (isNextHighlight) "active" else "normal"
+        val solidRow = surfaceStyle == "flat" && isNextHighlight
+        val itemDrawable = styledDrawable(
           context,
+          "course_widget_item_${colorKey}_${surfaceStyle}_${state}_$mode",
           "course_widget_item_${colorKey}_${if (isNextHighlight) "active_" else ""}$mode",
           if (dark) R.drawable.course_widget_item_sky_dark else R.drawable.course_widget_item_sky_light,
         )
-        val barDrawable = drawableResource(context, "course_widget_bar_$colorKey", R.drawable.course_widget_bar_sky)
+        val barDrawable = if (solidRow) {
+          R.drawable.course_widget_bar_onsolid
+        } else {
+          styledDrawable(
+            context,
+            "course_widget_bar_${colorKey}_$surfaceStyle",
+            "course_widget_bar_$colorKey",
+            R.drawable.course_widget_bar_sky,
+          )
+        }
+        val rowInk = if (solidRow) Color.WHITE else ink
+        val rowMuted = if (solidRow) Color.parseColor("#F2FFFFFF") else muted
+        val rowDot = if (solidRow) Color.parseColor("#F2FFFFFF") else accentColor
         val dayTag = weekdayShort(weekday)
         val joinedNames = dayLessons.joinToString(" / ") { it.name }
         val firstStart = dayLessons.first().time.substringBefore("–")
         val lastEnd = (dayLessons.maxByOrNull { it.end } ?: dayLessons.last()).time.substringAfter("–")
+        val remain = if (ongoing) ((primary.end - now + 59_999L) / 60_000L).coerceAtLeast(1L) else 0L
         val clickIntent = courseClickIntent(context, primary, rowRequestBase + index)
 
         if (compact) {
           val row = RemoteViews(context.packageName, R.layout.course_widget_row_compact)
           row.setInt(R.id.widget_course_row, "setBackgroundResource", itemDrawable)
           row.setInt(R.id.widget_course_bar, "setBackgroundResource", barDrawable)
+          configureBarStyle(row, surfaceStyle, true)
           row.setTextViewText(R.id.widget_course_name, "$dayTag · $joinedNames")
           val roomLabel = primary.room.ifBlank { "教室待定" }
           val compactSub = when {
+            ongoing && dayLessons.size == 1 -> "还剩${remain}分 · $roomLabel"
             ongoing -> "上课中 · $roomLabel"
             dayLessons.size == 1 -> "$firstStart · $roomLabel"
             else -> "$firstStart · 共${dayLessons.size}节"
           }
           row.setTextViewText(R.id.widget_course_time, compactSub)
-          row.setTextColor(R.id.widget_course_name, ink)
-          row.setTextColor(R.id.widget_course_time, if (ongoing || isTodayRow) readableAccent else muted)
+          row.setTextColor(R.id.widget_course_name, rowInk)
+          row.setTextColor(
+            R.id.widget_course_time,
+            if (solidRow) Color.WHITE else if (ongoing || isTodayRow) readableAccent else muted,
+          )
+          configureProgress(row, ongoing, primary.start, primary.end, now, accentColor, solidRow)
           row.setOnClickPendingIntent(R.id.widget_course_row, clickIntent)
           if (stretch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             row.setViewLayoutHeight(R.id.widget_course_row, rowCardHeight, TypedValue.COMPLEX_UNIT_DIP)
@@ -637,6 +933,7 @@ object CourseWidgetEngine {
           val row = RemoteViews(context.packageName, R.layout.course_widget_row)
           row.setInt(R.id.widget_course_row, "setBackgroundResource", itemDrawable)
           row.setInt(R.id.widget_course_bar, "setBackgroundResource", barDrawable)
+          configureBarStyle(row, surfaceStyle, false)
           row.setTextViewText(
             R.id.widget_course_name,
             if (dayLessons.size == 1) primary.name else "$dayTag · $joinedNames",
@@ -649,12 +946,13 @@ object CourseWidgetEngine {
             R.id.widget_course_room,
             if (dayLessons.size == 1) primary.room.ifBlank { "教室待定" } else primary.room.ifBlank { "共 ${dayLessons.size} 门课" },
           )
-          row.setTextColor(R.id.widget_course_name, ink)
-          row.setTextColor(R.id.widget_course_time, muted)
-          row.setTextColor(R.id.widget_course_room, muted)
-          row.setTextColor(R.id.widget_course_dot, accentColor)
+          row.setTextColor(R.id.widget_course_name, rowInk)
+          row.setTextColor(R.id.widget_course_time, rowMuted)
+          row.setTextColor(R.id.widget_course_room, rowMuted)
+          row.setTextColor(R.id.widget_course_dot, rowDot)
 
           val badgeText = when {
+            ongoing && dayLessons.size == 1 -> "还剩${remain}分"
             ongoing -> "上课中"
             isTodayRow && dayLessons.size > 1 -> "今天 · ${dayLessons.size}节"
             isTodayRow -> "今天"
@@ -662,18 +960,29 @@ object CourseWidgetEngine {
             else -> dayTag
           }
           row.setTextViewText(R.id.widget_course_badge, badgeText)
-          if (ongoing) {
-            row.setInt(R.id.widget_course_badge, "setBackgroundResource", barDrawable)
+          if (solidRow) {
+            row.setInt(R.id.widget_course_badge, "setBackgroundResource", R.drawable.course_widget_badge_onsolid)
+            row.setTextColor(R.id.widget_course_badge, Color.WHITE)
+          } else if (ongoing) {
+            val solidBadge = styledDrawable(
+              context,
+              "course_widget_badge_${colorKey}_solid",
+              "course_widget_bar_$colorKey",
+              R.drawable.course_widget_bar_sky,
+            )
+            row.setInt(R.id.widget_course_badge, "setBackgroundResource", solidBadge)
             row.setTextColor(R.id.widget_course_badge, Color.WHITE)
           } else {
-            val badgeDrawable = drawableResource(
+            val badgeDrawable = styledDrawable(
               context,
+              "course_widget_badge_${colorKey}_${surfaceStyle}_$mode",
               "course_widget_badge_${colorKey}_$mode",
               if (dark) R.drawable.course_widget_badge_sky_dark else R.drawable.course_widget_badge_sky_light,
             )
             row.setInt(R.id.widget_course_badge, "setBackgroundResource", badgeDrawable)
             row.setTextColor(R.id.widget_course_badge, readableAccent)
           }
+          configureProgress(row, ongoing, primary.start, primary.end, now, accentColor, solidRow)
           row.setOnClickPendingIntent(R.id.widget_course_row, clickIntent)
 
           if (stretch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -691,33 +1000,54 @@ object CourseWidgetEngine {
         val colorKey = safeColorKey(lesson.color)
         val accentColor = courseColor(colorPalette, colorKey)
         val readableAccent = badgeTextColor(colorKey, dark, accentColor)
-        val ongoing = lesson.start <= now
+        val ongoing = lesson.start <= now && lesson.end > now
         val isNextHighlight = index == 0 && (ongoing || sameDay(lesson.start, now))
-        val itemDrawable = drawableResource(
+        val state = if (isNextHighlight) "active" else "normal"
+        val solidRow = surfaceStyle == "flat" && isNextHighlight
+        val itemDrawable = styledDrawable(
           context,
+          "course_widget_item_${colorKey}_${surfaceStyle}_${state}_$mode",
           "course_widget_item_${colorKey}_${if (isNextHighlight) "active_" else ""}$mode",
           if (dark) R.drawable.course_widget_item_sky_dark else R.drawable.course_widget_item_sky_light,
         )
-        val barDrawable = drawableResource(context, "course_widget_bar_$colorKey", R.drawable.course_widget_bar_sky)
+        val barDrawable = if (solidRow) {
+          R.drawable.course_widget_bar_onsolid
+        } else {
+          styledDrawable(
+            context,
+            "course_widget_bar_${colorKey}_$surfaceStyle",
+            "course_widget_bar_$colorKey",
+            R.drawable.course_widget_bar_sky,
+          )
+        }
+        val rowInk = if (solidRow) Color.WHITE else ink
+        val rowMuted = if (solidRow) Color.parseColor("#F2FFFFFF") else muted
+        val rowDot = if (solidRow) Color.parseColor("#F2FFFFFF") else accentColor
+        val remain = if (ongoing) ((lesson.end - now + 59_999L) / 60_000L).coerceAtLeast(1L) else 0L
         val clickIntent = courseClickIntent(context, lesson, rowRequestBase + index)
 
         if (compact) {
           val row = RemoteViews(context.packageName, R.layout.course_widget_row_compact)
           row.setInt(R.id.widget_course_row, "setBackgroundResource", itemDrawable)
           row.setInt(R.id.widget_course_bar, "setBackgroundResource", barDrawable)
+          configureBarStyle(row, surfaceStyle, true)
           row.setTextViewText(R.id.widget_course_name, lesson.name)
           val startClock = lesson.time.substringBefore("–")
           val roomLabel = lesson.room.ifBlank { "教室待定" }
           val compactSub = if (ongoing) {
-            "上课中 · $roomLabel"
+            "还剩${remain}分 · $roomLabel"
           } else if (sameDay(lesson.start, now)) {
             "$startClock · $roomLabel"
           } else {
             "${dayLabel(lesson.start, now)} $startClock"
           }
           row.setTextViewText(R.id.widget_course_time, compactSub)
-          row.setTextColor(R.id.widget_course_name, ink)
-          row.setTextColor(R.id.widget_course_time, if (ongoing) readableAccent else muted)
+          row.setTextColor(R.id.widget_course_name, rowInk)
+          row.setTextColor(
+            R.id.widget_course_time,
+            if (solidRow) Color.WHITE else if (ongoing) readableAccent else muted,
+          )
+          configureProgress(row, ongoing, lesson.start, lesson.end, now, accentColor, solidRow)
           row.setOnClickPendingIntent(R.id.widget_course_row, clickIntent)
           if (stretch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             row.setViewLayoutHeight(R.id.widget_course_row, rowCardHeight, TypedValue.COMPLEX_UNIT_DIP)
@@ -729,32 +1059,44 @@ object CourseWidgetEngine {
           val row = RemoteViews(context.packageName, R.layout.course_widget_row)
           row.setInt(R.id.widget_course_row, "setBackgroundResource", itemDrawable)
           row.setInt(R.id.widget_course_bar, "setBackgroundResource", barDrawable)
+          configureBarStyle(row, surfaceStyle, false)
           row.setTextViewText(R.id.widget_course_name, lesson.name)
           row.setTextViewText(R.id.widget_course_time, lesson.time)
           row.setTextViewText(R.id.widget_course_room, lesson.room.ifBlank { "教室待定" })
-          row.setTextColor(R.id.widget_course_name, ink)
-          row.setTextColor(R.id.widget_course_time, muted)
-          row.setTextColor(R.id.widget_course_room, muted)
-          row.setTextColor(R.id.widget_course_dot, accentColor)
+          row.setTextColor(R.id.widget_course_name, rowInk)
+          row.setTextColor(R.id.widget_course_time, rowMuted)
+          row.setTextColor(R.id.widget_course_room, rowMuted)
+          row.setTextColor(R.id.widget_course_dot, rowDot)
 
           val badgeText = when {
-            ongoing -> "上课中"
+            ongoing -> "还剩${remain}分"
             index == 0 && sameDay(lesson.start, now) -> "下节课"
             else -> dayLabel(lesson.start, now)
           }
           row.setTextViewText(R.id.widget_course_badge, badgeText)
-          if (ongoing) {
-            row.setInt(R.id.widget_course_badge, "setBackgroundResource", barDrawable)
+          if (solidRow) {
+            row.setInt(R.id.widget_course_badge, "setBackgroundResource", R.drawable.course_widget_badge_onsolid)
+            row.setTextColor(R.id.widget_course_badge, Color.WHITE)
+          } else if (ongoing) {
+            val solidBadge = styledDrawable(
+              context,
+              "course_widget_badge_${colorKey}_solid",
+              "course_widget_bar_$colorKey",
+              R.drawable.course_widget_bar_sky,
+            )
+            row.setInt(R.id.widget_course_badge, "setBackgroundResource", solidBadge)
             row.setTextColor(R.id.widget_course_badge, Color.WHITE)
           } else {
-            val badgeDrawable = drawableResource(
+            val badgeDrawable = styledDrawable(
               context,
+              "course_widget_badge_${colorKey}_${surfaceStyle}_$mode",
               "course_widget_badge_${colorKey}_$mode",
               if (dark) R.drawable.course_widget_badge_sky_dark else R.drawable.course_widget_badge_sky_light,
             )
             row.setInt(R.id.widget_course_badge, "setBackgroundResource", badgeDrawable)
             row.setTextColor(R.id.widget_course_badge, readableAccent)
           }
+          configureProgress(row, ongoing, lesson.start, lesson.end, now, accentColor, solidRow)
           row.setOnClickPendingIntent(R.id.widget_course_row, clickIntent)
 
           if (stretch && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -863,9 +1205,189 @@ object CourseWidgetEngine {
       set(Calendar.SECOND, 5)
       set(Calendar.MILLISECOND, 0)
     }.timeInMillis
+    val ongoingNow = upcoming.any { it.start <= now && it.end > now }
     val nextCourse = upcoming.flatMap { listOf(it.start, it.end) }.filter { it > now }.minOrNull()
-    val next = listOfNotNull(nextCourse, nextMidnight).minOrNull()
-    if (next != null) alarm.setAndAllowWhileIdle(AlarmManager.RTC, maxOf(now + 1000, next), alarmIntent)
-    else alarm.cancel(alarmIntent)
+    val periodicOngoing = if (ongoingNow) now + 5 * 60_000L else null
+    val next = listOfNotNull(nextCourse, nextMidnight, periodicOngoing).minOrNull()
+    if (next != null) {
+      val triggerAt = maxOf(now + 1000, next)
+      val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarm.canScheduleExactAlarms()
+      if (canExact) {
+        try {
+          alarm.setExactAndAllowWhileIdle(AlarmManager.RTC, triggerAt, alarmIntent)
+        } catch (_: SecurityException) {
+          alarm.setAndAllowWhileIdle(AlarmManager.RTC, triggerAt, alarmIntent)
+        }
+      } else {
+        alarm.setAndAllowWhileIdle(AlarmManager.RTC, triggerAt, alarmIntent)
+      }
+    } else alarm.cancel(alarmIntent)
+  }
+}
+
+/** Native live-class notification scheduler: keeps status-bar countdown & progress synced to system clock even in background. */
+object LiveClassNotificationEngine {
+  const val CHANNEL_ID = "course-live-status"
+  const val NOTIFICATION_TAG = "dark-study-live-class"
+  const val NOTIFICATION_ID = 0
+  private const val ALARM_REQUEST_CODE = 7403
+  private const val CONTENT_REQUEST_CODE = 7404
+  private const val PROGRESS_ALARM_REQUEST_CODE = 7405
+  private const val PROGRESS_REFRESH_INTERVAL_MS = 4 * 60_000L
+
+  private fun ensureChannel(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    val channel = NotificationChannel(
+      CHANNEL_ID,
+      "上课实况进度",
+      NotificationManager.IMPORTANCE_LOW,
+    ).apply {
+      description = "上课前与上课中在通知栏低打扰常驻显示课程进度"
+      setSound(null, null)
+      enableVibration(false)
+      setShowBadge(false)
+    }
+    manager.createNotificationChannel(channel)
+  }
+
+  private fun scheduleWakeAlarm(alarm: AlarmManager, triggerAt: Long, op: PendingIntent) {
+    val canExact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarm.canScheduleExactAlarms()
+    if (canExact) {
+      try {
+        alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, op)
+        return
+      } catch (_: SecurityException) {
+      }
+    }
+    alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, op)
+  }
+
+  private fun scheduleProgressAlarm(alarm: AlarmManager, triggerAt: Long, op: PendingIntent) {
+    // Non-wakeup AlarmManager.RTC avoids waking the CPU during screen-off / Doze.
+    alarm.set(AlarmManager.RTC, triggerAt, op)
+  }
+
+  @Synchronized
+  fun refresh(context: Context) {
+    val prefs = context.getSharedPreferences(CourseWidgetEngine.PREFS, Context.MODE_PRIVATE)
+    val raw = prefs.getString("live_notification", null) ?: return
+    val data = try { JSONObject(raw) } catch (_: Exception) { return }
+    val enabled = data.optBoolean("enabled", false)
+    val preMinutes = data.optInt("preMinutes", 15).coerceIn(1, 120)
+    val schedule = data.optJSONObject("schedule") ?: CourseWidgetEngine.readSchedule(context)
+
+    val alarm = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val alarmIntent = PendingIntent.getBroadcast(
+      context,
+      ALARM_REQUEST_CODE,
+      Intent(context, CourseWidgetRefreshReceiver::class.java).setAction("${context.packageName}.LIVE_CLASS_REFRESH"),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val progressAlarmIntent = PendingIntent.getBroadcast(
+      context,
+      PROGRESS_ALARM_REQUEST_CODE,
+      Intent(context, CourseWidgetRefreshReceiver::class.java).setAction("${context.packageName}.LIVE_CLASS_REFRESH"),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val nm = NotificationManagerCompat.from(context)
+
+    if (!enabled || schedule == null || !nm.areNotificationsEnabled()) {
+      nm.cancel(NOTIFICATION_TAG, NOTIFICATION_ID)
+      alarm.cancel(alarmIntent)
+      alarm.cancel(progressAlarmIntent)
+      return
+    }
+
+    val now = System.currentTimeMillis()
+    val leadMs = preMinutes * 60_000L
+    val all = CourseWidgetEngine.expandLessonsPublic(schedule, now)
+    val ongoing = all.firstOrNull { it.start <= now && now < it.end }
+    val upcoming = if (ongoing == null) all.firstOrNull { it.start > now && it.start - now <= leadMs } else null
+
+    if (ongoing != null) {
+      ensureChannel(context)
+      val duration = (ongoing.end - ongoing.start).coerceAtLeast(1L)
+      val pct = (((now - ongoing.start) * 100.0) / duration.toDouble()).roundToInt().coerceIn(0, 100)
+      val remainingMin = ceil((ongoing.end - now) / 60_000.0).toInt().coerceAtLeast(1)
+      val room = ongoing.room.trim()
+      val title = "正在上课 · ${ongoing.name}"
+      val body = "${if (room.isNotEmpty()) "$room · " else ""}距下课 ${remainingMin} 分钟（进度 ${pct}%）"
+
+      val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        .setSmallIcon(context.applicationInfo.icon)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setSubText(ongoing.time)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
+        .setAutoCancel(false)
+        .setCategory(NotificationCompat.CATEGORY_STATUS)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setProgress(100, pct, false)
+        .setWhen(ongoing.end)
+        .setShowWhen(true)
+        .setUsesChronometer(true)
+        .setContentIntent(CourseWidgetEngine.courseClickIntentPublic(context, ongoing, CONTENT_REQUEST_CODE))
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        builder.setChronometerCountDown(true)
+      }
+      try {
+        nm.notify(NOTIFICATION_TAG, NOTIFICATION_ID, builder.build())
+      } catch (_: SecurityException) {
+      }
+      // Reserve exact RTC_WAKEUP strictly for class end removal / transition;
+      // periodic progress bar updates use non-wakeup AlarmManager.RTC every 4 minutes.
+      scheduleWakeAlarm(alarm, maxOf(now + 1000L, ongoing.end), alarmIntent)
+      val nextProgressAt = now + PROGRESS_REFRESH_INTERVAL_MS
+      if (nextProgressAt < ongoing.end - 30_000L) {
+        scheduleProgressAlarm(alarm, nextProgressAt, progressAlarmIntent)
+      } else {
+        alarm.cancel(progressAlarmIntent)
+      }
+    } else if (upcoming != null) {
+      ensureChannel(context)
+      val room = upcoming.room.trim()
+      val title = "即将上课 · ${upcoming.name}"
+      val body = "${upcoming.time}${if (room.isNotEmpty()) " · $room" else ""}"
+
+      val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        .setSmallIcon(context.applicationInfo.icon)
+        .setContentTitle(title)
+        .setContentText(body)
+        .setSubText(upcoming.time)
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setSilent(true)
+        .setAutoCancel(false)
+        .setCategory(NotificationCompat.CATEGORY_STATUS)
+        .setPriority(NotificationCompat.PRIORITY_LOW)
+        .setWhen(upcoming.start)
+        .setShowWhen(true)
+        .setUsesChronometer(true)
+        .setContentIntent(CourseWidgetEngine.courseClickIntentPublic(context, upcoming, CONTENT_REQUEST_CODE))
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        builder.setChronometerCountDown(true)
+      }
+      try {
+        nm.notify(NOTIFICATION_TAG, NOTIFICATION_ID, builder.build())
+      } catch (_: SecurityException) {
+      }
+      // Rely on native ChronometerCountDown during pre-class countdown;
+      // schedule only ONE exact RTC_WAKEUP alarm at class start.
+      alarm.cancel(progressAlarmIntent)
+      scheduleWakeAlarm(alarm, maxOf(now + 1000L, upcoming.start), alarmIntent)
+    } else {
+      nm.cancel(NOTIFICATION_TAG, NOTIFICATION_ID)
+      alarm.cancel(progressAlarmIntent)
+      val nextLesson = all.firstOrNull { it.start > now }
+      val wakeAt = nextLesson?.let { maxOf(now + 1000L, it.start - leadMs) }
+      if (wakeAt != null) {
+        scheduleWakeAlarm(alarm, wakeAt, alarmIntent)
+      } else {
+        alarm.cancel(alarmIntent)
+      }
+    }
   }
 }

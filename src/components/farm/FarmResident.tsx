@@ -5,16 +5,21 @@ import Animated, { cancelAnimation, Easing, useAnimatedReaction, useAnimatedStyl
 import type { FarmEmotionPose } from '@/utils/farmEmotion';
 import { RESIDENTS, type ResidentId } from '@/utils/farmLife';
 import { remainingResidentMotion, type ResidentModel } from '@/utils/farmResidentAI';
+import type { SleepDeprivationSeverity } from '@/utils/farmVisitors';
 import { FarmPersonSprite } from './FarmPersonSprite';
+import { FARM_ACTOR_HEIGHT, FARM_ACTOR_WIDTH } from './farmWorldSpriteGeometry';
+import type { FarmResidentPosition } from './FarmSpeechLayer';
 
 /** Display only: the central controller owns decisions, position and conversations. */
 export const FarmResident = memo(function FarmResident({
   resident,
+  positionValues,
   scale,
   active,
   reducedMotion,
   followed = false,
   sleepDeprived = false,
+  sleepDeprivedSeverity,
   soloBadge,
   weatherBadge,
   weatherBadgeKind,
@@ -23,11 +28,13 @@ export const FarmResident = memo(function FarmResident({
   onTalk
 }: {
   resident: ResidentModel;
+  positionValues: FarmResidentPosition;
   scale: number;
   active: boolean;
   reducedMotion: boolean;
   followed?: boolean;
   sleepDeprived?: boolean;
+  sleepDeprivedSeverity?: SleepDeprivationSeverity;
   soloBadge?: string;
   weatherBadge?: string;
   weatherBadgeKind?: 'rain' | 'rainbow';
@@ -41,25 +48,23 @@ export const FarmResident = memo(function FarmResident({
   const who = resident.id,
     meta = RESIDENTS[who],
     motion = resident.motion;
-  const x = useSharedValue(resident.logicalPosition.x),
-    y = useSharedValue(resident.logicalPosition.y);
+  const { x, y } = positionValues;
   const face = useSharedValue<number>(resident.face);
   // Delay walk-cycle sprite animation while yielding/pausing before motion.startedAt to prevent air-walking.
   const [walkReady, setWalkReady] = useState(() => Boolean(motion) && (motion?.startedAt ?? 0) <= Date.now());
 
+  const stationaryX = !motion || reducedMotion || !active ? resident.logicalPosition.x : undefined;
+  const stationaryY = !motion || reducedMotion || !active ? resident.logicalPosition.y : undefined;
   useEffect(() => {
     cancelAnimation(x);
     cancelAnimation(y);
-    if (!active) {
+    if (stationaryX !== undefined && stationaryY !== undefined) {
+      x.set(stationaryX);
+      y.set(stationaryY);
       setWalkReady(false);
       return;
     }
-    if (!motion || reducedMotion) {
-      x.set(resident.logicalPosition.x);
-      y.set(resident.logicalPosition.y);
-      setWalkReady(false);
-      return;
-    }
+    if (!motion) return;
     const nowMs = Date.now();
     const delayMs = Math.max(0, motion.startedAt - nowMs);
     let delayTimer: ReturnType<typeof setTimeout> | null = null;
@@ -88,9 +93,7 @@ export const FarmResident = memo(function FarmResident({
       cancelAnimation(x);
       cancelAnimation(y);
     };
-    // Logical snapshots are for the game; an unchanged motion must not restart every tick.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [motion, active, reducedMotion, x, y]);
+  }, [motion, stationaryX, stationaryY, x, y]);
 
   useEffect(() => {
     face.set(resident.face);
@@ -106,9 +109,9 @@ export const FarmResident = memo(function FarmResident({
   const position = useAnimatedStyle(() => ({
     zIndex: Math.round(y.get()),
     transform: [{
-      translateX: (x.get() - 11) * scale
+      translateX: (x.get() - FARM_ACTOR_WIDTH / 2) * scale
     }, {
-      translateY: (y.get() - 27.5) * scale
+      translateY: (y.get() - FARM_ACTOR_HEIGHT) * scale
     }]
   }));
 
@@ -120,13 +123,15 @@ export const FarmResident = memo(function FarmResident({
 
   const talking = resident.state === 'talking';
   const walking = Boolean(motion) && walkReady && active && !reducedMotion;
+  const effectiveSleepSeverity: SleepDeprivationSeverity = sleepDeprivedSeverity ?? (sleepDeprived ? 'mild' : 'none');
+  const isSleepDeprived = effectiveSleepSeverity !== 'none';
   const taskLabel = resident.task ? resident.task.action.type === 'fetch_water' ? '打水' : resident.task.action.type === 'water_crops' ? '浇水' : resident.task.action.type === 'talk_to' ? '找人' : resident.task.action.type === 'go_home' ? '回家' : resident.task.action.type === 'rest' ? '休息' : '散心' : '';
   const resolvedPose: FarmEmotionPose =
     walking || talking
       ? 'neutral'
       : soloBadge === '深夜emo'
         ? 'sad'
-        : sleepDeprived && emotionPose === 'neutral'
+        : isSleepDeprived && emotionPose === 'neutral'
           ? 'sleepy'
           : emotionPose;
 
@@ -136,15 +141,15 @@ export const FarmResident = memo(function FarmResident({
         position: 'absolute',
         left: 0,
         top: 0,
-        width: 22 * scale,
-        height: 28 * scale
+        width: FARM_ACTOR_WIDTH * scale,
+        height: FARM_ACTOR_HEIGHT * scale
       }, position]}
     >
       <View
         pointerEvents="none"
         style={{
           position: 'absolute',
-          top: Math.max(-8, 22 * scale * 0.24924 - 16),
+          bottom: FARM_ACTOR_HEIGHT * scale + 1,
           left: -50,
           right: -50,
           alignSelf: 'center',
@@ -157,20 +162,24 @@ export const FarmResident = memo(function FarmResident({
           style={{
             color: soloBadge
               ? '#E8E3FA'
-              : sleepDeprived
-                ? '#694957'
-                : weatherBadge
-                  ? (weatherBadgeKind === 'rainbow' ? '#9C6219' : '#2D5878')
-                  : talking
-                    ? '#755538'
-                    : '#5B5138',
+              : effectiveSleepSeverity === 'severe'
+                ? '#602B43'
+                : isSleepDeprived
+                  ? '#694957'
+                  : weatherBadge
+                    ? (weatherBadgeKind === 'rainbow' ? '#9C6219' : '#2D5878')
+                    : talking
+                      ? '#755538'
+                      : '#5B5138',
             backgroundColor: soloBadge
               ? 'rgba(54,48,88,0.88)'
-              : sleepDeprived
-                ? 'rgba(243,231,240,0.92)'
-                : weatherBadge
-                  ? (weatherBadgeKind === 'rainbow' ? 'rgba(253,240,209,0.94)' : 'rgba(226,240,252,0.9)')
-                  : 'rgba(255,247,222,0.88)',
+              : effectiveSleepSeverity === 'severe'
+                ? 'rgba(248,214,226,0.95)'
+                : isSleepDeprived
+                  ? 'rgba(243,231,240,0.92)'
+                  : weatherBadge
+                    ? (weatherBadgeKind === 'rainbow' ? 'rgba(253,240,209,0.94)' : 'rgba(226,240,252,0.9)')
+                    : 'rgba(255,247,222,0.88)',
             paddingHorizontal: 6,
             paddingVertical: 1,
             overflow: 'hidden',
@@ -182,15 +191,17 @@ export const FarmResident = memo(function FarmResident({
           {meta.name}
           {soloBadge
             ? ` · ${soloBadge}`
-            : sleepDeprived
-              ? ' · 睡眠不足'
-              : taskLabel
-                ? ` · ${taskLabel}`
-                : weatherBadge
-                  ? ` · ${weatherBadge}`
-                  : talking
-                    ? ' ···'
-                    : ''}
+            : effectiveSleepSeverity === 'severe'
+              ? ' · 严重缺觉'
+              : effectiveSleepSeverity === 'mild'
+                ? ' · 轻度困倦'
+                : taskLabel
+                  ? ` · ${taskLabel}`
+                  : weatherBadge
+                    ? ` · ${weatherBadge}`
+                    : talking
+                      ? ' ···'
+                      : ''}
         </FarmText>
       </View>
       {followed ? (
@@ -210,6 +221,7 @@ export const FarmResident = memo(function FarmResident({
         />
       ) : null}
       <Pressable
+        style={{ flex: 1 }}
         accessibilityRole="button"
         accessibilityLabel={`${meta.name}，点击我的聊天`}
         hitSlop={5}
@@ -223,7 +235,8 @@ export const FarmResident = memo(function FarmResident({
             who={who}
             activity={walking ? 'walk' : talking ? 'talk' : 'idle'}
             emotionPose={resolvedPose}
-            size={22 * scale}
+            size={FARM_ACTOR_WIDTH * scale}
+            world
             active={active && !reducedMotion}
             walkSpeed={motion?.speed ?? 22}
           />
@@ -235,7 +248,9 @@ export const FarmResident = memo(function FarmResident({
   const a = previous.resident, b = next.resident;
   return previous.scale === next.scale && previous.active === next.active &&
     previous.reducedMotion === next.reducedMotion && previous.followed === next.followed &&
-    previous.sleepDeprived === next.sleepDeprived && previous.soloBadge === next.soloBadge &&
+    previous.sleepDeprived === next.sleepDeprived &&
+    previous.sleepDeprivedSeverity === next.sleepDeprivedSeverity &&
+    previous.soloBadge === next.soloBadge &&
     previous.weatherBadge === next.weatherBadge && previous.weatherBadgeKind === next.weatherBadgeKind &&
     previous.emotionPose === next.emotionPose &&
     previous.emotionBadge === next.emotionBadge && previous.onTalk === next.onTalk &&

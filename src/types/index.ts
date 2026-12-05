@@ -110,6 +110,9 @@ export interface GradeYear {
   name: string;
 }
 
+/** 绩点来源模式：auto 按当前制式由分数自动换算，manual 使用手填绩点，none 显式不计绩点 */
+export type GradeGpaMode = "auto" | "manual" | "none";
+
 /** 成绩记录 */
 export interface GradeRecord {
   id: string;
@@ -122,6 +125,8 @@ export interface GradeRecord {
   score: string;
   /** 绩点（识别自成绩单，或由分数换算），无法换算时为 null */
   gpa: number | null;
+  /** 绩点模式（未设置时默认 "auto"，保持向后兼容） */
+  gpaMode?: GradeGpaMode;
   /** 所属学年 id */
   yearId: string;
   /** 所属学期 */
@@ -210,11 +215,16 @@ export type PetActionKind =
   | "dance"
   | "spin"
   | "eat"
+  | "drink"
   | "study"
   | "sleep"
   | "jump"
   | "wave"
-  | "cuddle";
+  | "cuddle"
+  | "heart"
+  | "pout"
+  | "play_tail"
+  | "stretch";
 
 /** 助手消息 */
 export interface ChatMessage {
@@ -252,7 +262,9 @@ export type ScheduleAction =
   /** 把另一份课表的课程合并进当前课表（时间/周数自动换算） */
   | { type: "merge_schedule"; sourceScheduleName: string }
   /** 新建课程作业、考试或复习待办（含考场/座位/开闭卷） */
-  | { type: "add_task"; task: CourseTaskDraft };
+  | { type: "add_task"; task: CourseTaskDraft }
+  /** 撤回最近 7 天记忆中的某次课表变更 */
+  | { type: "undo_schedule_change"; recordId?: string; label?: string };
 
 /** 助手可执行的完整操作：课表操作 + 大爹专属权限 */
 export type AssistantAction = ScheduleAction | WhaleAction;

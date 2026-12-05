@@ -221,12 +221,13 @@ export async function pickTextDocument(): Promise<PickedDocument | null> {
     );
   }
 
-  const webBlob = (asset as { file?: Blob }).file;
-  const bytes = new Uint8Array(
-    webBlob && typeof webBlob.arrayBuffer === "function"
-      ? await webBlob.arrayBuffer()
-      : await new File(asset.uri).arrayBuffer(),
-  );
+  const source = asset.file ?? new File(asset.uri);
+  const maxBytes = 20_000_000;
+  if ((asset.size ?? source.size ?? 0) > maxBytes) {
+    throw new Error("导入文件超过 20 MB，请拆分后再导入");
+  }
+  const bytes = new Uint8Array(await source.arrayBuffer());
+  if (bytes.byteLength > maxBytes) throw new Error("导入文件超过 20 MB");
   let text: string;
   if (format === "pdf") {
     text = parsePdfToText(bytes);

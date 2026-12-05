@@ -17,6 +17,7 @@ const load = require('./load-project-ts.cjs')({
   },
   'expo-router': {},
   'react-native-reanimated': {},
+  'react-native-worklets': {},
   '@/theme/PrismThemeProvider': {},
 });
 
@@ -26,7 +27,8 @@ const { generatePrismColorScheme, hexToHct, resolveEffectiveColorStyle } = load(
 const { resolveSurfaceColor, resolveTabAnimation } = load('src/theme/prismTokens.ts');
 const { BACKGROUND_PRESETS, resolveBackgroundLayers } = load('src/constants/backgrounds.ts');
 const { parseBackup } = load('src/utils/backup.ts');
-const { getTabEnterStyle } = load('src/hooks/useTabEnterMotion.ts');
+const { getTabLayerStyle } = load('src/hooks/useTabEnterMotion.ts');
+const { getPageTransitionStyle, pageSlideDistance, pageTransitionDuration } = load('src/theme/navigationMotion.ts');
 
 const tallSheets = [
   'CourseTaskSheet', 'CourseStudyModal', 'PeerCompareModal', 'ScheduleExportModal',
@@ -34,6 +36,7 @@ const tallSheets = [
 ].map((name) => ['components/' + name + '.tsx', 1, true]);
 const adaptiveSheets = [
   ['components/ColorPickerSheet.tsx', 1],
+  ['components/ImportRowEditor.tsx', 1],
   ['components/PasteImportModal.tsx', 1],
   ['components/PeriodPresetNameSheet.tsx', 1],
   ['components/WhaleVoiceSettings.tsx', 1],
@@ -47,7 +50,6 @@ const adaptiveSheets = [
   ['components/schedule/ScheduleEditSheet.tsx', 1],
   ['components/schedule/ScheduleQuickCourseModal.tsx', 1],
   ['components/schedule/ScheduleSwitcherModal.tsx', 1],
-  ['screens/ImportScreen.tsx', 1],
   ['screens/settings/AiPetSettings.tsx', 3],
   ['screens/settings/ScheduleSemesterSettings.tsx', 2],
 ].map(([file, count]) => [file, count, false]);
@@ -90,7 +92,8 @@ assert.match(sheet, /bodyFill:\s*\{\s*flex: 1/);
 assert.match(sheet, /topClearance = insets\.top \+ 12/);
 assert.match(sheet, /screenHeight - topClearance/);
 assert.match(sheet, /sheetViewport:\s*\{\s*flex: 1,\s*justifyContent: "flex-end"/);
-assert.match(sheet, /sheet:\s*\{\s*width: "100%",\s*flexShrink: 1/);
+assert.match(sheet, /sheet:\s*\{\s*position: "absolute",[\s\S]+?width: "100%",\s*flexShrink: 1/);
+assert.match(sheet, /<CollapseViewport height=\{height\} progress=\{progress\} dragY=\{dragY\}>/);
 assert.match(sheet, /behavior=\{Platform\.OS === "ios" \? "padding" : undefined\}/);
 assert.match(sheet, /<Modal[\s\S]+?<GestureHandlerRootView[\s\S]+?<GlassTargetProvider>\s*\{sheet\}[\s\S]*?<\/GlassTargetProvider>/);
 assert.match(sheet, /UNIFIED_SHEET_HEIGHT_RATIO = 0\.88/);
@@ -232,11 +235,22 @@ assert.match(preview, /resolveBackgroundLayers\(\{\s*mode: backgroundMode, tint:
 assert.doesNotMatch(preview, /NativeLiquidGlassTargetView|<BlurTargetView|<Svg\b/);
 
 const layout = read('src/app/(tabs)/_layout.tsx');
-assert.match(layout, /<PrismGlassHost[\s\S]+?<Backdrop>[\s\S]+?<TabSlot detachInactiveScreens=\{Platform\.OS !== "web"\}[\s\S]+?<\/Backdrop>[\s\S]+?<\/PrismGlassHost>/);
+assert.match(layout, /<PrismGlassHost[\s\S]+?<Backdrop(?:\s+[^>]*)?>[\s\S]+?<TabSlot detachInactiveScreens=\{false\}[\s\S]+?<\/Backdrop>[\s\S]+?<\/PrismGlassHost>/);
 assert.equal((layout.match(/<Backdrop\b/g) ?? []).length, 1);
-assert.match(layout, /<Animated\.View[\s\S]+?slotMotion[\s\S]+?<TabSlot/);
+assert.match(layout, /onLayout=\{[\s\S]+?if \(layout\.width > 0 && layout\.height > 0\) onReady\(index\)/);
+assert.match(layout, /useTabTransition\(selectedIndex, tabAnimation, readyTabs\.has\(selectedIndex\)\)/);
+assert.match(layout, /<TabPage[\s\S]+?frame=\{frame\}/);
+assert.doesNotMatch(layout, /activityState=|freezeOnBlur=/);
 assert.doesNotMatch(layout, /TabEnterMotionContext/);
-assert.match(app, /settings\/\[category\]" options=\{\{ animation: settingsAnimation/);
+assert.match(app, /from "expo-router\/js-stack"/);
+assert.match(app, /<Stack\s+[\s\S]*?screenOptions=\{screenOptions\}/);
+assert.match(app, /reducedMotion \|\| route\.name === "\(tabs\)"\) return \{ \.\.\.chrome, animation: "none" \}/);
+assert.match(app, /duration: pageTransitionDuration\(tabAnimation\)/);
+assert.match(app, /outputRange: \[pageSlideDistance\(layouts\.screen\.width\), 0\]/);
+assert.doesNotMatch(app, /slide_from_right|fade_from_bottom|animationDuration/);
+const farmScreen = read('src/screens/FarmScreen.tsx');
+assert.match(farmScreen, /if \(!farmForeground \|\| !sceneReady \|\| entranceFinished\) return/);
+assert.match(farmScreen, /getPageTransitionStyle\(entranceProgress\.get\(\), entranceMode, 1, width\)/);
 assert.doesNotMatch(appearance + theme + read('src/theme/hct.ts'), /pureBlack|纯黑模式/);
 for (const [route, screen] of [['index', 'CourseScheduleScreen'], ['grades', 'GradesScreen'], ['more', 'MoreToolsScreen'], ['settings', 'SettingsScreen']]) {
   assert.match(read('src/app/(tabs)/' + route + '.tsx'), new RegExp('<' + screen + '\\s+inTabBar'));
@@ -260,12 +274,27 @@ const schedule = read('src/screens/CourseScheduleScreen.tsx');
 assert.match(schedule, /containsGlass=\{material !== "flat"\}/);
 const motion = read('src/hooks/useTabEnterMotion.ts');
 assert.doesNotMatch(motion, /withSpring|withDelay|translateY|scale:/);
-assert.deepEqual(getTabEnterStyle(0, 'slide', -1), { opacity: 0.25, transform: [{ translateX: -28 }] });
-assert.deepEqual(getTabEnterStyle(0.5, 'slide', 1), { opacity: 0.625, transform: [{ translateX: 14 }] });
-assert.deepEqual(getTabEnterStyle(0, 'fade', 1), { opacity: 0, transform: [{ translateX: 0 }] });
-assert.deepEqual(getTabEnterStyle(0.5, 'fade', 1), { opacity: 0.5, transform: [{ translateX: 0 }] });
+const distance = pageSlideDistance(392);
+assert(distance > 0 && distance <= 36);
+assert.equal(pageSlideDistance(900), 36);
+assert(pageTransitionDuration('slide') < 220);
+assert(pageTransitionDuration('fade') < 220);
+assert.deepEqual(getPageTransitionStyle(0, 'slide', -1, 392), { opacity: 0, transform: [{ translateX: -distance }] });
+assert.deepEqual(getPageTransitionStyle(0.5, 'slide', 1, 392), { opacity: 0.5, transform: [{ translateX: distance / 2 }] });
+assert.deepEqual(getPageTransitionStyle(0.4, 'fade', 1, 392), { opacity: 0.4, transform: [{ translateX: 0 }] });
 for (const mode of ['slide', 'fade']) {
-  assert.deepEqual(getTabEnterStyle(1, mode, 1), { opacity: 1, transform: [{ translateX: 0 }] });
+  assert.deepEqual(getPageTransitionStyle(1, mode, 1, 392), { opacity: 1, transform: [{ translateX: 0 }] });
+  const waitingForLayout = { from: null, to: 1, animation: mode };
+  assert.equal(getTabLayerStyle(1, waitingForLayout, 1, 392).opacity, 1);
+  assert.equal(getTabLayerStyle(3, waitingForLayout, 1, 392).opacity, 0);
+  const start = { from: 1, to: 3, animation: mode };
+  assert.equal(getTabLayerStyle(1, start, 0, 392).opacity, 1);
+  assert.equal(getTabLayerStyle(1, start, 0, 392).transform[0].translateX + 0, 0);
+  assert.equal(getTabLayerStyle(4, start, 0.5, 392).opacity, 0);
+  assert.equal(getTabLayerStyle(3, start, 0, 392).transform[0].translateX, mode === 'slide' ? distance : 0);
+  assert.equal(getTabLayerStyle(3, start, 0, 392).opacity, 0);
+  assert.equal(getTabLayerStyle(1, start, 0.6, 392).opacity, mode === 'slide' ? 0 : 0.4);
+  assert.equal(getTabLayerStyle(1, { ...start, from: 3, to: 1 }, 0, 392).transform[0].translateX, mode === 'slide' ? -distance : 0);
 }
 const { semesterEndForWeeks, weeksFromDates, addDays, mondayOf, parseIsoDate, toIsoDate } = load('src/utils/time.ts');
 for (const start of ['2026-09-21', '2026-09-27', '2027-12-29']) {

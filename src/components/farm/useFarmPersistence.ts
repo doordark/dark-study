@@ -2,41 +2,37 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
   type Dispatch,
   type RefObject,
   type SetStateAction,
 } from "react";
-import { AppState } from "react-native";
 
 import {
   MINUTE,
   PLOT_COUNT,
-  SAVE_KEY,
   SEASONS,
-  VENDOR_MEMORY_KEYS,
   WAKE_HOUR,
   WET_MS,
   chatId,
   emptyPlot,
   eventTime,
-  midnightOf,
-  parseFarmSaveRaw,
   type FarmChatMsg,
-  type SaveData,
   type Speaker,
 } from "@/components/farm/farmScreenConstants";
 import { CROP_ART, type CropKind } from "@/components/farm/sprites";
+import { BUG_PASS_SCORE } from "./BugGame";
+import { useFarmMarketActions } from "./useFarmMarketActions";
+import { useFarmSave } from "./useFarmSave";
 import { POND, plotApproach } from "@/constants/farmMap";
+import type { HousePhotoFrameId, YujieClutterId } from "@/constants/farmHouseMap";
 import { playSfx, risingRate } from "@/services/soundEffects";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { useStudyProgress } from "@/store/useStudyProgress";
 import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import { useWhalePet } from "@/store/useWhalePet";
-import { deferredJSONWriter, getStoredText } from "@/utils/coordinatedStorage";
 import type { NpcAction } from "@/utils/farmActions";
-import { COOP_SUPPLIES, coopComfort, type CoopSupply } from "@/utils/farmCoop";
+import { coopComfort } from "@/utils/farmCoop";
 import {
   buildDecorAnnouncementEvent,
   emptyDecorState,
@@ -46,16 +42,15 @@ import {
 import {
   CROP_KINDS,
   CROP_META,
-  completeOrder,
+  FEAST_COST,
+  FEAST_DAILY_LIMIT,
+  applyDailyStudyCoinCap,
   consume,
   craft,
-  cropRecord,
   deliverableOrders,
   harvestResult,
-  irrigationCost,
-  restoreEconomy,
-  stockCount,
-  stockValue,
+  isMaintenanceSuspended,
+  settleDailyMaintenance,
   wetDuration,
   type Recipe,
 } from "@/utils/farmEconomy";
@@ -66,46 +61,44 @@ import {
 } from "@/utils/farmEmotion";
 import { detectAvailableFestival, hostCampfireGathering } from "@/utils/farmFestivals";
 import {
+  FISHING_BAIT_COIN_COST,
+  FISHING_DAILY_CAST_LIMIT,
+  FISHING_MISS_BREAK_CHANCE,
+  FISHING_ROD_REPAIR_COST,
   FISH_META,
   applyFishingCatch,
   cookFishSoupFromBook,
   emptyFishingBook,
+  fishingDailyRemaining,
+  recordFishingCast,
   sellFishFromBook,
   type CatchOutcome,
   type FishKind,
 } from "@/utils/farmFishing";
 import { emptyFocusStats, settleFocusSession } from "@/utils/farmFocus";
-import type { FarmGroupMessage } from "@/utils/farmGroupChat";
 import { RESIDENTS, RESIDENT_IDS, type ResidentId } from "@/utils/farmLife";
 import {
   BAG_SLOTS,
   CAN_TIERS,
   QUALITY,
-  UPGRADE_PRICES,
+  bagHarvestWear,
   bagStacks,
   canCapacity,
-  marketOffers,
-  marketWindow,
-  negotiateVendorDeal,
-  offerLevel,
-  offerRemaining,
+  canWaterRust,
   pestAt,
   qualityOf,
-  rareOffer,
-  restoreGear,
-  vendorAvailable,
-  vendorCanTrade,
-  vendorQuotedPrice,
   type BagStack,
-  type Offer,
-  type Vendor,
 } from "@/utils/farmMarket";
-import { restoreFarmMemories, shiftResidentMemoryEmotion } from "@/utils/farmMemory";
-import { appendEpisode, recordVerifiedGiftMemory } from "@/utils/farmPersonaMemory";
-import type { PlotState } from "@/utils/farmPlot";
+import { shiftResidentMemoryEmotion } from "@/utils/farmMemory";
+import { appendEpisode, extractMemoryTags, recordVerifiedGiftMemory } from "@/utils/farmPersonaMemory";
+import {
+  PEST_DAMAGE_AFTER_MS,
+  isPlotPestDamaged,
+  plotFreshness,
+  type PlotState,
+} from "@/utils/farmPlot";
 import {
   compostReward,
-  emptyJournal,
   farmLevel,
   fertilizedGrowth,
   realDate,
@@ -113,16 +106,43 @@ import {
   type FarmActivity,
 } from "@/utils/farmProgress";
 import {
+  claimRandomEventMilestone,
+  computeRandomEventReward,
   emptyRandomEventState,
+  formatRandomEventEpisode,
   getRandomEventById,
+  isRandomEventCompatible,
   pickFarmRandomEvent,
+  recordRandomEventCompletion,
   type FarmRandomEventChoice,
+  type FarmRandomEventDef,
+  type RandomEventStars,
 } from "@/utils/farmRandomEvents";
 import {
   TUCK_IN_REACTIONS,
   WAKE_UP_LINES,
+  computeSleepingResidents,
   resolvePlayerSleep,
 } from "@/utils/farmSleep";
+import {
+  TV_CHANNELS,
+  cycleHouseTvChannel,
+  emptyHouseState,
+  isYardFeastActive,
+  markMealEaten,
+  markPhotoFrameViewed,
+  markSoupCooked,
+  removeYujieClutterItem,
+  syncDailyYujieClutter,
+  toggleHouseTv,
+  triggerYardFeast,
+  type TVChannelId,
+} from "@/utils/farmHouseState";
+import {
+  computeFarmWorldPresence,
+  resolveMealWindow,
+  summarizeWorldPresence,
+} from "@/utils/farmWorldPresence";
 import {
   evaluateResidentGift,
   generateDailyWishes,
@@ -131,28 +151,28 @@ import {
   type ResidentWish,
 } from "@/utils/farmSocial";
 import {
+  appendEncounterAlbumMoment,
   claimStoryChapter,
   emptyStoryProgress,
   nextUnlockableChapter,
 } from "@/utils/farmStories";
 import {
-  applyPendingRewardsToFarmCoins,
   summarizeStudyDay,
 } from "@/utils/farmStudyLink";
 import { farmTime } from "@/utils/farmTime";
 import {
   RESIDENT_DUTIES,
-  emptyTownState,
   type FarmNeedsSnapshot,
-  type FarmTownState,
   type ResidentDuty,
 } from "@/utils/farmTown";
 import {
+  applySleepDeprivationRecovery,
+  computeHorrorSleepDeprivation,
   emptyVisitorState,
   evaluateVisitorGift,
-  isFarmSleepDeprived,
   recordHorrorAftermathToFamily,
   resolveHorrorBanish,
+  resolveSleepDeprivationStatus,
   resolveVisitorDisplayProfile,
   resolveVisitorVisit,
   type HorrorBanishMethod,
@@ -175,6 +195,8 @@ import {
 
 export interface UseFarmPersistenceOptions {
   focused: boolean;
+  entranceFinished: boolean;
+  blessingWrite?: Promise<void>;
   now: number;
   shopOpen: boolean;
   showToast: (text: string, durationMs?: number) => void;
@@ -185,6 +207,7 @@ export interface UseFarmPersistenceOptions {
   ) => number;
   onHeroHappyPulse: () => void;
   onCloseBag: () => void;
+  onOpenBagForPlot: (plotIndex: number) => void;
   onCloseHouse: () => void;
   onCloseTown: () => void;
   onOpenRandomEventModal: () => void;
@@ -202,6 +225,8 @@ export interface UseFarmPersistenceOptions {
   setWokenNightState: Dispatch<
     SetStateAction<{ day: number; ids: ResidentId[] }>
   >;
+  wokenNightState?: { day: number; ids: ResidentId[] };
+  busyResident?: ResidentId | null;
   pestPlotRef: RefObject<number | null>;
   gameToken: number;
   settledGameRef: RefObject<number>;
@@ -209,12 +234,15 @@ export interface UseFarmPersistenceOptions {
 
 export function useFarmPersistence({
   focused,
+  entranceFinished,
+  blessingWrite,
   now,
   shopOpen,
   showToast,
   moveTo,
   onHeroHappyPulse,
   onCloseBag,
+  onOpenBagForPlot,
   onCloseHouse,
   onCloseTown,
   onOpenRandomEventModal,
@@ -230,83 +258,55 @@ export function useFarmPersistence({
   setThreads,
   setVisitorThreads,
   setWokenNightState,
+  wokenNightState,
+  busyResident = null,
   pestPlotRef,
   gameToken,
   settledGameRef,
 }: UseFarmPersistenceOptions) {
-  const [loaded, setLoaded] = useState(false);
-  const [loadFailed, setLoadFailed] = useState(false);
-  const [saveError, setSaveError] = useState(false);
-
-  const [timeShift, setTimeShift] = useState(0);
-  const [epoch, setEpoch] = useState(() => midnightOf(eventTime()));
-  const [coins, setCoins] = useState(120);
-  const [seeds, setSeeds] = useState<Record<CropKind, number>>(() => ({
-    ...cropRecord(),
-    radish: 3,
-    wheat: 2,
-  }));
-  const [economy, setEconomy] = useState(() =>
-    restoreEconomy(undefined, eventTime()),
-  );
-  const [plots, setPlots] = useState<PlotState[]>(() =>
-    Array.from({ length: PLOT_COUNT }, () => emptyPlot(eventTime())),
-  );
-  const [harvested, setHarvested] = useState(0);
-  const [gear, setGear] = useState(restoreGear);
-  const [vendorMemories, setVendorMemories] = useState(restoreFarmMemories);
-  const [water, setWater] = useState(0);
-  const [canUpgrade, setCanUpgrade] = useState(0);
-  const [compost, setCompost] = useState(2);
-  const [journal, setJournal] = useState(() => emptyJournal(eventTime()));
-  const [recapSeenAt, setRecapSeenAt] = useState(0);
-  const [recapReadIds, setRecapReadIds] = useState<string[]>([]);
-  const [memories, setMemories] = useState(restoreFarmMemories);
-  const [groupMembers, setGroupMembers] = useState<ResidentId[]>([
-    "door",
-    "gu",
-    "xiaoba",
-    "yujie",
-  ]);
-  const [groupMessages, setGroupMessages] = useState<FarmGroupMessage[]>([]);
-  const [town, setTown] = useState<FarmTownState>(emptyTownState);
-
-  const [saveWriter] = useState(() => deferredJSONWriter<SaveData>(SAVE_KEY));
-  useEffect(() => {
-    const unsubscribe = saveWriter.subscribe((error) =>
-      setSaveError(Boolean(error)),
-    );
-    const sub = AppState.addEventListener("change", (state) => {
-      if (state !== "active") void saveWriter.flush().catch(() => {});
-    });
-    return () => {
-      unsubscribe();
-      sub.remove();
-      void saveWriter.flush().catch(() => {});
-    };
-  }, [saveWriter]);
-
-  const priceDealsRef = useRef(gear.priceDeals);
-  useEffect(() => {
-    priceDealsRef.current = gear.priceDeals;
-  }, [gear.priceDeals]);
-
-  const vendorMemoryRef = useRef(vendorMemories);
-  useEffect(() => {
-    vendorMemoryRef.current = vendorMemories;
-  }, [vendorMemories]);
-
-  const updateVendorMemory = (
-    vendor: Vendor,
-    memory: (typeof vendorMemories)[ResidentId],
-  ) => {
-    const next = {
-      ...vendorMemoryRef.current,
-      [VENDOR_MEMORY_KEYS[vendor]]: memory,
-    };
-    vendorMemoryRef.current = next;
-    setVendorMemories(next);
-  };
+  const {
+    loaded,
+    loadFailed,
+    saveError,
+    timeShift,
+    setTimeShift,
+    epoch,
+    coins,
+    setCoins,
+    seeds,
+    setSeeds,
+    economy,
+    setEconomy,
+    plots,
+    setPlots,
+    harvested,
+    setHarvested,
+    gear,
+    setGear,
+    vendorMemories,
+    setVendorMemories,
+    water,
+    setWater,
+    canUpgrade,
+    setCanUpgrade,
+    compost,
+    setCompost,
+    journal,
+    setJournal,
+    recapSeenAt,
+    recapReadIds,
+    setRecapReadIds,
+    memories,
+    setMemories,
+    groupMembers,
+    setGroupMembers,
+    groupMessages,
+    setGroupMessages,
+    town,
+    setTown,
+    pendingRewardCount,
+    resetFarmSave,
+  } = useFarmSave(focused, showToast);
 
   const waterCap = canCapacity(canUpgrade);
   const stacks = useMemo(
@@ -332,17 +332,42 @@ export function useFarmPersistence({
   const beginAction = () => {
     if (!loaded || loadFailed || actionBusy.current) return false;
     actionBusy.current = true;
+    queueMicrotask(() => {
+      actionBusy.current = false;
+    });
     return true;
+  };
+  const equipSeed = (kind: CropKind) => {
+    setSelected(kind);
+    setSupply(null);
+    setFertilizing(false);
+  };
+  const equipCompost = () => {
+    setSelected(null);
+    setSupply(null);
+    setFertilizing(true);
+  };
+  const equipSupply = (extra: "repellent" | "growth") => {
+    setSelected(null);
+    setFertilizing(false);
+    setSupply(extra);
+  };
+  const clearTool = () => {
+    setSelected(null);
+    setFertilizing(false);
+    setSupply(null);
   };
   const record = (kind: FarmActivity, amount = 1) =>
     setJournal((j) => recordActivity(j, kind, amount, eventTime()));
+
+  const maintenanceSuspended = isMaintenanceSuspended(economy, now);
 
   const workResources = useRef({
     plots,
     water,
     waterCap,
     timeShift,
-    irrigation: economy.irrigation,
+    irrigation: maintenanceSuspended ? 0 : economy.irrigation,
     rust: gear.rust,
     canTier: canUpgrade,
   });
@@ -353,7 +378,7 @@ export function useFarmPersistence({
       water,
       waterCap,
       timeShift,
-      irrigation: economy.irrigation,
+      irrigation: maintenanceSuspended ? 0 : economy.irrigation,
       rust: gear.rust,
       canTier: canUpgrade,
     };
@@ -362,6 +387,7 @@ export function useFarmPersistence({
     water,
     waterCap,
     timeShift,
+    maintenanceSuspended,
     economy.irrigation,
     gear.rust,
     canUpgrade,
@@ -387,10 +413,6 @@ export function useFarmPersistence({
   const studyCustomAbsenceLimits = useStudyProgress(
     (s) => s.customAbsenceLimits,
   );
-  const pendingStudyRewardCount = useStudyProgress(
-    (s) => s.pendingFarmRewards.length,
-  );
-
   const {
     growthNow: vNow,
     night,
@@ -424,7 +446,7 @@ export function useFarmPersistence({
     water,
     waterCap,
     canRust: gear.rust,
-    coopComfort: coopComfort(gear.coop),
+    coopComfort: maintenanceSuspended ? 0 : coopComfort(gear.coop),
     period,
     weather,
     rainbow,
@@ -448,7 +470,7 @@ export function useFarmPersistence({
       todayFocusMinutes,
       todayFocusCoins: todayFocusSummary.coins,
       attendanceDangerCourses,
-      pendingRewardCount: pendingStudyRewardCount,
+      pendingRewardCount,
     },
   );
 
@@ -498,12 +520,73 @@ export function useFarmPersistence({
   );
 
   const randomEventState = town.randomEvents ?? emptyRandomEventState();
-  const activeRandomEvent = getRandomEventById(randomEventState.activeEventId);
+  const rawActiveRandomEvent = getRandomEventById(randomEventState.activeEventId);
+  const activeRandomEvent = isRandomEventCompatible(rawActiveRandomEvent, {
+    weather,
+    rainbow,
+    period,
+    season,
+    activeEventId: randomEventState.activeEventId,
+  })
+    ? rawActiveRandomEvent
+    : null;
   const tuckedIdsToday = town.tuckedIn?.day === day ? town.tuckedIn.ids : [];
   const visitorState = town.visitors ?? emptyVisitorState();
   const activeVisitorVisit = resolveVisitorVisit(visitorState, now);
   const activeNormalVisitor = activeVisitorVisit?.who ?? null;
-  const sleepDeprived = isFarmSleepDeprived(visitorState, day);
+  const clockDate = new Date(now);
+  const hour = clockDate.getHours();
+  const minute = clockDate.getMinutes();
+  const wokenIdsToday =
+    night && wokenNightState && wokenNightState.day === day ? wokenNightState.ids : [];
+  const busyResidentIds = busyResident ? [busyResident] : [];
+  const houseState = syncDailyYujieClutter(town.house ?? emptyHouseState(day), day);
+  const yardFeastActive = isYardFeastActive(houseState, now);
+  const mealWindow = resolveMealWindow(hour, minute, day);
+  const { sleeping: sleepingResidents, soloEvent: nightSoloEvent } =
+    computeSleepingResidents({
+      night,
+      day,
+      wokenIds: wokenIdsToday,
+      weather,
+      hour,
+      minute,
+      activeEventParticipants: activeRandomEvent?.participants,
+      yardFeastActive,
+      busyResidentIds,
+    });
+  const worldPresence = computeFarmWorldPresence({
+    now,
+    day,
+    hour,
+    minute,
+    period,
+    weather,
+    rainbow,
+    night,
+    wokenIds: wokenIdsToday,
+    activeEventParticipants: activeRandomEvent?.participants,
+    activeEventHotspot: activeRandomEvent?.hotspot,
+    activeEventTitle: activeRandomEvent?.title,
+    yardFeastActive,
+    busyResidentIds,
+    houseState,
+    soloEventOverride: nightSoloEvent,
+  });
+  const worldPresenceSummary = summarizeWorldPresence(worldPresence, houseState);
+  const sleepStatus = resolveSleepDeprivationStatus(visitorState, now, day);
+  const sleepDeprived = sleepStatus.active;
+
+  useEffect(() => {
+    if (!loaded || loadFailed) return;
+    const cur = town.house;
+    if (!cur || day > cur.yujieClutter.lastDropDay) {
+      setTown((prev) => ({
+        ...prev,
+        house: syncDailyYujieClutter(prev.house ?? emptyHouseState(day), day),
+      }));
+    }
+  }, [loaded, loadFailed, day, town.house, setTown]);
   const activeFestival = detectAvailableFestival({
     day,
     seasonIndex: season,
@@ -516,132 +599,17 @@ export function useFarmPersistence({
   ).length;
   const deliverableOrderList = deliverableOrders(economy, level, now);
 
-  /* ---------------- 存档读取 / 合并写入 ---------------- */
-  useEffect(() => {
-    let alive = true;
-    getStoredText(SAVE_KEY)
-      .then((raw) => {
-        if (!alive || !raw) return;
-        const parsed = parseFarmSaveRaw(raw, eventTime());
-        if (!parsed) {
-          setLoadFailed(true);
-          return;
-        }
-        if (parsed.recapSeenAt !== undefined)
-          setRecapSeenAt(parsed.recapSeenAt);
-        if (parsed.recapReadIds) setRecapReadIds(parsed.recapReadIds);
-        setEpoch(parsed.epoch);
-        setTimeShift(parsed.timeShift);
-        setCanUpgrade(parsed.canUpgrade);
-        setGear(parsed.gear);
-        setVendorMemories(parsed.vendorMemories);
-        setCompost(parsed.compost);
-        setJournal(parsed.journal);
-        setMemories(parsed.memories);
-        if (parsed.groupChat) {
-          setGroupMembers(parsed.groupChat.members);
-          setGroupMessages(parsed.groupChat.messages);
-        }
-        if (parsed.town) setTown(parsed.town);
-        setCoins(parsed.coins);
-        setEconomy(parsed.economy);
-        if (parsed.water !== undefined) setWater(parsed.water);
-        if (parsed.harvested !== undefined) setHarvested(parsed.harvested);
-        if (parsed.seeds) setSeeds(parsed.seeds);
-        if (parsed.plots) setPlots(parsed.plots);
-      })
-      .catch(() => setLoadFailed(true))
-      .finally(() => {
-        if (alive) setLoaded(true);
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!loaded || loadFailed) return;
-    const payload: SaveData = {
-      v: 4,
-      gear,
-      vendorMemories,
-      economy,
-      canUpgrade,
-      compost,
-      journal,
-      memories,
-      epoch,
-      timeShift,
-      coins,
-      seeds,
-      plots,
-      harvested,
-      water,
-      recapSeenAt,
-      recapReadIds,
-      groupChat: {
-        members: groupMembers,
-        messages: groupMessages.slice(-30),
-      },
-      town,
-    };
-    saveWriter.schedule(payload);
-  }, [
-    loaded,
-    loadFailed,
-    economy,
-    epoch,
-    timeShift,
-    coins,
-    seeds,
-    plots,
-    harvested,
-    water,
-    recapSeenAt,
-    recapReadIds,
-    canUpgrade,
-    compost,
-    journal,
-    memories,
-    gear,
-    vendorMemories,
-    groupMembers,
-    groupMessages,
-    town,
-    saveWriter,
-  ]);
-
-  /* ---------------- 学习闭环奖励自动承接 ---------------- */
-  useEffect(() => {
-    if (!loaded || loadFailed || !focused || pendingStudyRewardCount <= 0)
-      return;
-    const timer = setTimeout(() => {
-      const claimed = useStudyProgress.getState().claimPendingFarmRewards();
-      if (!claimed.length) return;
-      const settlement = applyPendingRewardsToFarmCoins(0, claimed);
-      if (settlement.totalCoins <= 0 && settlement.totalGrowthMin <= 0) return;
-      if (settlement.totalCoins > 0) {
-        setCoins((c) => applyPendingRewardsToFarmCoins(c, claimed).nextCoins);
-      }
-      if (settlement.totalGrowthMin > 0) {
-        setTimeShift((s) => s + settlement.totalGrowthMin * MINUTE);
-      }
-      playSfx("farm_level_up", { volume: 0.74 });
-      showToast(
-        settlement.summary || `收到学习奖励：+${settlement.totalCoins} dark币`,
-        3200,
-      );
-    }, 120);
-    return () => clearTimeout(timer);
-  }, [focused, loadFailed, loaded, pendingStudyRewardCount, showToast]);
-
   /* ---------------- 夜空星露祝福消费 ---------------- */
   const starDewCheckedRef = useRef(false);
   useEffect(() => {
-    if (!loaded || loadFailed || starDewCheckedRef.current) return;
-    starDewCheckedRef.current = true;
+    if (!entranceFinished || !loaded || loadFailed || starDewCheckedRef.current) return;
     let alive = true;
-    consumeStarDewBlessing(new Date())
+    void Promise.resolve(blessingWrite)
+      .then(() => {
+        if (!alive || starDewCheckedRef.current) return null;
+        starDewCheckedRef.current = true;
+        return consumeStarDewBlessing(new Date());
+      })
       .then((res) => {
         if (!alive || !res) return;
         const at = eventTime();
@@ -679,7 +647,7 @@ export function useFarmPersistence({
     return () => {
       alive = false;
     };
-  }, [loaded, loadFailed, showToast]);
+  }, [entranceFinished, blessingWrite, loaded, loadFailed, showToast, setPlots, setTown]);
 
   /* ---------------- 天气/时段切换推动全家情绪 ---------------- */
   const lastWeatherPulseKey = useRef<string>("");
@@ -703,27 +671,201 @@ export function useFarmPersistence({
       }
       return next;
     });
-  }, [loaded, loadFailed, day, period, weather, rainbow]);
+  }, [loaded, loadFailed, day, period, weather, rainbow, setMemories]);
+
+  useEffect(() => {
+    if (!loaded || loadFailed) return;
+    setPlots((prev) => {
+      let changed = false;
+      const next = prev.map((plot) => {
+        if (!plot.crop) return plot;
+        const need = CROP_META[plot.crop].growMs;
+        const g = plotGrowth(plot, vNow);
+        const hasPest = Boolean(
+          plot.pestProne && pestAt(g, need, plot.pestCleared),
+        );
+        const isRipe = g >= need;
+        let updated = plot;
+        if (hasPest && updated.pestSince === undefined) {
+          updated = { ...updated, pestSince: vNow };
+          changed = true;
+        }
+        if (
+          hasPest &&
+          updated.pestSince !== undefined &&
+          vNow - updated.pestSince >= PEST_DAMAGE_AFTER_MS &&
+          !updated.pestDamaged
+        ) {
+          updated = { ...updated, pestDamaged: true, fertilized: false };
+          changed = true;
+        }
+        if (isRipe && updated.ripeSince === undefined) {
+          updated = { ...updated, ripeSince: vNow };
+          changed = true;
+        }
+        return updated;
+      });
+      return changed ? next : prev;
+    });
+  }, [loaded, loadFailed, vNow, setPlots]);
+
+  const maintenanceCheckedDateRef = useRef<string>("");
+  useEffect(() => {
+    if (!loaded || loadFailed) return;
+    const at = eventTime();
+    const today = realDate(at);
+    if (maintenanceCheckedDateRef.current === today) return;
+    maintenanceCheckedDateRef.current = today;
+    const res = settleDailyMaintenance(economy, coins, gear.coop, at, level);
+    if (!res.settled) return;
+    setEconomy(res.economy);
+    if (res.paid) {
+      setCoins((c) => Math.max(0, c - res.amount));
+    }
+    const detailText = res.paid
+      ? `今日农场维护费自动扣除 ${res.amount} dark币（${res.breakdown.join(" + ")}）。`
+      : `今日维护费需 ${res.amount} dark币（${res.breakdown.join(" + ")}），余额不足已暂停灌溉/厨房/鸡窝加成，可随时在集市补缴。`;
+    setTown((prev) => ({
+      ...prev,
+      events: [
+        ...prev.events.filter(
+          (e) => e.expiresAt > at && e.id !== `upkeep-${today}`,
+        ),
+        {
+          id: `upkeep-${today}`,
+          title: res.paid
+            ? `每日维护账单 -${res.amount} dark币`
+            : "维护费欠缴 · 设施加成暂停",
+          detail: detailText,
+          kind: "director" as const,
+          knownBy: [...RESIDENT_IDS],
+          hotspot: "houseDoor" as const,
+          createdAt: at,
+          expiresAt: at + 18 * 3600_000,
+        },
+      ].slice(-12),
+    }));
+    showToast(
+      res.paid
+        ? `今日农场维护费已结算：-${res.amount} dark币`
+        : `今日维护费 ${res.amount} dark币余额不足，设施加成暂歇`,
+      3200,
+    );
+  }, [
+    loaded,
+    loadFailed,
+    now,
+    level,
+    economy,
+    coins,
+    gear.coop,
+    setEconomy,
+    setCoins,
+    setTown,
+    showToast,
+  ]);
+
+  const horrorOvernightCheckedDayRef = useRef<number>(0);
+  useEffect(() => {
+    if (!loaded || loadFailed) return;
+    if (horrorOvernightCheckedDayRef.current === day) return;
+    horrorOvernightCheckedDayRef.current = day;
+    const curV = town.visitors;
+    if (
+      !curV?.horrorActive ||
+      !curV.lastHorrorDay ||
+      day <= curV.lastHorrorDay ||
+      curV.horrorPenaltyDay === day
+    ) {
+      return;
+    }
+    const at = eventTime();
+    setCoins((c) => Math.max(0, c - 25));
+    setTown((prev) => {
+      const prevV = prev.visitors ?? emptyVisitorState();
+      const deprivation = computeHorrorSleepDeprivation({
+        triggeredAt: prevV.horrorTriggeredAt || at,
+        banishedAt: at,
+        day,
+        ignored: true,
+      });
+      return {
+        ...prev,
+        visitors: {
+          ...prevV,
+          horrorActive: false,
+          ...deprivation,
+          horrorPenaltyDay: day,
+        },
+        events: [
+          ...prev.events.filter(
+            (e) => e.expiresAt > at && e.id !== `horror-overnight-${day}`,
+          ),
+          {
+            id: `horror-overnight-${day}`,
+            title: "昨夜未驱逐恐怖徐睡阴善后支出 -25 dark币",
+            detail:
+              "昨晚放任恐怖徐睡阴打瓦吵到天亮，清晨修电路与补电费支出 25 dark币，家人今天困得暂不帮忙干活。",
+            kind: "rumor" as const,
+            knownBy: [...RESIDENT_IDS],
+            hotspot: "plaza" as const,
+            createdAt: at,
+            expiresAt: at + 18 * 3600_000,
+          },
+        ].slice(-12),
+      };
+    });
+    showToast(
+      "昨晚未赶走恐怖徐睡阴，善后电费维修 -25 dark币，家人今天困得暂不帮忙",
+      3600,
+    );
+  }, [loaded, loadFailed, day, town.visitors, setCoins, setTown, showToast]);
 
   /* ---------------- 核心田地、集市、居民协办与扩展事务 ---------------- */
-  const collectHarvest = (indices: number[], t: number) => {
+  const collectHarvest = (
+    indices: number[],
+    t: number,
+    sourcePlots?: PlotState[],
+  ): { harvestedPlots: number; harvestedItems: number; plots: PlotState[] } => {
+    const currentPlots = sourcePlots ?? plots;
     const next = { ...economy.inventory };
     let count = 0;
-    const newPlots = plots.map((plot, i) => {
+    let harvestedPlotsCount = 0;
+    let witheredCount = 0;
+    let damagedCount = 0;
+    let charmUpgrades = 0;
+    const hasLuckyCharm = gear.extras.charm > 0;
+    const newPlots = currentPlots.map((plot, i) => {
       if (!indices.includes(i) || !plot.crop) return plot;
       const kind = plot.crop;
+      const freshness = plotFreshness(plot, t);
+      const pestDamaged = isPlotPestDamaged(plot, t);
       const result = harvestResult(
         kind,
         plot.fertilized === true,
         plot.plantedSeason ?? season,
         plot.harvests,
+        {
+          freshness: freshness === "growing" ? "fresh" : freshness,
+          pestDamaged,
+          luckyCharm: hasLuckyCharm,
+        },
       );
+      if (freshness === "withered") {
+        witheredCount += 1;
+        return emptyPlot(t);
+      }
+      if (freshness === "wilted" || pestDamaged) {
+        damagedCount += 1;
+      }
+      if (result.charmTriggered) charmUpgrades += 1;
       const quality = result.premium ? "premium" : "normal";
       next[kind] = {
         ...next[kind],
         [quality]: next[kind][quality] + result.quantity,
       };
       count += result.quantity;
+      harvestedPlotsCount += 1;
       return result.regrow
         ? {
             ...plot,
@@ -731,29 +873,69 @@ export function useFarmPersistence({
             lastSync: t,
             harvests: (plot.harvests ?? 0) + 1,
             fertilized: false,
+            ripeSince: undefined,
+            pestSince: undefined,
+            pestDamaged: false,
+            pestCleared: false,
           }
         : emptyPlot(t);
     });
     if (
-      gear.bagWear >= 100 ||
-      bagStacks(seeds, next, gear.extras, compost).length > bagCap
+      harvestedPlotsCount > 0 &&
+      (gear.bagWear >= 100 ||
+        bagStacks(seeds, next, gear.extras, compost).length > bagCap)
     ) {
       showToast("背包已满或需要维修，收成留在地里");
-      return;
+      return { harvestedPlots: 0, harvestedItems: 0, plots: currentPlots };
     }
-    setGear((g) => ({
-      ...g,
-      bagWear: Math.min(100, g.bagWear + indices.length),
-    }));
+    if (harvestedPlotsCount === 0 && witheredCount === 0) {
+      return { harvestedPlots: 0, harvestedItems: 0, plots: currentPlots };
+    }
+    const compostGain =
+      witheredCount > 0 &&
+      bagStacks(seeds, next, gear.extras, compost + witheredCount).length <= bagCap
+        ? witheredCount
+        : witheredCount > 0 &&
+            bagStacks(seeds, next, gear.extras, compost + 1).length <= bagCap
+          ? 1
+          : 0;
+    if (harvestedPlotsCount > 0) {
+      const wear = bagHarvestWear(gear.bag);
+      setGear((g) => ({
+        ...g,
+        bagWear: Math.min(100, g.bagWear + harvestedPlotsCount * wear),
+      }));
+    }
+    if (compostGain > 0) setCompost((c) => c + compostGain);
     setEconomy((e) => ({ ...e, inventory: next }));
     setPlots(newPlots);
-    setHarvested((h) => h + indices.length);
-    record("harvest", indices.length);
+    if (harvestedPlotsCount > 0) {
+      setHarvested((h) => h + harvestedPlotsCount);
+      record("harvest", harvestedPlotsCount);
+    }
     playSfx("farm_harvest", {
-      rate: risingRate(Math.min(indices.length - 1, 5), 0.04, 0.96),
+      rate: risingRate(Math.min(Math.max(0, indices.length - 1), 5), 0.04, 0.96),
       volume: 0.74,
     });
-    showToast(`收获 ${count} 份已放进背包 · 可去集市出售`);
+    const charmNote = charmUpgrades > 0 ? ` · 铜铃好运触发 +${charmUpgrades} 优质` : "";
+    if (witheredCount > 0 && count === 0) {
+      showToast(
+        compostGain > 0
+          ? `已铲除 ${witheredCount} 株枯萎作物，回收 +${compostGain} 份有机肥`
+          : `已铲除 ${witheredCount} 株枯萎作物（背包已满未能保留有机肥）`,
+      );
+    } else if (damagedCount > 0 || witheredCount > 0) {
+      showToast(
+        `收获 ${count} 份${witheredCount ? `（清理枯萎 ${witheredCount} 株）` : ""}${charmNote} · 部分作物因过熟或虫害受损减产`,
+      );
+    } else {
+      showToast(`收获 ${count} 份已放进背包${charmNote} · 可去集市出售`);
+    }
+    return {
+      harvestedPlots: harvestedPlotsCount,
+      harvestedItems: count,
+      plots: newPlots,
+    };
   };
 
   function executeResidentWork(
@@ -785,7 +967,7 @@ export function useFarmPersistence({
     }
     if (action.type === "water_crops") {
       if (resources.water <= 0) return "水壶空了，先让我去打点水吧。";
-      const wear = Math.max(1, 6 - resources.canTier);
+      const wear = canWaterRust(resources.canTier);
       const usable = Math.min(
         resources.water,
         Math.ceil((100 - resources.rust) / wear),
@@ -861,7 +1043,7 @@ export function useFarmPersistence({
         recordHelperDeed(msg);
         return msg;
       }
-      const wear = Math.max(1, 6 - resources.canTier);
+      const wear = canWaterRust(resources.canTier);
       const usable = Math.min(
         2,
         resources.water,
@@ -893,7 +1075,7 @@ export function useFarmPersistence({
 
     if (duty === "repair") {
       if (resources.rust < 10) return "水壶看着还挺亮堂的，暂不用大修。";
-      const nextRust = Math.max(0, resources.rust - 20);
+      const nextRust = Math.max(0, resources.rust - 10);
       workResources.current = { ...resources, rust: nextRust };
       setGear((g) => ({ ...g, rust: nextRust }));
       const msg = `顺手给水壶擦洗除锈，锈迹降到了 ${nextRust}%。`;
@@ -905,35 +1087,58 @@ export function useFarmPersistence({
       const vAt = nowAt + resources.timeShift;
       const ripeIds = resources.plots
         .map((plot, idx) =>
-          plot.crop && plotGrowth(plot, vAt) >= CROP_META[plot.crop].growMs
+          plot.crop &&
+          plotGrowth(plot, vAt) >= CROP_META[plot.crop].growMs &&
+          (!plot.pestProne || plot.pestCleared)
             ? idx
             : -1,
         )
         .filter((idx) => idx >= 0)
         .slice(0, 2);
       if (!ripeIds.length) return "地里暂时还没有熟透的作物，过会儿再来看。";
-      collectHarvest(ripeIds, vAt);
-      const msg = `巡田看见菜熟了，顺手帮忙收了 ${ripeIds.length} 块田的熟菜进仓库。`;
+      const harvestRes = collectHarvest(ripeIds, vAt, resources.plots);
+      if (harvestRes.harvestedPlots <= 0) {
+        return "背包已满或需要维修，熟菜先留在地里等你来收。";
+      }
+      workResources.current = { ...resources, plots: harvestRes.plots };
+      const msg = `巡田看见菜熟了，顺手帮忙收了 ${harvestRes.harvestedPlots} 块田的熟菜进仓库。`;
       recordHelperDeed(msg);
       return msg;
     }
 
     if (duty === "fish") {
-      setCoins((c) => c + 10);
+      setTown((prev) => {
+        const curBook = prev.fishing ?? emptyFishingBook();
+        return {
+          ...prev,
+          fishing: applyFishingCatch(curBook, {
+            kind: "fish",
+            fish: "crucian",
+            luckyBonus: false,
+            isNewRecord: (curBook.caughtCounts.crucian ?? 0) === 0,
+          }),
+        };
+      });
       const msg =
         actor === "weigang"
-          ? "在池边守漂钓上一条肥鱼，换了 10 dark币放进农场钱匣。"
-          : "在池塘边碰运气钓上一条小鱼，换了 10 dark币！";
+          ? "在池边守漂钓上一条银鲫，放进了鱼篓里。"
+          : "在池塘边碰运气钓上一条银鲫，放进了鱼篓！";
       recordHelperDeed(msg);
       return msg;
     }
 
     if (duty === "bugs") {
-      setCompost((c) => Math.min(5, c + 1));
+      const fits =
+        bagStacks(seeds, economy.inventory, gear.extras, compost + 1).length <= bagCap;
+      if (fits) setCompost((c) => c + 1);
       const msg =
         actor === "chicken"
-          ? "咕咕！巡田抓了一小堆虫子，帮着攒出 1 份有机肥！"
-          : "在菜地抓了几只小虫子，顺手堆出 1 份有机肥。";
+          ? fits
+            ? "咕咕！巡田抓了一小堆虫子，帮着攒出 1 份有机肥！"
+            : "咕咕！巡田帮忙抓了一堆虫子，不过背包已经满啦！"
+          : fits
+            ? "在菜地抓了几只小虫子，顺手堆出 1 份有机肥。"
+            : "在菜地抓了几只小虫子，不过背包已满暂没堆出肥料。";
       recordHelperDeed(msg);
       return msg;
     }
@@ -941,144 +1146,70 @@ export function useFarmPersistence({
     return "顺手搭了把手。";
   }
 
-  const beginVendorAction = (vendor: Vendor) => {
-    if (
-      !shopOpen ||
-      !vendorAvailable(vendor, eventTime()) ||
-      !vendorCanTrade(vendorMemoryRef.current[VENDOR_MEMORY_KEYS[vendor]])
-    ) {
-      showToast("店主暂停交易，请先好好沟通");
+  const market = useFarmMarketActions({
+    shopOpen, now, level, coins, seeds, economy, gear, compost, bagCap, plots, canUpgrade,
+    vendorMemories, setVendorMemories,
+    beginAction, showToast,
+    setCoins, setSeeds, setEconomy, setGear, setCompost, setCanUpgrade,
+  });
+
+  const plantPlotWithSeed = (index: number, kind: CropKind, t: number): boolean => {
+    const target = plots[index];
+    if (!target || target.crop) return false;
+    if (gear.hoe <= 0) {
+      showToast("锄头坏了，去集市找铁匠修理");
       return false;
     }
-    return beginAction();
-  };
-
-  const vendorPrice = (vendor: Vendor, price: number) =>
-    vendorQuotedPrice(
-      vendor,
-      price,
-      vendorMemoryRef.current[VENDOR_MEMORY_KEYS[vendor]],
-      eventTime(),
-      priceDealsRef.current[vendor],
-    );
-
-  const agreeVendorDiscount = (vendor: Vendor, percent: number) => {
-    const at = eventTime();
-    if (!shopOpen || !vendorAvailable(vendor, at))
-      return "这次没能调整价格，等店铺营业时再谈吧。";
-    const deal = negotiateVendorDeal(
-      vendor,
-      vendorMemoryRef.current[VENDOR_MEMORY_KEYS[vendor]],
-      percent,
-      at,
-    );
-    if (!deal) return "我现在不给优惠，先按店里的标价来吧。";
-    const next = { ...priceDealsRef.current, [vendor]: deal };
-    priceDealsRef.current = next;
-    setGear((previous) => ({ ...previous, priceDeals: next }));
-    return deal.discountPercent > 0
-      ? `这轮给你的议价优惠定为${deal.discountPercent}%，已经计入店里的标价。总优惠最多25%，商品下次刷新后恢复。`
-      : "这一轮恢复通常报价，店里的价格已经更新了。";
-  };
-
-  const sellStock = (kind: CropKind) => {
-    if (!beginVendorAction("farmer")) return;
-    const gain = stockValue(kind, economy.inventory[kind], eventTime());
-    if (!gain) return;
-    setCoins((c) => c + gain);
-    setEconomy((e) => ({
-      ...e,
-      inventory: { ...e.inventory, [kind]: { normal: 0, premium: 0 } },
-    }));
-    playSfx("farm_coin", { volume: 0.72 });
-    showToast(`出售${CROP_ART[kind].label} · +${gain} dark币`);
-  };
-
-  const deliverOrder = (kind: CropKind) => {
-    if (!beginVendorAction("farmer") || level < CROP_META[kind].level) return;
-    const result = completeOrder(economy, kind, level, eventTime());
-    if (!result) {
-      showToast("订单已交付或库存不足");
-      return;
+    if (CROP_META[kind].level > level) {
+      showToast(`需要农场 Lv.${CROP_META[kind].level} 才能种植${CROP_ART[kind].label}`);
+      return false;
     }
-    setEconomy(result.economy);
-    setCoins((c) => c + result.reward);
-    const rewardFits =
-      bagStacks(seeds, result.economy.inventory, gear.extras, compost + 1)
-        .length <= bagCap;
-    if (rewardFits) setCompost((c) => c + 1);
-    playSfx("farm_level_up", { volume: 0.72 });
-    showToast(
-      "订单完成 · +" +
-        result.reward +
-        " dark币" +
-        (rewardFits ? "，+1 肥料" : " · 背包没空位放肥料"),
+    if (seeds[kind] <= 0) {
+      showToast("种子用完了，去集市找农民吧");
+      return false;
+    }
+    record("plant");
+    setGear((g) => ({ ...g, hoe: Math.max(0, g.hoe - 1) }));
+    setSeeds((s) => ({ ...s, [kind]: Math.max(0, s[kind] - 1) }));
+    setPlots((ps) =>
+      ps.map((p, i) =>
+        i === index
+          ? {
+              crop: kind,
+              growMs: 0,
+              lastSync: t,
+              wetUntil: 0,
+              plantedSeason: season,
+              harvests: 0,
+              pestProne: (index + Math.floor(t / MINUTE)) % 3 === 0,
+            }
+          : p,
+      ),
     );
-  };
+    playSfx("farm_plant", { volume: 0.72 });
 
-  const improveIrrigation = (vendor: Vendor = "farmer") => {
-    if (
-      !beginVendorAction(vendor) ||
-      economy.irrigation >= 3 ||
-      level < economy.irrigation + 2 ||
-      coins < irrigationCost(economy.irrigation)
-    )
-      return;
-    setCoins((c) => c - irrigationCost(economy.irrigation));
-    setEconomy((e) => ({ ...e, irrigation: e.irrigation + 1 }));
-    playSfx("farm_level_up", { volume: 0.7 });
-    showToast("保水改良完成 · 此后每次浇水多保持湿润 15 分钟");
-  };
-
-  const makeRecipe = (recipe: Recipe) => {
-    if (!beginVendorAction("farmer") || !economy.kitchen) return;
-    const next = craft(economy.inventory, recipe, coins);
-    if (!next) {
-      showToast("食材或加工费不足");
-      return;
+    const remaining = seeds[kind] - 1;
+    if (remaining > 0) {
+      equipSeed(kind);
+      showToast(`种下了${CROP_ART[kind].label} · 剩 ${remaining} 颗`);
+    } else {
+      const nextKind = CROP_KINDS.find(
+        (candidate) =>
+          candidate !== kind &&
+          CROP_META[candidate].level <= level &&
+          seeds[candidate] > 0,
+      );
+      if (nextKind) {
+        equipSeed(nextKind);
+        showToast(
+          `种下了最后一颗${CROP_ART[kind].label}，已切换为${CROP_ART[nextKind].label}种子`,
+        );
+      } else {
+        clearTool();
+        showToast(`种下了最后一颗${CROP_ART[kind].label}，去集市再买些种子吧`);
+      }
     }
-    setEconomy((e) => ({ ...e, inventory: next }));
-    setCoins((c) => c + recipe.sell - recipe.fee);
-    playSfx("farm_cook", { volume: 0.74 });
-    showToast(
-      `${recipe.label}已售出 · 扣费后 +${recipe.sell - recipe.fee} dark币`,
-    );
-  };
-
-  const buildKitchen = () => {
-    if (
-      !beginVendorAction("farmer") ||
-      economy.kitchen ||
-      level < 3 ||
-      coins < 280
-    )
-      return;
-    setCoins((c) => c - 280);
-    setEconomy((e) => ({ ...e, kitchen: true }));
-    playSfx("farm_level_up", { volume: 0.76 });
-    showToast("厨房建好了，试着把收成做成料理吧");
-  };
-
-  const rescueSeeds = () => {
-    if (!beginVendorAction("farmer")) return;
-    const date = realDate(eventTime());
-    if (economy.rescueDate === date) {
-      showToast("今天已领过起步种子，明天再来");
-      return;
-    }
-    if (
-      coins >= CROP_META.radish.price ||
-      plots.some((p) => p.crop) ||
-      CROP_KINDS.some(
-        (k) => seeds[k] > 0 || stockCount(economy.inventory[k]) > 0,
-      )
-    ) {
-      showToast("还有可用资金、种子或作物，先经营一下吧");
-      return;
-    }
-    setSeeds((s) => ({ ...s, radish: 3 }));
-    setEconomy((e) => ({ ...e, rescueDate: date }));
-    showToast("顾送来 3 包萝卜种子，重新出发吧");
+    return true;
   };
 
   const actOnPlot = (index: number) => {
@@ -1089,47 +1220,65 @@ export function useFarmPersistence({
     moveTo(approach.x, approach.y);
 
     if (supply) {
-      if (!plot.crop) {
-        showToast("请点选种有作物的地块");
-        return;
-      }
       if (gear.extras[supply] <= 0) {
         setSupply(null);
         showToast("药剂已经用完");
         return;
       }
-      const need = CROP_META[plot.crop].growMs;
-      const progress = plotGrowth(plot, t);
-      if (
-        supply === "repellent" &&
-        (!plot.pestProne || !pestAt(progress, need, plot.pestCleared))
-      ) {
-        showToast("这株没有虫害");
+      if (supply === "repellent") {
+        const pestIndices = plots
+          .map((p, i) =>
+            p.crop && p.pestProne && pestAt(plotGrowth(p, t), CROP_META[p.crop].growMs, p.pestCleared)
+              ? i
+              : -1,
+          )
+          .filter((i) => i >= 0);
+        if (!pestIndices.length) {
+          showToast("当前田地没有虫害");
+          return;
+        }
+        const nextSupplyCount = gear.extras.repellent - 1;
+        setGear((g) => ({
+          ...g,
+          extras: { ...g.extras, repellent: nextSupplyCount },
+        }));
+        setPlots((ps) =>
+          ps.map((p, i) =>
+            pestIndices.includes(i) ? { ...p, pestCleared: true } : p,
+          ),
+        );
+        if (nextSupplyCount <= 0) setSupply(null);
+        showToast(`驱虫喷雾生效，已清除全场 ${pestIndices.length} 块田的虫害`);
         return;
       }
-      if (supply === "growth" && progress >= need) {
+      if (!plot.crop) {
+        showToast("请点选种有作物的地块");
+        return;
+      }
+      const need = CROP_META[plot.crop].growMs;
+      const progress = plotGrowth(plot, t);
+      if (progress >= need) {
         showToast("这株已经成熟");
         return;
       }
+      const nextSupplyCount = gear.extras.growth - 1;
       setGear((g) => ({
         ...g,
-        extras: { ...g.extras, [supply]: g.extras[supply] - 1 },
+        extras: { ...g.extras, growth: nextSupplyCount },
       }));
       setPlots((ps) =>
         ps.map((p, i) =>
           i !== index
             ? p
-            : supply === "repellent"
-              ? { ...p, pestCleared: true }
-              : {
-                  ...p,
-                  growMs: Math.min(need, progress + need * 0.45),
-                  lastSync: t,
-                },
+            : {
+                ...p,
+                growMs: Math.min(need, progress + need * 0.6),
+                lastSync: t,
+              },
         ),
       );
-      setSupply(null);
-      showToast(supply === "repellent" ? "已清除虫害" : "成长进度增加 45%");
+      if (nextSupplyCount <= 0) setSupply(null);
+      showToast("成长进度增加 60%");
       return;
     }
     if (fertilizing) {
@@ -1147,10 +1296,12 @@ export function useFarmPersistence({
         return;
       }
       if (compost <= 0) {
+        setFertilizing(false);
         showToast("肥料不足，抓 4 只虫可制作 1 份");
         return;
       }
-      setCompost((c) => c - 1);
+      const nextCompost = compost - 1;
+      setCompost(nextCompost);
       setPlots((ps) =>
         ps.map((p, i) =>
           i === index
@@ -1163,53 +1314,45 @@ export function useFarmPersistence({
             : p,
         ),
       );
+      if (nextCompost <= 0) setFertilizing(false);
       showToast("施肥完成 · 成长 +25%，收获为优质品");
       return;
     }
 
     if (!plot.crop) {
       if (!selected) {
-        showToast("先打开背包选一包种子");
-        return;
-      }
-      if (gear.hoe <= 0) {
-        showToast("锄头坏了，去集市找铁匠修理");
-        return;
-      }
-      if (CROP_META[selected].level > level) {
-        showToast("等级不足，多收获就能解锁");
+        onOpenBagForPlot(index);
         return;
       }
       if (seeds[selected] <= 0) {
-        showToast("种子用完了，去集市找农民吧");
+        clearTool();
+        onOpenBagForPlot(index);
+        showToast("该种子已用完，请重选种子或去集市补货");
         return;
       }
-      const kind = selected;
-      record("plant");
-      setGear((g) => ({ ...g, hoe: g.hoe - 1 }));
-      setSeeds((s) => ({ ...s, [kind]: s[kind] - 1 }));
-      setPlots((ps) =>
-        ps.map((p, i) =>
-          i === index
-            ? {
-                crop: kind,
-                growMs: 0,
-                lastSync: t,
-                wetUntil: 0,
-                plantedSeason: season,
-                harvests: 0,
-                pestProne: (index + Math.floor(t / MINUTE)) % 3 === 0,
-              }
-            : p,
-        ),
-      );
-      showToast(`种下了${CROP_ART[kind].label} · 水壶 ${water}/${waterCap}`);
+      plantPlotWithSeed(index, selected, t);
       return;
     }
 
     const kind = plot.crop;
     const need = CROP_META[kind].growMs;
     const g = plotGrowth(plot, t);
+
+    if (plotFreshness(plot, t) === "withered") {
+      const fitsCompost =
+        bagStacks(seeds, economy.inventory, gear.extras, compost + 1).length <=
+        bagCap;
+      setPlots((ps) => ps.map((p, i) => (i === index ? emptyPlot(t) : p)));
+      setGear((prev) => ({ ...prev, hoe: Math.max(0, prev.hoe - 1) }));
+      if (fitsCompost) setCompost((c) => c + 1);
+      playSfx("farm_harvest", { volume: 0.55, rate: 0.84 });
+      showToast(
+        fitsCompost
+          ? "作物已枯萎，已铲除并回收 1 份有机肥"
+          : "作物已枯萎已铲除（背包已满未能保留有机肥）",
+      );
+      return;
+    }
 
     if (plot.pestProne && pestAt(g, need, plot.pestCleared)) {
       showToast("点作物上方的小虫气泡，或使用杀虫剂");
@@ -1241,7 +1384,7 @@ export function useFarmPersistence({
       plots,
       water,
       t,
-      wetDuration(economy.irrigation),
+      wetDuration(maintenanceSuspended ? 0 : economy.irrigation),
       [index],
     );
     setWater(result.water);
@@ -1250,7 +1393,7 @@ export function useFarmPersistence({
     if (result.ids.length)
       setGear((prevGear) => ({
         ...prevGear,
-        rust: Math.min(100, prevGear.rust + Math.max(1, 6 - canUpgrade)),
+        rust: Math.min(100, prevGear.rust + canWaterRust(canUpgrade)),
       }));
     showToast(`浇水了，接下来长得很快 · 水壶还剩 ${result.water} 次`);
   };
@@ -1282,6 +1425,14 @@ export function useFarmPersistence({
       sleepDeprived,
     });
     setTimeShift((s) => s + outcome.jumpMs);
+    setTown((prev) => ({
+      ...prev,
+      visitors: applySleepDeprivationRecovery(
+        prev.visitors ?? emptyVisitorState(),
+        mode === "full" ? "full_sleep" : "nap",
+        at,
+      ),
+    }));
     setMemories((prev) => {
       const next = { ...prev };
       for (const id of RESIDENT_IDS) {
@@ -1304,12 +1455,23 @@ export function useFarmPersistence({
   const finishBugGame = (score: number, jumpMs: number) => {
     if (settledGameRef.current === gameToken) return;
     settledGameRef.current = gameToken;
-    if (score <= 0) {
-      showToast("虫子还在，再试一次吧");
+    const index = pestPlotRef.current;
+    if (score < BUG_PASS_SCORE) {
+      if (index !== null) {
+        setPlots((ps) =>
+          ps.map((plot, i) =>
+            i === index
+              ? { ...plot, pestDamaged: true, fertilized: false }
+              : plot,
+          ),
+        );
+      }
+      showToast(
+        `仅抓到 ${score}/${BUG_PASS_SCORE} 只虫，除虫失败！虫害仍在且该株失去优质品资格`,
+      );
       return;
     }
-    const index = pestPlotRef.current;
-    if (index !== null && score > 0)
+    if (index !== null)
       setPlots((ps) =>
         ps.map((plot, i) =>
           i === index ? { ...plot, pestCleared: true } : plot,
@@ -1324,100 +1486,28 @@ export function useFarmPersistence({
     setCompost((c) => c + reward);
     setTimeShift((s) => s + jumpMs);
     const mins = Math.max(1, Math.round(jumpMs / MINUTE));
-    showToast(`抓了 ${score} 只虫 · 肥料 +${reward} · 生长加速 ${mins} 分钟`);
+    showToast(`除虫成功！抓了 ${score} 只虫 · 肥料 +${reward} · 生长加速 ${mins} 分钟`);
   };
 
-  const buyCoopSupply = (id: CoopSupply) => {
-    if (!beginVendorAction("farmer") || gear.coop[id]) return;
-    const price = vendorPrice("farmer", COOP_SUPPLIES[id].price);
-    if (coins < price) return;
-    setCoins((value) => value - price);
-    setGear((value) => ({ ...value, coop: { ...value.coop, [id]: true } }));
-    showToast("鸡窝已安装" + COOP_SUPPLIES[id].label);
-  };
-
-  const buyOffer = (vendor: Vendor, offer: Offer) => {
-    if (!beginVendorAction(vendor)) return;
-    const window = marketWindow(eventTime());
-    if (window !== marketWindow(now)) return;
-    const key = vendor + ":" + offer.id;
-    const currentOffer = marketOffers(vendor, eventTime()).find(
-      (item) => item.id === offer.id,
-    );
-    if (
-      !currentOffer ||
-      level < offerLevel(currentOffer) ||
-      !offerRemaining(currentOffer, vendor, gear, eventTime())
-    )
-      return;
-    offer = currentOffer;
-    const purchases = gear.stockWindow === window ? gear.purchased : {};
-    const price = vendorPrice(vendor, offer.price);
-    if (coins < price) return;
-    const nextSeeds = offer.crop
-      ? { ...seeds, [offer.crop]: seeds[offer.crop] + 1 }
-      : seeds;
-    const nextExtras = offer.extra
-      ? { ...gear.extras, [offer.extra]: gear.extras[offer.extra] + 1 }
-      : gear.extras;
-    if (
-      gear.bagWear >= 100 ||
-      bagStacks(nextSeeds, economy.inventory, nextExtras, compost).length >
-        bagCap
-    )
-      return;
-    setSeeds(nextSeeds);
-    setCoins((c) => c - price);
-    setGear((g) => ({
-      ...g,
-      extras: nextExtras,
-      stockWindow: window,
-      purchased: { ...purchases, [key]: (purchases[key] ?? 0) + 1 },
-      rarePurchases: rareOffer(offer)
-        ? { day: realDate(eventTime()), count: 1 }
-        : g.rarePurchases,
-    }));
-  };
-
-  const smithService = (
-    service: "bag" | "can" | "bagRepair" | "canRepair" | "hoe",
-  ) => {
-    if (!beginVendorAction("smith")) return;
-    const base =
-      service === "bag"
-        ? UPGRADE_PRICES[gear.bag]
-        : service === "can"
-          ? UPGRADE_PRICES[canUpgrade]
-          : service === "bagRepair"
-            ? gear.bagWear
-            : service === "canRepair"
-              ? gear.rust
-              : 40 - gear.hoe;
-    if (!base) return;
-    const price = vendorPrice("smith", base);
-    if (coins < price) return;
-    setCoins((c) => c - price);
-    if (service === "can") {
-      setCanUpgrade((c) => c + 1);
-      setGear((g) => ({ ...g, rust: 0 }));
-    } else
-      setGear((g) =>
-        service === "bag"
-          ? { ...g, bag: g.bag + 1, bagWear: 0 }
-          : service === "bagRepair"
-            ? { ...g, bagWear: 0 }
-            : service === "canRepair"
-              ? { ...g, rust: 0 }
-              : { ...g, hoe: 40 },
-      );
+  const plantFromBag = (kind: CropKind, plotIndex: number): boolean => {
+    if (!beginAction()) return false;
+    const t = eventTime() + timeShift;
+    const target = plots[plotIndex];
+    if (!target || target.crop) {
+      showToast("这块地已经种了作物");
+      return false;
+    }
+    const approach = plotApproach(plotIndex);
+    moveTo(approach.x, approach.y);
+    const planted = plantPlotWithSeed(plotIndex, kind, t);
+    if (planted) onCloseBag();
+    return planted;
   };
 
   const pickStack = (stack: BagStack) => {
     setInspectCan(stack.type === "can");
     if (stack.type === "seed" && stack.kind) {
-      setSelected(stack.kind);
-      setSupply(null);
-      setFertilizing(false);
+      equipSeed(stack.kind);
       onCloseBag();
       showToast("已选中 " + CROP_ART[stack.kind].label + "种子");
     } else if (stack.type === "can")
@@ -1433,13 +1523,11 @@ export function useFarmPersistence({
       );
     else if (stack.type === "hoe") setBagDetail("锄头耐久 " + gear.hoe + "/40");
     else if (stack.type === "compost") {
-      setFertilizing(true);
-      setSupply(null);
+      equipCompost();
       onCloseBag();
       showToast("请选择要施肥的作物");
     } else if (stack.extra === "growth" || stack.extra === "repellent") {
-      setSupply(stack.extra);
-      setFertilizing(false);
+      equipSupply(stack.extra);
       onCloseBag();
       showToast("请选择要用药的作物");
     } else
@@ -1455,6 +1543,29 @@ export function useFarmPersistence({
               ].label
           : "旅行商人的铜铃纪念品",
       );
+  };
+
+  const resetFarm = async () => {
+    const syncFreshRefs = (at: number) => {
+      workResources.current = {
+        plots: Array.from({ length: PLOT_COUNT }, () => emptyPlot(at)),
+        water: 0,
+        waterCap: canCapacity(0),
+        timeShift: 0,
+        irrigation: 0,
+        rust: 0,
+        canTier: 0,
+      };
+      prevLevelRef.current = 1;
+      actionBusy.current = false;
+      settledResidentWork.current.clear();
+      lastWeatherPulseKey.current = "";
+      maintenanceCheckedDateRef.current = "";
+      horrorOvernightCheckedDayRef.current = 0;
+    };
+    syncFreshRefs(eventTime());
+    await resetFarmSave();
+    syncFreshRefs(eventTime());
   };
 
   const bulkHarvest = () => {
@@ -1479,13 +1590,13 @@ export function useFarmPersistence({
       showToast("水壶锈住了，请找铁匠清理");
       return;
     }
-    const wear = Math.max(1, 6 - canUpgrade);
+    const wear = canWaterRust(canUpgrade);
     const usable = Math.min(water, Math.ceil((100 - gear.rust) / wear));
     const result = waterFarmPlots(
       plots,
       usable,
       eventTime() + timeShift,
-      wetDuration(economy.irrigation),
+      wetDuration(maintenanceSuspended ? 0 : economy.irrigation),
     );
     if (!result.ids.length) {
       showToast("没有可浇的田地，或水壶已空");
@@ -1568,9 +1679,11 @@ export function useFarmPersistence({
     if (outcome.reward) {
       const reward = outcome.reward;
       if (reward.kind === "coins") setCoins((c) => c + reward.amount);
-      else if (reward.kind === "compost")
-        setCompost((c) => Math.min(5, c + reward.amount));
-      else if (reward.kind === "seed" && reward.crop) {
+      else if (reward.kind === "compost") {
+        if (bagStacks(seeds, economy.inventory, gear.extras, compost + reward.amount).length <= bagCap) {
+          setCompost((c) => c + reward.amount);
+        }
+      } else if (reward.kind === "seed" && reward.crop) {
         const rewardCrop = reward.crop;
         setSeeds((s) => ({
           ...s,
@@ -1605,6 +1718,10 @@ export function useFarmPersistence({
 
   function handleGiveDish(who: ResidentId, recipe: Recipe) {
     if (!loaded || loadFailed) return;
+    if (isMaintenanceSuspended(economy, eventTime())) {
+      showToast("今日维护费未缴，厨房暂停营业，请先在集市补缴");
+      return;
+    }
     const nextInventory = craft(economy.inventory, recipe, coins);
     if (!nextInventory) {
       showToast(`材料或dark币不足，暂无法现做${recipe.label}`);
@@ -1615,22 +1732,40 @@ export function useFarmPersistence({
     applyGiftToResident(who, recipe.id);
   }
 
+  function handleGiveCharm(who: ResidentId) {
+    if (!loaded || loadFailed || gear.extras.charm <= 0) return;
+    setGear((prev) => ({
+      ...prev,
+      extras: { ...prev.extras, charm: Math.max(0, prev.extras.charm - 1) },
+    }));
+    applyGiftToResident(who, "charm");
+  }
+
   function handleFulfillWish(wish: ResidentWish) {
-    if (!loaded || loadFailed || wish.fulfilled) return;
-    const rest = consume(economy.inventory[wish.crop], wish.quantity);
+    if (!beginAction()) return;
+    const latestWish = dailyWishes.find((w) => w.id === wish.id);
+    if (!latestWish || latestWish.fulfilled || wish.fulfilled) return;
+    const rest = consume(economy.inventory[latestWish.crop], latestWish.quantity);
     if (!rest) {
-      showToast(`仓库里${giftLabel(wish.crop)}不足 ${wish.quantity} 份`);
+      showToast(`仓库里${giftLabel(latestWish.crop)}不足 ${latestWish.quantity} 份`);
       return;
     }
     const nowAt = eventTime();
-    setEconomy((prev) => ({
-      ...prev,
-      inventory: { ...prev.inventory, [wish.crop]: rest },
-    }));
-    setCoins((c) => c + wish.rewardCoins);
-    setCompost((c) => Math.min(5, c + 1));
+    const nextInv = { ...economy.inventory, [latestWish.crop]: rest };
+    setEconomy((prev) => {
+      const latestRest = consume(prev.inventory[latestWish.crop], latestWish.quantity);
+      if (!latestRest) return prev;
+      return {
+        ...prev,
+        inventory: { ...prev.inventory, [latestWish.crop]: latestRest },
+      };
+    });
+    setCoins((c) => c + latestWish.rewardCoins);
+    if (bagStacks(seeds, nextInv, gear.extras, compost + 1).length <= bagCap) {
+      setCompost((c) => c + 1);
+    }
     setMemories((prev) => {
-      const current = prev[wish.resident];
+      const current = prev[latestWish.resident];
       const boosted = recordVerifiedGiftMemory(
         {
           ...current,
@@ -1638,39 +1773,39 @@ export function useFarmPersistence({
           mood: "开心",
         },
         {
-          who: wish.resident,
-          itemId: wish.crop,
-          itemLabel: giftLabel(wish.crop),
-          quantity: wish.quantity,
+          who: latestWish.resident,
+          itemId: latestWish.crop,
+          itemLabel: giftLabel(latestWish.crop),
+          quantity: latestWish.quantity,
           tier: "loved",
           source: "wish",
-          note: `客人帮我实现了今日心愿，从背包实际送来 ${wish.quantity} 份${giftLabel(wish.crop)}（${wish.reason}），特别暖心。`,
+          note: `客人帮我实现了今日心愿，从背包实际送来 ${latestWish.quantity} 份${giftLabel(latestWish.crop)}（${latestWish.reason}），特别暖心。`,
           at: nowAt,
         },
       );
-      return { ...prev, [wish.resident]: boosted };
+      return { ...prev, [latestWish.resident]: boosted };
     });
     const thankLine =
-      wish.resident === "chicken"
-        ? `咕咕咕！太好啦，收到 ${wish.quantity} 份${giftLabel(wish.crop)}，坤坤把小奖励偷偷塞给你！`
-        : `哇，真的送来 ${wish.quantity} 份${giftLabel(wish.crop)}啦！正好派上大用场，这 ${wish.rewardCoins} dark币和有机肥你一定要收下！`;
+      latestWish.resident === "chicken"
+        ? `咕咕咕！太好啦，收到 ${latestWish.quantity} 份${giftLabel(latestWish.crop)}，坤坤把小奖励偷偷塞给你！`
+        : `哇，真的送来 ${latestWish.quantity} 份${giftLabel(latestWish.crop)}啦！正好派上大用场，这 ${latestWish.rewardCoins} dark币和有机肥你一定要收下！`;
     setThreads((prev) => ({
       ...prev,
-      [wish.resident]: [
-        ...prev[wish.resident],
+      [latestWish.resident]: [
+        ...prev[latestWish.resident],
         {
           id: `wish-${chatId()}`,
           role: "user" as const,
-          text: `（帮你实现心愿：送来 ${wish.quantity} 份${giftLabel(wish.crop)}）`,
+          text: `（帮你实现心愿：送来 ${latestWish.quantity} 份${giftLabel(latestWish.crop)}）`,
           gift: {
             kind: "wish" as const,
-            itemLabel: giftLabel(wish.crop),
-            itemId: wish.crop,
-            quantity: wish.quantity,
-            recipientName: RESIDENTS[wish.resident].name,
+            itemLabel: giftLabel(latestWish.crop),
+            itemId: latestWish.crop,
+            quantity: latestWish.quantity,
+            recipientName: RESIDENTS[latestWish.resident].name,
             tier: "loved" as const,
             affinityDelta: 8,
-            rewardLabel: `${wish.rewardCoins} dark币 · 1 有机肥`,
+            rewardLabel: `${latestWish.rewardCoins} dark币 · 1 有机肥`,
             inventoryConsumed: true,
           },
         },
@@ -1685,18 +1820,19 @@ export function useFarmPersistence({
       const baseWishes =
         prev.wishes &&
         prev.wishes.length > 0 &&
-        prev.wishes[0].date === wish.date
+        prev.wishes[0].date === latestWish.date
           ? prev.wishes
           : dailyWishes;
+      if (baseWishes.some((w) => w.id === latestWish.id && w.fulfilled)) return prev;
       const nextWishes = baseWishes.map((w) =>
-        w.id === wish.id ? { ...w, fulfilled: true } : w,
+        w.id === latestWish.id ? { ...w, fulfilled: true } : w,
       );
       const rumor = {
-        id: `wish-rumor-${nowAt}-${wish.resident}`,
-        title: `${RESIDENTS[wish.resident].name}的今日心愿实现啦`,
-        detail: `客人贴心送来 ${wish.quantity} 份${giftLabel(wish.crop)}，${RESIDENTS[wish.resident].name}乐得合不拢嘴。`,
+        id: `wish-rumor-${nowAt}-${latestWish.resident}`,
+        title: `${RESIDENTS[latestWish.resident].name}的今日心愿实现啦`,
+        detail: `客人贴心送来 ${latestWish.quantity} 份${giftLabel(latestWish.crop)}，${RESIDENTS[latestWish.resident].name}乐得合不拢嘴。`,
         kind: "rumor" as const,
-        knownBy: [wish.resident],
+        knownBy: [latestWish.resident],
         hotspot: "plaza" as const,
         createdAt: nowAt,
         expiresAt: nowAt + 12 * 3600_000,
@@ -1713,7 +1849,7 @@ export function useFarmPersistence({
       };
     });
     showToast(
-      `实现${RESIDENTS[wish.resident].name}的心愿！+${wish.rewardCoins} dark币 · +1 有机肥 · +8 好感`,
+      `实现${RESIDENTS[latestWish.resident].name}的心愿！+${latestWish.rewardCoins} dark币 · +1 有机肥 · +8 好感`,
     );
   }
 
@@ -1731,14 +1867,22 @@ export function useFarmPersistence({
       topic,
       at: nowAt,
     });
+    const capped = applyDailyStudyCoinCap(economy, res.rewardCoins, nowAt);
+    setEconomy((prev) =>
+      applyDailyStudyCoinCap(prev, res.rewardCoins, nowAt).nextEconomy,
+    );
     setMemories(res.nextMemories);
-    setCoins((c) => c + res.rewardCoins);
-    if (res.rewardCompost > 0)
-      setCompost((c) => Math.min(5, c + res.rewardCompost));
+    if (capped.grantedCoins > 0) setCoins((c) => c + capped.grantedCoins);
+    if (res.rewardCompost > 0 && bagStacks(seeds, economy.inventory, gear.extras, compost + res.rewardCompost).length <= bagCap)
+      setCompost((c) => c + res.rewardCompost);
     setTimeShift((s) => s + res.growthBoostMs);
     setTown((prev) => ({ ...prev, focus: res.nextStats }));
+    const coinText =
+      capped.grantedCoins > 0
+        ? `+${capped.grantedCoins} dark币`
+        : "今日学习领币已达 60 上限";
     showToast(
-      `伴读完成！+${res.rewardCoins} dark币${res.rewardCompost ? " · +1 有机肥" : ""} · 作物加速生长`,
+      `伴读完成！${coinText}${res.rewardCompost ? " · +1 有机肥" : ""} · 作物加速生长${capped.cappedOut && capped.grantedCoins > 0 ? "（已达每日 60 币上限）" : ""}`,
     );
     return res.note;
   }
@@ -1779,13 +1923,87 @@ export function useFarmPersistence({
     return res.postcard;
   }
 
+  function handleSpendFishingBait(): { ok: boolean; label: string } {
+    if (fishingBook.rodBroken) {
+      return { ok: false, label: `鱼竿断线中，需花 ${FISHING_ROD_REPAIR_COST} dark币修好后再甩竿` };
+    }
+    const nowAt = eventTime();
+    if (fishingDailyRemaining(fishingBook, nowAt) <= 0) {
+      return { ok: false, label: `今日鱼群已歇息（${FISHING_DAILY_CAST_LIMIT}/${FISHING_DAILY_CAST_LIMIT} 竿），明天再来吧` };
+    }
+    if (economy.inventory.wheat.normal > 0) {
+      const rest = consume(economy.inventory.wheat, 1);
+      if (rest) {
+        setEconomy((prev) => ({ ...prev, inventory: { ...prev.inventory, wheat: rest } }));
+        setTown((prev) => ({ ...prev, fishing: recordFishingCast(prev.fishing ?? emptyFishingBook(), nowAt) }));
+        return { ok: true, label: "1 份普通小麦作饵" };
+      }
+    }
+    if (coins >= FISHING_BAIT_COIN_COST) {
+      setCoins((c) => Math.max(0, c - FISHING_BAIT_COIN_COST));
+      setTown((prev) => ({ ...prev, fishing: recordFishingCast(prev.fishing ?? emptyFishingBook(), nowAt) }));
+      return { ok: true, label: `${FISHING_BAIT_COIN_COST} dark币购买鱼饵` };
+    }
+    return {
+      ok: false,
+      label: `没有普通小麦，且不足 ${FISHING_BAIT_COIN_COST} dark币买饵`,
+    };
+  }
+
+  function handleFishingMiss(): { rodBroken: boolean } {
+    const rodBroken = Math.random() < FISHING_MISS_BREAK_CHANCE;
+    setTown((prev) => ({
+      ...prev,
+      fishing: {
+        ...(prev.fishing ?? emptyFishingBook()),
+        totalCasts: (prev.fishing?.totalCasts ?? 0) + 1,
+        ...(rodBroken ? { rodBroken: true } : {}),
+      },
+    }));
+    if (rodBroken) {
+      showToast(`鱼挣脱把鱼线扯断了！需 ${FISHING_ROD_REPAIR_COST} dark币修竿`);
+    }
+    return { rodBroken };
+  }
+
+  function handleRepairFishingRod(): boolean {
+    if (!beginAction()) return false;
+    if (!fishingBook.rodBroken) return false;
+    if (coins < FISHING_ROD_REPAIR_COST) {
+      showToast(`修竿需要 ${FISHING_ROD_REPAIR_COST} dark币`);
+      return false;
+    }
+    setCoins((c) => Math.max(0, c - FISHING_ROD_REPAIR_COST));
+    setTown((prev) => {
+      const curBook = prev.fishing ?? emptyFishingBook();
+      if (!curBook.rodBroken) return prev;
+      return {
+        ...prev,
+        fishing: {
+          ...curBook,
+          rodBroken: false,
+        },
+      };
+    });
+    playSfx("farm_level_up", { volume: 0.65 });
+    showToast(`鱼竿已换新线（-${FISHING_ROD_REPAIR_COST} dark币）`);
+    return true;
+  }
+
   function handleFishingCatch(outcome: CatchOutcome) {
     const nextBook = applyFishingCatch(fishingBook, outcome);
     setTown((prev) => ({ ...prev, fishing: nextBook }));
     if (outcome.kind === "bottle") {
-      setCoins((c) => c + outcome.bottle.bonusCoins);
+      const canAddCompost =
+        outcome.isNewBottle &&
+        bagStacks(seeds, economy.inventory, gear.extras, compost + 1).length <= bagCap;
+      if (canAddCompost) {
+        setCompost((c) => c + 1);
+      }
       showToast(
-        `捞到漂流瓶「${outcome.bottle.title}」· +${outcome.bottle.bonusCoins} dark币`,
+        outcome.isNewBottle
+          ? `捞到新漂流瓶「${outcome.bottle.title}」${canAddCompost ? " · +1 有机肥" : " · 已入图鉴"}`
+          : `再次捞到「${outcome.bottle.title}」，重温了一份温柔纸条`,
       );
     } else {
       if (outcome.luckyBonus) {
@@ -1804,55 +2022,79 @@ export function useFarmPersistence({
   }
 
   function handleSellFish(fish: FishKind) {
+    if (!beginAction()) return;
     const res = sellFishFromBook(fishingBook, fish);
     if (res.sold <= 0) return;
-    setTown((prev) => ({ ...prev, fishing: res.nextBook }));
+    setTown((prev) => {
+      const curBook = prev.fishing ?? emptyFishingBook();
+      const latestRes = sellFishFromBook(curBook, fish);
+      if (latestRes.sold <= 0) return prev;
+      return { ...prev, fishing: latestRes.nextBook };
+    });
     setCoins((c) => c + res.earned);
     showToast(`出售 ${res.sold} 条${FISH_META[fish].label} · +${res.earned} dark币`);
   }
 
   function handleCookFishSoup() {
+    if (!beginAction()) return;
     const res = cookFishSoupFromBook(fishingBook);
     if (!res.ok) {
       showToast("鱼篓里没有可用于煲汤的银鲫或锦鲤");
       return;
     }
     const nowAt = eventTime();
-    setCoins((c) => c + 64);
+    const today = realDate(nowAt);
+    const alreadySoupToday = fishingBook.soupDate === today;
     setMemories((prev) => {
       const next = { ...prev };
       for (const id of RESIDENT_IDS) {
+        const shifted = shiftResidentMemoryEmotion(
+          next[id],
+          id,
+          { joy: 10, energy: 6, calm: 6, social: 8, reason: "喝了刚炖好的鲜鱼豆腐汤" },
+          nowAt,
+        );
         next[id] = {
-          ...next[id],
-          affinity: Math.min(100, next[id].affinity + 1),
+          ...shifted,
+          affinity: alreadySoupToday ? shifted.affinity : Math.min(100, shifted.affinity + 2),
           mood: "开心",
         };
       }
       return next;
     });
-    setTown((prev) => ({
-      ...prev,
-      fishing: res.nextBook,
-      events: [
-        ...prev.events.filter((ev) => ev.expiresAt > nowAt),
-        {
-          id: `fish-soup-${nowAt}`,
-          title: "院子里飘起鲜鱼豆腐汤的香味",
-          detail:
-            "顾用刚从池塘钓起的新鲜河鱼熬了一大锅奶白鲜鱼汤，全家人都闻香而来。",
-          kind: "rumor" as const,
-          knownBy: ["gu", "weigang"] as ResidentId[],
-          hotspot: "houseDoor" as const,
-          createdAt: nowAt,
-          expiresAt: nowAt + 12 * 3600_000,
-        },
-      ].slice(-12),
-    }));
+    setTown((prev) => {
+      const curBook = prev.fishing ?? emptyFishingBook();
+      const latestRes = cookFishSoupFromBook(curBook);
+      if (!latestRes.ok) return prev;
+      return {
+        ...prev,
+        fishing: { ...latestRes.nextBook, soupDate: today },
+        events: [
+          ...prev.events.filter((ev) => ev.expiresAt > nowAt),
+          {
+            id: `fish-soup-${nowAt}`,
+            title: "院子里飘起鲜鱼豆腐汤的香味",
+            detail:
+              "顾用刚从池塘钓起的新鲜河鱼熬了一大锅奶白鲜鱼汤，全家人都闻香而来。",
+            kind: "rumor" as const,
+            knownBy: ["gu", "weigang"] as ResidentId[],
+            hotspot: "houseDoor" as const,
+            createdAt: nowAt,
+            expiresAt: nowAt + 12 * 3600_000,
+          },
+        ].slice(-12),
+      };
+    });
     playSfx("farm_cook", { volume: 0.76 });
-    showToast("炖好一锅鲜鱼豆腐汤！+64 dark币 · 全员好感 +1");
+    showToast(
+      alreadySoupToday
+        ? "又炖好一锅鲜鱼豆腐汤！大家心情愉悦（今日全员好感加成已生效过）"
+        : "炖好一锅鲜鱼豆腐汤！全员好感 +2 · 心情大好",
+    );
   }
 
   function handleClaimStoryChapter(who: ResidentId) {
+    if (!beginAction()) return;
     const nowAt = eventTime();
     const res = claimStoryChapter({
       who,
@@ -1863,18 +2105,92 @@ export function useFarmPersistence({
     });
     if (!res) return;
     setMemories(res.nextMemories);
-    setTown((prev) => ({ ...prev, stories: res.nextProgress }));
-    setCoins((c) => c + res.chapter.rewardCoins);
-    if (res.chapter.rewardCompost > 0)
-      setCompost((c) => Math.min(5, c + res.chapter.rewardCompost));
+    setTown((prev) => {
+      const curStories = prev.stories ?? emptyStoryProgress();
+      if ((curStories.acts[who] ?? 0) >= res.chapter.act) return prev;
+      return { ...prev, stories: res.nextProgress };
+    });
+    if (res.chapter.rewardCoins > 0) {
+      setCoins((c) => c + res.chapter.rewardCoins);
+    }
+    if (res.chapter.rewardCompost > 0 && bagStacks(seeds, economy.inventory, gear.extras, compost + res.chapter.rewardCompost).length <= bagCap)
+      setCompost((c) => c + res.chapter.rewardCompost);
+    if (res.chapter.rewardGrowthMin && res.chapter.rewardGrowthMin > 0) {
+      setTimeShift((s) => s + res.chapter.rewardGrowthMin! * MINUTE);
+    }
     playSfx("farm_level_up", { volume: 0.74 });
+    const parts = [
+      res.chapter.rewardCompost > 0 ? `+${res.chapter.rewardCompost} 有机肥` : "",
+      res.chapter.rewardGrowthMin ? `生长加速 ${res.chapter.rewardGrowthMin} 分钟` : "",
+    ].filter(Boolean);
     showToast(
-      `解锁${RESIDENTS[who].name}第 ${res.chapter.act} 幕「${res.chapter.title}」· +${res.chapter.rewardCoins} dark币`,
+      `解锁${RESIDENTS[who].name}第 ${res.chapter.act} 幕「${res.chapter.title}」${parts.length ? ` · ${parts.join(" · ")}` : ""}`,
     );
   }
 
+  function handleHostFamilyFeast() {
+    if (!beginAction()) return;
+    const nowAt = eventTime();
+    const today = realDate(nowAt);
+    const used = economy.feastCount?.date === today ? economy.feastCount.count : 0;
+    if (used >= FEAST_DAILY_LIMIT) {
+      showToast(`今天已经举办过 ${FEAST_DAILY_LIMIT} 次丰盛加餐了，明天再来`);
+      return;
+    }
+    if (coins < FEAST_COST) {
+      showToast(`全家丰盛加餐需要 ${FEAST_COST} dark币`);
+      return;
+    }
+    setCoins((c) => Math.max(0, c - FEAST_COST));
+    setEconomy((prev) => ({
+      ...prev,
+      feastCount: { date: today, count: used + 1 },
+    }));
+    setTimeShift((s) => s + 45 * MINUTE);
+    setMemories((prev) => {
+      const next = { ...prev };
+      for (const id of RESIDENT_IDS) {
+        const shifted = shiftResidentMemoryEmotion(
+          next[id],
+          id,
+          { joy: 16, energy: 18, calm: 12, social: 14, reason: "全家围坐享用了丰盛加餐" },
+          nowAt,
+        );
+        next[id] = {
+          ...shifted,
+          affinity: Math.min(100, shifted.affinity + 3),
+          mood: "开心",
+        };
+      }
+      return next;
+    });
+    setTown((prev) => ({
+      ...prev,
+      visitors: applySleepDeprivationRecovery(
+        prev.visitors ?? emptyVisitorState(),
+        "meal",
+        nowAt,
+      ),
+      events: [
+        ...prev.events.filter((ev) => ev.expiresAt > nowAt),
+        {
+          id: `family-feast-${nowAt}`,
+          title: "院子里办了一场丰盛加餐",
+          detail: "客人掏腰包置办了一大桌好菜，一家人吃得暖融融，干活更有干劲了。",
+          kind: "rumor" as const,
+          knownBy: [...RESIDENT_IDS],
+          hotspot: "plaza" as const,
+          createdAt: nowAt,
+          expiresAt: nowAt + 14 * 3600_000,
+        },
+      ].slice(-12),
+    }));
+    playSfx("farm_cook", { volume: 0.78 });
+    showToast(`全家丰盛加餐开席！-${FEAST_COST} dark币 · 全员好感+3 · 作物加速 45 分钟`);
+  }
+
   function handleBuyDecor(id: DecorId) {
-    if (!loaded || loadFailed || decorState.owned.includes(id)) return;
+    if (!beginAction() || decorState.owned.includes(id)) return;
     const item = getDecorMeta(id);
     if (coins < item.price) {
       showToast(`dark币不足，需要 ${item.price} dark币`);
@@ -1891,18 +2207,26 @@ export function useFarmPersistence({
             : "gu";
     const ev = buildDecorAnnouncementEvent(id, firstNoticer, nowAt);
     setCoins((c) => Math.max(0, c - item.price));
-    setTown((prev) => ({
-      ...prev,
-      decor: {
-        owned: [...decorState.owned, id],
-        placed: [...decorState.placed, id],
-        announced: [...decorState.announced, id],
-      },
-      events: [
-        ...prev.events.filter((e) => e.expiresAt > nowAt && e.title !== ev.title),
-        ev,
-      ].slice(-12),
-    }));
+    setTown((prev) => {
+      const curDecor = prev.decor ?? emptyDecorState();
+      if (curDecor.owned.includes(id)) return prev;
+      return {
+        ...prev,
+        decor: {
+          owned: [...curDecor.owned, id],
+          placed: curDecor.placed.includes(id)
+            ? curDecor.placed
+            : [...curDecor.placed, id],
+          announced: curDecor.announced.includes(id)
+            ? curDecor.announced
+            : [...curDecor.announced, id],
+        },
+        events: [
+          ...prev.events.filter((e) => e.expiresAt > nowAt && e.title !== ev.title),
+          ev,
+        ].slice(-12),
+      };
+    });
     showToast(
       `已购置并摆出「${item.label}」！${RESIDENTS[firstNoticer].name}一眼就注意到啦`,
     );
@@ -1959,7 +2283,15 @@ export function useFarmPersistence({
     setTown((prev) => {
       const curIds = prev.tuckedIn?.day === day ? prev.tuckedIn.ids : [];
       if (curIds.includes(who)) return prev;
-      return { ...prev, tuckedIn: { day, ids: [...curIds, who] } };
+      return {
+        ...prev,
+        tuckedIn: { day, ids: [...curIds, who] },
+        visitors: applySleepDeprivationRecovery(
+          prev.visitors ?? emptyVisitorState(),
+          "tuck_in",
+          nowAt,
+        ),
+      };
     });
     setMemories((prev) => ({
       ...prev,
@@ -1967,7 +2299,10 @@ export function useFarmPersistence({
         ...shiftResidentMemoryEmotion(
           prev[who],
           who,
-          sleepTransitionEmotionDelta({ actorId: who, action: "tuck_in" }),
+          {
+            ...sleepTransitionEmotionDelta({ actorId: who, action: "tuck_in" }),
+            energy: 12,
+          },
           nowAt,
         ),
         affinity: Math.min(100, prev[who].affinity + 2),
@@ -1989,7 +2324,9 @@ export function useFarmPersistence({
           ...curV,
           horrorActive: true,
           lastHorrorDay: day,
+          horrorTriggeredAt: nowAt,
           sleepDeprivedDay: day,
+          sleepDeprivedSeverity: "mild",
         },
         events: [
           ...prev.events.filter(
@@ -2085,18 +2422,49 @@ export function useFarmPersistence({
     applyVisitorGift(who, recipe.id);
   }
 
-  function handleBanishHorror(method: HorrorBanishMethod) {
+  function handleBanishHorror(method: HorrorBanishMethod): boolean {
+    if (!beginAction() || !visitorState.horrorActive) return false;
     const nowAt = eventTime();
     const res = resolveHorrorBanish(method, nowAt);
-    setCoins((c) => c + res.rewardCoins);
+    const cost = res.rewardCoins < 0 ? Math.abs(res.rewardCoins) : 0;
+    if (cost > 0 && coins < cost) {
+      showToast(`dark币不足，需要 ${cost} dark币`);
+      return false;
+    }
+    if (res.rewardCoins !== 0) {
+      setCoins((c) => Math.max(0, c + res.rewardCoins));
+    }
+    setMemories((prev) => {
+      const next = { ...prev };
+      for (const id of RESIDENT_IDS) {
+        next[id] = shiftResidentMemoryEmotion(
+          next[id],
+          id,
+          {
+            joy: method === "trick_foreign_girl" ? 8 : 3,
+            calm: 6,
+            reason: "恐怖徐睡阴终于被赶出农场啦",
+          },
+          nowAt,
+        );
+      }
+      return next;
+    });
     setTown((prev) => {
       const curV = prev.visitors ?? emptyVisitorState();
+      if (!curV.horrorActive) return prev;
+      const deprivation = computeHorrorSleepDeprivation({
+        triggeredAt: curV.horrorTriggeredAt || nowAt,
+        banishedAt: nowAt,
+        day,
+      });
       return {
         ...prev,
         visitors: {
           ...curV,
           horrorActive: false,
           horrorBanishedCount: curV.horrorBanishedCount + 1,
+          ...deprivation,
         },
         events: [
           ...prev.events.filter(
@@ -2115,6 +2483,7 @@ export function useFarmPersistence({
     }));
     playSfx("horror_banish", { ignoreCooldown: true, volume: 0.78 });
     showToast(res.toast);
+    return true;
   }
 
   function handleTriggerRandomEvent(force = true) {
@@ -2124,6 +2493,8 @@ export function useFarmPersistence({
       weather,
       rainbow,
       period,
+      season,
+      sleepingResidents,
       activeVisitor: activeNormalVisitor,
       at: nowAt,
       force,
@@ -2148,30 +2519,87 @@ export function useFarmPersistence({
     }
   }
 
-  function handleResolveRandomEvent(choice: FarmRandomEventChoice) {
-    const ev = activeRandomEvent;
+  function handleResolveRandomEvent(
+    choice: FarmRandomEventChoice,
+    options?: {
+      stars?: RandomEventStars;
+      skipped?: boolean;
+      replay?: boolean;
+      riskRoll?: number;
+      targetEvent?: FarmRandomEventDef;
+    },
+  ) {
+    const ev = options?.targetEvent ?? activeRandomEvent;
     if (!ev) return;
     const nowAt = eventTime();
-    if (choice.coins) setCoins((c) => c + (choice.coins ?? 0));
-    if (choice.compost) setCompost((n) => n + (choice.compost ?? 0));
-    if (choice.waterRefill)
-      setWater((w) => Math.min(waterCap, w + (choice.waterRefill ?? 0)));
-    if (choice.growthBoostMinutes)
-      setTimeShift((s) => s + (choice.growthBoostMinutes ?? 0) * MINUTE);
+    const stars: RandomEventStars = options?.stars ?? 1;
+    const isReplay = options?.replay === true;
 
+    if (isReplay) {
+      setTown((prev) => ({
+        ...prev,
+        randomEvents: recordRandomEventCompletion(
+          prev.randomEvents ?? emptyRandomEventState(),
+          ev.id,
+          choice.id,
+          stars,
+          nowAt,
+          true,
+        ),
+      }));
+      onCloseRandomEventModal();
+      showToast(`重温「${ev.title}」完成（${"★".repeat(stars)}），奇遇志已记录`);
+      return;
+    }
+
+    const reward = computeRandomEventReward(choice, stars, {
+      riskRoll: options?.riskRoll,
+    });
+    if (reward.coins !== 0) setCoins((c) => Math.max(0, c + reward.coins));
+    if (reward.compost > 0) setCompost((n) => n + reward.compost);
+    if (reward.waterRefill > 0)
+      setWater((w) => Math.min(waterCap, w + reward.waterRefill));
+    if (reward.growthBoostMinutes > 0)
+      setTimeShift((s) => s + reward.growthBoostMinutes * MINUTE);
+    if (reward.toolWearDelta > 0) {
+      setGear((g) => ({
+        ...g,
+        rust: Math.min(100, g.rust + reward.toolWearDelta),
+        bagWear: Math.min(100, g.bagWear + reward.toolWearDelta),
+      }));
+    }
+
+    const episodeText = formatRandomEventEpisode(
+      ev,
+      choice,
+      stars,
+      reward.perfectTriggered,
+    );
     setMemories((prev) => {
       const next = { ...prev };
       for (const id of ev.participants) {
         const shifted = shiftResidentMemoryEmotion(
           next[id],
           id,
-          choice.emotionDelta,
+          reward.emotionDelta,
           nowAt,
         );
-        next[id] = {
+        const withAffinity = {
           ...shifted,
-          affinity: Math.min(100, shifted.affinity + (choice.affinityDelta ?? 0)),
+          affinity: Math.min(100, shifted.affinity + reward.affinityDelta),
         };
+        next[id] = appendEpisode(withAffinity, {
+          id: `re-${ev.id}-${nowAt}-${id}`,
+          kind: "npc_talk",
+          source: "system",
+          text: episodeText,
+          actors: ["player", ...ev.participants.filter((pid) => pid !== id)],
+          tags: [ev.badge, "奇遇", ...extractMemoryTags(episodeText)].slice(0, 12),
+          importance: reward.perfectTriggered ? 8 : 6,
+          ...(reward.perfectTriggered ? { emotion: "happy" } : {}),
+          privacy: "public",
+          at: nowAt,
+        });
       }
       return next;
     });
@@ -2179,12 +2607,30 @@ export function useFarmPersistence({
     if (ev.preferredVisitor === "dafeiyu" && whaleSyncEnabled) {
       useWhaleMemory
         .getState()
-        .applyMood(farmDeltaToWhaleEmotionDelta(choice.emotionDelta), nowAt);
+        .applyMood(farmDeltaToWhaleEmotionDelta(reward.emotionDelta), nowAt);
       useWhaleMemory.getState().bumpBond("interaction", nowAt);
     }
 
     setTown((prev) => {
       const prevRE = prev.randomEvents ?? emptyRandomEventState();
+      const nextRandomEvents = recordRandomEventCompletion(
+        prevRE,
+        ev.id,
+        choice.id,
+        stars,
+        nowAt,
+        false,
+      );
+      const nextStories = ev.albumMoment
+        ? appendEncounterAlbumMoment(prev.stories ?? emptyStoryProgress(), {
+            id: `re-${ev.id}`,
+            resident: ev.albumMoment.resident,
+            title: ev.albumMoment.title,
+            quote: ev.albumMoment.quote,
+            day,
+            at: nowAt,
+          })
+        : prev.stories;
       const extraEvent = choice.rumorTitle
         ? [
             {
@@ -2205,22 +2651,259 @@ export function useFarmPersistence({
           ...prev.events.filter((e) => e.expiresAt > nowAt),
           ...extraEvent,
         ].slice(-12),
-        randomEvents: {
-          activeEventId: null,
-          activeTriggeredAt: 0,
-          lastResolvedAt: nowAt,
-          recentIds: [
-            ...prevRE.recentIds.filter((id) => id !== ev.id),
-            ev.id,
-          ].slice(-8),
-          resolvedCount: prevRE.resolvedCount + 1,
-        },
+        randomEvents: nextRandomEvents,
+        ...(nextStories !== undefined ? { stories: nextStories } : {}),
       };
     });
 
     onCloseRandomEventModal();
+    if (!reward.riskFailed) onHeroHappyPulse();
+    showToast(reward.outcomeText);
+  }
+
+  function handleClaimRandomEventMilestone(milestoneCount: number) {
+    if (!beginAction()) return;
+    const res = claimRandomEventMilestone(randomEventState, milestoneCount);
+    if (!res) return;
+    if (res.milestone.coins > 0) setCoins((c) => c + res.milestone.coins);
+    if (res.milestone.compost > 0) setCompost((n) => n + res.milestone.compost);
+    setTown((prev) => ({
+      ...prev,
+      randomEvents: res.nextState,
+    }));
+    playSfx("farm_level_up", { volume: 0.74 });
+    const parts = [
+      res.milestone.coins > 0 ? `+${res.milestone.coins} dark币` : "",
+      res.milestone.compost > 0 ? `+${res.milestone.compost} 有机肥` : "",
+    ].filter(Boolean);
+    showToast(`解锁奇遇里程碑「${res.milestone.title}」· ${parts.join(" · ")}`);
+  }
+
+  /* ---------------- 大户型农舍交互与状态变更 ---------------- */
+  function handlePickUpClutter(itemId: YujieClutterId, byYujie = false) {
+    if (!loaded || loadFailed) return;
+    const nowAt = eventTime();
+    const nextHouse = removeYujieClutterItem(houseState, itemId, nowAt);
+    if (nextHouse === houseState) return;
+    const clearedAll = nextHouse.yujieClutter.items.length === 0;
+    setTown((prev) => ({
+      ...prev,
+      house: removeYujieClutterItem(prev.house ?? emptyHouseState(day), itemId, nowAt),
+    }));
+    setMemories((prev) => {
+      const shifted = shiftResidentMemoryEmotion(
+        prev.yujie,
+        "yujie",
+        clearedAll
+          ? { joy: 10, calm: 8, reason: "房间被收拾得干干净净，玉洁嘴硬又开心" }
+          : { joy: 4, calm: 3, reason: "地板上的衣服被收进衣柜了" },
+        nowAt,
+      );
+      return {
+        ...prev,
+        yujie: {
+          ...shifted,
+          affinity: Math.min(100, shifted.affinity + (clearedAll ? 2 : 1)),
+        },
+      };
+    });
+    if (clearedAll) {
+      playSfx("farm_level_up", { volume: 0.68 });
+      showToast(
+        byYujie
+          ? "玉洁把最后一件也叠进衣柜啦，屋里瞬间清爽！（玉洁好感 +2）"
+          : "玉洁的房间收拾得干干净净啦！他嘴硬着夸了你两句（好感 +2）",
+      );
+    } else {
+      showToast(
+        byYujie
+          ? `玉洁嘀咕着把衣物叠好收起来了（还剩 ${nextHouse.yujieClutter.items.length} 件）`
+          : `帮玉洁收好了一件衣服（还剩 ${nextHouse.yujieClutter.items.length} 件 · 好感 +1）`,
+      );
+    }
+  }
+
+  function handleToggleTv() {
+    if (!loaded || loadFailed) return;
+    const nextOn = !houseState.tv.on;
+    setTown((prev) => ({
+      ...prev,
+      house: toggleHouseTv(prev.house ?? emptyHouseState(day)),
+    }));
+    showToast(
+      nextOn
+        ? `打开了客厅电视 · 正在播放「${TV_CHANNELS[houseState.tv.channel].label}」`
+        : "已关上客厅电视",
+    );
+  }
+
+  function handleChangeTvChannel(channel: TVChannelId) {
+    if (!loaded || loadFailed) return;
+    setTown((prev) => ({
+      ...prev,
+      house: cycleHouseTvChannel(prev.house ?? emptyHouseState(day), channel),
+    }));
+    showToast(`客厅电视已切台到「${TV_CHANNELS[channel].label}」`);
+  }
+
+  function handleEatMeal() {
+    if (!beginAction()) return;
+    const nowAt = eventTime();
+    const d = new Date(now);
+    const curMeal = resolveMealWindow(d.getHours(), d.getMinutes(), day);
+    const windowKey = curMeal.active ? curMeal.windowKey : `d${day}#meal-${d.getHours()}`;
+    const firstMealInWindow = houseState.dining.lastMealWindowKey !== windowKey;
+    setTown((prev) => ({
+      ...prev,
+      house: markMealEaten(prev.house ?? emptyHouseState(day), windowKey),
+      visitors: applySleepDeprivationRecovery(
+        prev.visitors ?? emptyVisitorState(),
+        "meal",
+        nowAt,
+      ),
+    }));
+    setMemories((prev) => {
+      const next = { ...prev };
+      for (const id of RESIDENT_IDS) {
+        const shifted = shiftResidentMemoryEmotion(
+          next[id],
+          id,
+          { joy: 12, energy: 22, calm: 8, social: 10, reason: "一家人围在餐桌前吃了顿热乎饭" },
+          nowAt,
+        );
+        next[id] = {
+          ...shifted,
+          affinity: firstMealInWindow ? Math.min(100, shifted.affinity + 1) : shifted.affinity,
+        };
+      }
+      return next;
+    });
+    playSfx("farm_cook", { volume: 0.72 });
+    showToast("一家人围桌吃得暖融融的，大家精力恢复了不少！");
+  }
+
+  function handleDrinkCalmingSoup() {
+    if (!beginAction()) return;
+    const nowAt = eventTime();
+    setTown((prev) => ({
+      ...prev,
+      house: markSoupCooked(prev.house ?? emptyHouseState(day), day),
+      visitors: applySleepDeprivationRecovery(
+        prev.visitors ?? emptyVisitorState(),
+        "soup",
+        nowAt,
+      ),
+    }));
+    setMemories((prev) => {
+      const next = { ...prev };
+      for (const id of RESIDENT_IDS) {
+        const shifted = shiftResidentMemoryEmotion(
+          next[id],
+          id,
+          { joy: 10, energy: 35, calm: 18, social: 6, reason: "喝了顾熬的热乎安神汤，瞬间清醒多了" },
+          nowAt,
+        );
+        next[id] = {
+          ...shifted,
+          mood: "开心",
+        };
+      }
+      return next;
+    });
+    playSfx("farm_cook", { volume: 0.76 });
+    showToast("喝下顾炖的热乎安神汤，全员困倦瞬间消除！");
+  }
+
+  function handleTriggerYardFeast() {
+    if (!beginAction()) return;
+    const nowAt = eventTime();
+    setTown((prev) => ({
+      ...prev,
+      house: triggerYardFeast(prev.house ?? emptyHouseState(day), nowAt),
+      events: [
+        ...prev.events.filter((ev) => ev.expiresAt > nowAt && ev.id !== `yard-feast-${day}`),
+        {
+          id: `yard-feast-${day}`,
+          title: "院子广场正在举办家庭聚餐",
+          detail: "全家人端着热菜热汤聚在院子广场围坐聊天，热闹极了。",
+          kind: "rumor" as const,
+          knownBy: [...RESIDENT_IDS],
+          hotspot: "plaza" as const,
+          createdAt: nowAt,
+          expiresAt: nowAt + 4 * 3600_000,
+        },
+      ].slice(-12),
+    }));
+    setMemories((prev) => {
+      const next = { ...prev };
+      for (const id of RESIDENT_IDS) {
+        next[id] = shiftResidentMemoryEmotion(
+          next[id],
+          id,
+          { joy: 10, energy: 14, social: 14, reason: "大家一起去院子广场聚餐啦" },
+          nowAt,
+        );
+      }
+      return next;
+    });
+    onCloseHouse();
+    playSfx("farm_cook", { volume: 0.76 });
+    showToast("已招呼全员出门聚餐！大伙儿正往院子广场集合～");
+  }
+
+  function handleViewPhotoFrame(frameId: HousePhotoFrameId) {
+    if (!loaded || loadFailed) return;
+    const nowAt = eventTime();
+    const res = markPhotoFrameViewed(houseState, frameId);
+    if (!res.firstTime) return;
+    setTown((prev) => ({
+      ...prev,
+      house: markPhotoFrameViewed(prev.house ?? emptyHouseState(day), frameId).nextState,
+    }));
+    setMemories((prev) => {
+      const shifted = shiftResidentMemoryEmotion(
+        prev[frameId],
+        frameId,
+        { joy: 12, calm: 6, social: 10, reason: "一起翻看了墙上的合照彩蛋" },
+        nowAt,
+      );
+      const withAffinity = {
+        ...shifted,
+        affinity: Math.min(100, shifted.affinity + 3),
+      };
+      return {
+        ...prev,
+        [frameId]: appendEpisode(withAffinity, {
+          id: `house-photo-${frameId}-${nowAt}`,
+          kind: "reflection",
+          source: "system",
+          text: `客人在我房间床头发现了那张珍藏的相框合照彩蛋，笑得挺开心。`,
+          actors: ["player"],
+          tags: ["相框", "合照", "彩蛋"],
+          importance: 7,
+          emotion: "happy",
+          privacy: "public",
+          at: nowAt,
+        }),
+      };
+    });
     onHeroHappyPulse();
-    showToast(choice.outcomeText);
+    showToast(`发现了${RESIDENTS[frameId].name}房间相框里的合照彩蛋！好感 +3`);
+  }
+
+  function handleFeedFish() {
+    if (!loaded || loadFailed) return;
+    const nowAt = eventTime();
+    setMemories((prev) => ({
+      ...prev,
+      weigang: shiftResidentMemoryEmotion(
+        prev.weigang,
+        "weigang",
+        { joy: 6, calm: 6, reason: "客人帮忙喂了房间里的小金鱼" },
+        nowAt,
+      ),
+    }));
+    showToast("撒了一小撮鱼食，小金鱼摆着尾巴浮上来冒泡啦～");
   }
 
   return {
@@ -2243,7 +2926,6 @@ export function useFarmPersistence({
     setGear,
     vendorMemories,
     setVendorMemories,
-    updateVendorMemory,
     water,
     setWater,
     canUpgrade,
@@ -2304,41 +2986,50 @@ export function useFarmPersistence({
     visitorState,
     activeVisitorVisit,
     activeNormalVisitor,
+    houseState,
+    yardFeastActive,
+    mealWindow,
+    sleepingResidents,
+    nightSoloEvent,
+    worldPresence,
+    worldPresenceSummary,
+    sleepStatus,
     sleepDeprived,
     activeFestival,
     storyBadgeCount,
     deliverableOrderList,
+    maintenanceSuspended,
     collectHarvest,
     executeResidentWork,
     executeAutonomousDuty,
-    beginVendorAction,
-    vendorPrice,
-    agreeVendorDiscount,
-    sellStock,
-    deliverOrder,
-    improveIrrigation,
-    makeRecipe,
-    buildKitchen,
-    rescueSeeds,
+    ...market,
     actOnPlot,
+    plantFromBag,
+    equipSeed,
+    equipCompost,
+    equipSupply,
+    clearTool,
+    resetFarm,
     fetchWater,
     doSleep,
     finishBugGame,
-    buyCoopSupply,
-    buyOffer,
-    smithService,
     pickStack,
     bulkHarvest,
     bulkWater,
     handleGiveCrop,
     handleGiveDish,
+    handleGiveCharm,
     handleFulfillWish,
     handleCompleteFocus,
     handleHostFestival,
+    handleSpendFishingBait,
+    handleFishingMiss,
+    handleRepairFishingRod,
     handleFishingCatch,
     handleSellFish,
     handleCookFishSoup,
     handleClaimStoryChapter,
+    handleHostFamilyFeast,
     handleBuyDecor,
     handleToggleDecor,
     handleWakeResident,
@@ -2349,6 +3040,15 @@ export function useFarmPersistence({
     handleBanishHorror,
     handleTriggerRandomEvent,
     handleResolveRandomEvent,
+    handleClaimRandomEventMilestone,
+    handlePickUpClutter,
+    handleToggleTv,
+    handleChangeTvChannel,
+    handleEatMeal,
+    handleDrinkCalmingSoup,
+    handleTriggerYardFeast,
+    handleViewPhotoFrame,
+    handleFeedFish,
   };
 }
 

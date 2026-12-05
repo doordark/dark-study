@@ -1,7 +1,7 @@
 import { BackupRestoreOptions } from "@/components/BackupRestoreOptions";
 import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
-import React, { Suspense, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Platform, StyleSheet, Text, View } from "react-native";
 
 import {
   prismAlert,
@@ -11,22 +11,40 @@ import {
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
-import { backupSummary, type Backup } from "@/utils/backup";
+import { pickBackupFile, saveBackupFile, type SelectedBackup } from "@/services/backupFiles";
+import { readLocalBackupImage } from "@/services/backupMedia";
+import { backupModuleNames, backupSummary } from "@/utils/backup";
+import { encodeBackupJson, prepareBackupArchive } from "@/utils/backupArchive";
 import { countDistinctCourses } from "@/utils/time";
 
-import { SettingsCategoryFallback } from "./SettingsShared";
+type Operation = "zip" | "json" | "pick" | "restore";
+type ImportMode = "merge" | "replace";
+type Feedback = { text: string; error?: boolean };
 
-const LazyWebdavSyncCard = React.lazy(() =>
-  import("@/components/WebdavSyncCard").then((m) => ({
-    default: m.WebdavSyncCard,
-  })),
-);
+function confirmPartialExport(omitted: number) {
+  return new Promise<boolean>(resolve => {
+    prismAlert(
+      "部分图片无法打包",
+      omitted + " 张本机图片已丢失、无法读取或超出容量限制。其他数据和可读取的图片仍可导出。",
+      [
+        { text: "取消", style: "cancel", onPress: () => resolve(false) },
+        { text: "继续导出", onPress: () => resolve(true) },
+      ],
+      { onDismiss: () => resolve(false) },
+    );
+  });
+}
 
 export function BackupSyncSettings() {
-  const [backup, setBackup] = useState<Backup | null>(null);
-  const [mode, setMode] = useState<"merge" | "replace">("merge");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [selection, setSelection] = useState<SelectedBackup | null>(null);
+  const [mode, setMode] = useState<ImportMode>("merge");
+  const [operation, setOperation] = useState<Operation | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [conflictCount, setConflictCount] = useState(0);
+  const inFlight = useRef(false);
+  const mounted = useRef(false);
+  const selectionRef = useRef<SelectedBackup | null>(null);
+  const restoringFile = useRef<SelectedBackup | null>(null);
   const schedules = useStore((s) => s.schedules);
   const activeSchedule = useActiveSchedule();
   const clearActiveCourses = useStore((s) => s.clearActiveCourses);
@@ -38,19 +56,139 @@ export function BackupSyncSettings() {
   const hintSize = useScaledFont(12);
   const blockBg = usePrismNestedFill("block");
 
-  const run = async (action: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(true);
-    setMessage("");
+  const busy = Boolean(operation);
+  const isWeb = Platform.OS === "web";
+  const textStyle = {
+    fontSize: bodySize,
+    lineHeight: Math.round(bodySize * 1.45),
+    color: colorScheme.onSurface,
+  };
+  const detailStyle = {
+    fontSize: hintSize,
+    lineHeight: Math.round(hintSize * 1.45),
+    color: colorScheme.onSurfaceVariant,
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (selectionRef.current !== restoringFile.current) selectionRef.current?.dispose?.();
+      selectionRef.current = null;
+    };
+  }, []);
+
+  const showFeedback = (text: string, error = false) => {
+    if (mounted.current) setFeedback({ text, error });
+  };
+
+  const updateSelection = (next: SelectedBackup | null) => {
+    selectionRef.current?.dispose?.();
+    selectionRef.current = mounted.current ? next : null;
+    if (mounted.current) setSelection(next);
+    else next?.dispose?.();
+  };
+
+  const run = async (kind: Operation, action: () => Promise<void>) => {
+    if (inFlight.current || !mounted.current) return;
+    inFlight.current = true;
+    setOperation(kind);
+    setFeedback(null);
     try {
       await action();
     } catch (error) {
-      setMessage(
-        error instanceof Error ? error.message : "操作未完成，请重试",
-      );
+      showFeedback(error instanceof Error ? error.message : "操作未完成，请重试。", true);
     } finally {
-      setBusy(false);
+      inFlight.current = false;
+      if (mounted.current) setOperation(null);
     }
+  };
+
+  const exportBackup = (format: "zip" | "json") => void run(format, async () => {
+    const { collectBackupSnapshot } = await import("@/services/backupStorage");
+    const { backup, images } = await collectBackupSnapshot(format === "zip");
+    const archive = format === "zip" ? await prepareBackupArchive(backup, images, readLocalBackupImage) : null;
+    if (!mounted.current) return;
+    if (archive?.omitted && !await confirmPartialExport(archive.omitted)) {
+      showFeedback("已取消导出。");
+      return;
+    }
+    if (!mounted.current) return;
+    const saved = await saveBackupFile(backup, archive?.encode() ?? encodeBackupJson(backup), format);
+    const names = {
+      saved: "已保存 " + saved.name,
+      download: "已发起下载 " + saved.name,
+      shared: "已完成系统文件操作 · " + saved.name,
+      cancelled: "已取消导出。",
+    };
+    const omissions = archive?.omitted;
+    showFeedback(names[saved.status] + (omissions && saved.status !== "cancelled" ? " · 有 " + omissions + " 张图片未打包" : ""));
+  });
+
+  const selectBackup = () => void run("pick", async () => {
+    let next: SelectedBackup | null = null;
+    try {
+      next = await pickBackupFile();
+      if (!next) {
+        showFeedback("已取消选择。");
+        return;
+      }
+      if (!mounted.current) {
+        next.dispose?.();
+        return;
+      }
+      const { previewBackupMerge } = await import("@/services/backupStorage");
+      const conflicts = await previewBackupMerge(next.backup);
+      updateSelection(next);
+      if (mounted.current) {
+        setMode("merge");
+        setConflictCount(conflicts.length);
+      }
+    } catch (error) {
+      next?.dispose?.();
+      updateSelection(null);
+      throw error;
+    }
+  });
+
+  const restore = (file: SelectedBackup, restoreMode: ImportMode) => void run("restore", async () => {
+    if (selectionRef.current !== file) return;
+    const { restoreBackup } = await import("@/services/backupStorage");
+    if (!mounted.current) return;
+    restoringFile.current = file;
+    try {
+      const { conflicts } = await restoreBackup(file.backup, restoreMode, file.loadArchive);
+      updateSelection(null);
+      prismAlert(
+        restoreMode === "merge" ? "备份已导入" : "备份已恢复",
+        conflicts.length ? conflicts.length + " 处差异保留了本机数据。" : file.name,
+      );
+    } catch (error) {
+      if (!mounted.current) {
+        prismAlert("恢复未完成", error instanceof Error ? error.message : undefined);
+      } else {
+        throw error;
+      }
+    } finally {
+      restoringFile.current = null;
+      if (!mounted.current) file.dispose?.();
+    }
+  });
+
+  const confirmRestore = () => {
+    if (!selection) return;
+    if (mode === "merge") {
+      restore(selection, mode);
+      return;
+    }
+    prismAlert(
+      "覆盖恢复这些数据？",
+      "将使用备份中的版本替换本机的" + backupModuleNames(selection.backup).join("、") + "。建议先导出当前备份。",
+      [
+        { text: "取消", style: "cancel" },
+        { text: "确认覆盖", style: "destructive", onPress: () => restore(selection, "replace") },
+      ],
+    );
   };
 
   const totalCourses = schedules.reduce(
@@ -74,7 +212,7 @@ export function BackupSyncSettings() {
           style: "destructive",
           onPress: () => {
             clearActiveCourses();
-            setMessage(`已清空「${activeSchedule.name}」的课程。`);
+            showFeedback(`已清空「${activeSchedule.name}」的课程。`);
           },
         },
       ],
@@ -92,154 +230,111 @@ export function BackupSyncSettings() {
           style: "destructive",
           onPress: () => {
             resetToSample();
-            setMessage("已重置为示例数据。");
+            showFeedback("已重置为示例数据。");
           },
         },
       ],
     );
   };
 
-  const summary = backup ? backupSummary(backup) : null;
+  const summary = selection ? backupSummary(selection.backup) : null;
 
   return (
     <View style={styles.root}>
       <PrismListGroup
         header="本地备份与恢复"
         atTop
-        footer="备份不含 API 密钥、联网用量及本地图片文件；聊天中的待应用课程操作不会恢复。"
+        footer="备份包含课表、成绩、聊天、农场、星空和偏好。API 密钥、联网用量及待执行的聊天操作保留在本机。"
       >
         <View style={styles.groupBlock}>
-          <Text
-            style={{
-              fontSize: bodySize,
-              lineHeight: Math.round(bodySize * 1.45),
-              color: colorScheme.onSurface,
-            }}
-          >
-            保存课表、成绩、农场进度、星空记录、人物记忆和偏好，便于换设备或恢复数据。
-          </Text>
-
+          {!isWeb ? (
+            <>
+              <Text style={detailStyle}>
+                ZIP 包含可读的本机背景和聊天图片，远程图片保留原链接。
+                {Platform.OS === "ios" ? " 在系统菜单选择「存储到文件」。" : ""}
+              </Text>
+              <PrismButton
+                label="导出备份包"
+                icon="download-outline"
+                loading={operation === "zip"}
+                disabled={busy}
+                fullWidth
+                onPress={() => exportBackup("zip")}
+              />
+            </>
+          ) : null}
           <PrismButton
-            label="导出备份"
-            icon="download-outline"
-            loading={busy}
+            label={isWeb ? "导出 JSON 备份" : "仅导出数据（JSON）"}
+            variant={isWeb ? "filled" : "text"}
+            loading={operation === "json"}
             disabled={busy}
             fullWidth
-            onPress={() =>
-              void run(async () => {
-                const { collectBackup } = await import(
-                  "@/services/backupStorage"
-                );
-                const { saveBackupFile } = await import(
-                  "@/services/backupFiles"
-                );
-                if (await saveBackupFile(await collectBackup())) {
-                  setMessage("备份已导出，请保存好备份文件。");
-                }
-              })
-            }
+            size={isWeb ? "md" : "section"}
+            onPress={() => exportBackup("json")}
           />
-
           <PrismButton
-            label="选择备份并预览"
+            label={selection ? "重新选择备份" : "选择备份文件"}
             icon="folder-open-outline"
             variant="tonal"
+            loading={operation === "pick"}
             disabled={busy}
             fullWidth
-            onPress={() =>
-              void run(async () => {
-                const { pickBackupFile } = await import(
-                  "@/services/backupFiles"
-                );
-                const value = await pickBackupFile();
-                if (value) {
-                  setBackup(value);
-                  setMode("merge");
-                }
-              })
-            }
+            onPress={selectBackup}
           />
 
-          {backup && summary ? (
+          {feedback ? (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[textStyle, { fontWeight: "600", color: feedback.error ? colorScheme.error : colorScheme.onSurface }]}
+            >
+              {feedback.text}
+            </Text>
+          ) : null}
+
+          {selection && summary ? (
             <View style={styles.previewSection}>
               <View style={[styles.previewBox, { backgroundColor: blockBg }]}>
-                <Text
-                  style={{
-                    fontSize: bodySize,
-                    fontWeight: "700",
-                    color: colorScheme.onSurface,
-                  }}
-                >
-                  文件校验通过 · {new Date(backup.createdAt).toLocaleString()}
+                <Text style={[textStyle, { fontWeight: "700" }]}>{selection.name}</Text>
+                <Text style={detailStyle}>
+                  {new Date(selection.backup.createdAt).toLocaleString()} · {(selection.bytes / 1_000_000).toFixed(2)} MB
                 </Text>
-                <Text
-                  style={{
-                    marginTop: 4,
-                    fontSize: hintSize,
-                    lineHeight: Math.round(hintSize * 1.45),
-                    color: colorScheme.onSurfaceVariant,
-                  }}
-                >
-                  {summary.schedules} 份课表 · {summary.courses} 条课程 ·{" "}
-                  {summary.grades} 条成绩 · {summary.messages} 条聊天
-                  {summary.farm
-                    ? ` · 含农场进度（${summary.coins} dark币）`
-                    : ""}
+                <Text style={detailStyle}>
+                  {summary.schedules} 份课表 · {summary.courses} 条课程 · {summary.grades} 条成绩 · {summary.messages} 条聊天
+                  {summary.farm ? " · 含农场进度" : ""}
+                  {selection.imageCount ? " · " + selection.imageCount + " 张图片" : ""}
                 </Text>
+                <Text style={detailStyle}>{backupModuleNames(selection.backup).join("、")}</Text>
+                {isWeb && selection.imageCount > 0 ? (
+                  <Text style={detailStyle}>网页版仅恢复包内的数据，图片可在手机端恢复。</Text>
+                ) : null}
               </View>
-
               <BackupRestoreOptions mode={mode} onChange={setMode} disabled={busy} />
-
+              {mode === "merge" && conflictCount > 0 ? (
+                <Text style={detailStyle}>预计有 {conflictCount} 处差异保留本机值。</Text>
+              ) : null}
               <PrismButton
-                label={
-                  mode === "replace" ? "确认覆盖以上数据" : "确认合并以上数据"
-                }
-                tintColor={colorScheme.success}
+                label={mode === "replace" ? "覆盖恢复" : "合并导入"}
+                variant={mode === "replace" ? "destructive" : "filled"}
                 disabled={busy}
-                loading={busy}
+                loading={operation === "restore"}
                 fullWidth
-                onPress={() =>
-                  void run(async () => {
-                    const { restoreBackup } = await import(
-                      "@/services/backupStorage"
-                    );
-                    await restoreBackup(backup, mode);
-                    setBackup(null);
-                    setMessage("数据已恢复。");
-                  })
-                }
+                onPress={confirmRestore}
               />
-
               <PrismButton
-                label="取消恢复"
+                label="取消导入"
                 variant="text"
+                size="section"
                 disabled={busy}
                 fullWidth
-                onPress={() => setBackup(null)}
+                onPress={() => {
+                  updateSelection(null);
+                  showFeedback("已取消导入。");
+                }}
               />
             </View>
           ) : null}
-
-          {message ? (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={{
-                fontSize: bodySize,
-                fontWeight: "600",
-                color: colorScheme.primary,
-              }}
-            >
-              {message}
-            </Text>
-          ) : null}
         </View>
       </PrismListGroup>
-
-      <Suspense
-        fallback={<SettingsCategoryFallback label="加载 WebDAV 云同步…" />}
-      >
-        <LazyWebdavSyncCard />
-      </Suspense>
 
       <PrismListGroup header="重置课表">
         <View style={styles.groupBlock}>
@@ -289,6 +384,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   previewBox: {
+    gap: 4,
     padding: 14,
     borderRadius: AppCorner.md,
     borderCurve: "continuous",

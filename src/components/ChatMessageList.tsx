@@ -8,6 +8,7 @@ export function ChatMessageList<T extends { id: string; role: 'user' | 'assistan
   messages,
   renderMessage,
   maxHeight,
+  fill = false,
   style,
   contentContainerStyle,
   header,
@@ -16,7 +17,8 @@ export function ChatMessageList<T extends { id: string; role: 'user' | 'assistan
 }: {
   messages: T[];
   renderMessage: (message: T) => ReactElement;
-  maxHeight: number;
+  maxHeight?: number;
+  fill?: boolean;
   style?: StyleProp<ViewStyle>;
   contentContainerStyle?: StyleProp<ViewStyle>;
   header?: ReactElement | null;
@@ -26,14 +28,16 @@ export function ChatMessageList<T extends { id: string; role: 'user' | 'assistan
   const data = useMemo(() => messages.slice().reverse(), [messages]);
   const list = useRef<FlatList<T>>(null);
   const follow = useRef(true);
-  const latest = messages.at(-1);
+  const latestUserId = data.find(message => message.role === 'user')?.id;
+  const previousUserId = useRef(latestUserId);
 
   useEffect(() => {
-    if (latest?.role === 'user') {
+    if (latestUserId !== undefined && previousUserId.current !== latestUserId) {
       follow.current = true;
       list.current?.scrollToOffset({ offset: 0, animated: false });
     }
-  }, [latest?.id, latest?.role]);
+    previousUserId.current = latestUserId;
+  }, [latestUserId]);
 
   const renderItem = useCallback(
     ({ item }: { item: T }) => <View style={{ marginBottom: itemGap }}>{renderMessage(item)}</View>,
@@ -51,7 +55,7 @@ export function ChatMessageList<T extends { id: string; role: 'user' | 'assistan
       inverted={hasMessages}
       keyExtractor={messageKey}
       renderItem={renderItem}
-      style={[{ maxHeight, flexGrow: 0, flexShrink: 1 }, style]}
+      style={[{ maxHeight, flexGrow: fill ? 1 : 0, flexShrink: 1, flexBasis: fill ? 0 : undefined, minHeight: fill ? 0 : undefined }, style]}
       contentContainerStyle={[{ paddingHorizontal: 14, paddingVertical: 8 }, contentContainerStyle]}
       initialNumToRender={8}
       maxToRenderPerBatch={6}

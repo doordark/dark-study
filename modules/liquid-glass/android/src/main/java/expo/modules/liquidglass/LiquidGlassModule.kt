@@ -36,6 +36,8 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.views.ExpoView
+import java.util.Collections
+import java.util.WeakHashMap
 
 class LiquidGlassModule : Module() {
   private val mainHandler = Handler(Looper.getMainLooper())
@@ -83,6 +85,7 @@ class LiquidGlassModule : Module() {
 
     Function("supportsDockContentLens") { Build.VERSION.SDK_INT >= 33 }
     Function("supportsThemeCrossFade") { true }
+    Function("supportsSamplingPause") { true }
 
     OnDestroy {
       mainHandler.post {
@@ -197,70 +200,59 @@ class LiquidGlassModule : Module() {
       }
 
       Prop("allowTargetLookup") { view: LiquidGlassView, allow: Boolean ->
-        view.allowTargetLookup = allow
-        view.markStructuralDirty()
+        view.updateStructuralBoolean(view.allowTargetLookup, allow) { view.allowTargetLookup = it }
       }
 
       Prop("blurRadius") { view: LiquidGlassView, radius: Float ->
-        view.blurRadiusDp = radius
-        view.markStructuralDirty()
+        view.updateStructuralFloat(view.blurRadiusDp, radius) { view.blurRadiusDp = it }
       }
 
       Prop("cornerRadius") { view: LiquidGlassView, radius: Float ->
-        view.cornerRadiusDp = radius
-        view.markStructuralDirty()
+        view.updateStructuralFloat(view.cornerRadiusDp, radius) { view.cornerRadiusDp = it }
       }
 
       Prop("isDark") { view: LiquidGlassView, isDark: Boolean ->
-        view.isDarkMode = isDark
+        view.updateRenderBoolean(view.isDarkMode, isDark) { view.isDarkMode = it }
       }
 
       Prop("tintRgba") { view: LiquidGlassView, rgba: FloatArray? ->
-        if (rgba != null && rgba.size >= 4) {
-          view.tintRgba = floatArrayOf(rgba[0], rgba[1], rgba[2], rgba[3])
-          if (view.stabilizesCapture || view.preset == "legacy") view.markStructuralDirty()
-        }
+        view.updateTintRgba(rgba)
       }
 
       Prop("accentRgb") { view: LiquidGlassView, rgb: FloatArray? ->
-        if (rgb != null && rgb.size >= 3) {
-          view.accentRgb = floatArrayOf(rgb[0], rgb[1], rgb[2])
-        }
+        view.updateRgb3(view.accentRgb, rgb) { view.accentRgb = it }
       }
 
       Prop("reflectionRgb") { view: LiquidGlassView, rgb: FloatArray? ->
-        if (rgb != null && rgb.size >= 3) {
-          view.reflectionRgb = floatArrayOf(rgb[0], rgb[1], rgb[2])
-        }
+        view.updateRgb3(view.reflectionRgb, rgb) { view.reflectionRgb = it }
       }
 
       Prop("refractionStrength") { view: LiquidGlassView, strength: Float ->
-        view.refractionStrength = strength
+        view.updateRenderFloat(view.refractionStrength, strength) { view.refractionStrength = it }
       }
 
       Prop("dispersion") { view: LiquidGlassView, dispersion: Float ->
-        view.dispersion = dispersion
+        view.updateRenderFloat(view.dispersion, dispersion) { view.dispersion = it }
       }
 
       Prop("saturation") { view: LiquidGlassView, saturation: Float ->
-        view.saturation = saturation
+        view.updateRenderFloat(view.saturation, saturation) { view.saturation = it }
       }
 
       Prop("rimStrength") { view: LiquidGlassView, strength: Float ->
-        view.rimStrength = strength
+        view.updateRenderFloat(view.rimStrength, strength) { view.rimStrength = it }
       }
 
       Prop("reflectionStrength") { view: LiquidGlassView, strength: Float ->
-        view.reflectionStrength = strength
+        view.updateRenderFloat(view.reflectionStrength, strength) { view.reflectionStrength = it }
       }
 
       Prop("luminanceLift") { view: LiquidGlassView, lift: Float ->
-        view.luminanceLift = lift
+        view.updateRenderFloat(view.luminanceLift, lift) { view.luminanceLift = it }
       }
 
       Prop("preset") { view: LiquidGlassView, preset: String? ->
-        view.preset = preset ?: "legacy"
-        view.markStructuralDirty()
+        view.updateStructuralString(view.preset, preset ?: "legacy") { view.preset = it }
       }
 
       Prop("refreshToken") { view: LiquidGlassView, token: Int? ->
@@ -268,98 +260,99 @@ class LiquidGlassModule : Module() {
       }
 
       Prop("qualityTier") { view: LiquidGlassView, tier: String? ->
-        view.qualityTier = tier ?: "ultra"
-        view.markStructuralDirty()
+        view.updateStructuralString(view.qualityTier, tier ?: "ultra") { view.qualityTier = it }
       }
 
       Prop("haze") { view: LiquidGlassView, haze: Float ->
-        view.haze = haze
-        view.markStructuralDirty()
+        view.updateStructuralFloat(view.haze, haze) { view.haze = it }
       }
 
       Prop("hazeBlur") { view: LiquidGlassView, hazeBlur: Float ->
-        view.hazeBlur = hazeBlur
-        view.markStructuralDirty()
+        view.updateStructuralFloat(view.hazeBlur, hazeBlur) { view.hazeBlur = it }
       }
 
       Prop("bevel") { view: LiquidGlassView, bevel: Float ->
-        view.bevel = bevel
+        view.updateRenderFloat(view.bevel, bevel) { view.bevel = it }
       }
 
       Prop("refractionDepth") { view: LiquidGlassView, depth: Float ->
-        view.refractionDepth = depth
+        view.updateRenderFloat(view.refractionDepth, depth) { view.refractionDepth = it }
       }
 
       Prop("brightness") { view: LiquidGlassView, brightness: Float ->
-        view.brightness = brightness
+        view.updateRenderFloat(view.brightness, brightness) { view.brightness = it }
       }
 
       Prop("contrast") { view: LiquidGlassView, contrast: Float ->
-        view.contrast = contrast
+        view.updateRenderFloat(view.contrast, contrast) { view.contrast = it }
       }
 
       Prop("rimWidth") { view: LiquidGlassView, width: Float ->
-        view.rimWidth = width
+        view.updateRenderFloat(view.rimWidth, width) { view.rimWidth = it }
       }
 
       Prop("rimTail") { view: LiquidGlassView, tail: Float ->
-        view.rimTail = tail
+        view.updateRenderFloat(view.rimTail, tail) { view.rimTail = it }
       }
 
       Prop("rimFocus") { view: LiquidGlassView, focus: Float ->
-        view.rimFocus = focus
+        view.updateRenderFloat(view.rimFocus, focus) { view.rimFocus = it }
       }
 
       Prop("rimAdded") { view: LiquidGlassView, added: Float ->
-        view.rimAdded = added
+        view.updateRenderFloat(view.rimAdded, added) { view.rimAdded = it }
       }
 
       Prop("endShade") { view: LiquidGlassView, shade: Float ->
-        view.endShade = shade
+        view.updateRenderFloat(view.endShade, shade) { view.endShade = it }
       }
 
       Prop("rimBlur") { view: LiquidGlassView, blur: Float ->
-        view.rimBlur = blur
+        view.updateRenderFloat(view.rimBlur, blur) { view.rimBlur = it }
       }
 
       Prop("hairline") { view: LiquidGlassView, hairline: Float ->
-        view.hairline = hairline
+        view.updateRenderFloat(view.hairline, hairline) { view.hairline = it }
       }
 
       Prop("hairlineSide") { view: LiquidGlassView, hairlineSide: Float ->
-        view.hairlineSide = hairlineSide
+        view.updateRenderFloat(view.hairlineSide, hairlineSide) { view.hairlineSide = it }
       }
 
       Prop("alertShine") { view: LiquidGlassView, alertShine: Float ->
-        view.alertShine = alertShine
+        view.updateRenderFloat(view.alertShine, alertShine) { view.alertShine = it }
       }
 
       Prop("glowX") { view: LiquidGlassView, x: Float ->
-        view.glowX = x
+        view.updateRenderFloat(view.glowX, x) { view.glowX = it }
       }
 
       Prop("glowY") { view: LiquidGlassView, y: Float ->
-        view.glowY = y
+        view.updateRenderFloat(view.glowY, y) { view.glowY = it }
       }
 
       Prop("glowStrength") { view: LiquidGlassView, strength: Float ->
-        view.glowStrength = strength
+        view.updateRenderFloat(view.glowStrength, strength) { view.glowStrength = it }
       }
 
       Prop("glowReach") { view: LiquidGlassView, reach: Float ->
-        view.glowReach = reach
+        view.updateRenderFloat(view.glowReach, reach) { view.glowReach = it }
       }
 
       Prop("glowWash") { view: LiquidGlassView, wash: Float ->
-        view.glowWash = wash
+        view.updateRenderFloat(view.glowWash, wash) { view.glowWash = it }
       }
 
       Prop("lensZoom") { view: LiquidGlassView, zoom: Float ->
-        view.lensZoom = zoom
+        view.updateRenderFloat(view.lensZoom, zoom) { view.lensZoom = it }
       }
 
       Prop("lensLift") { view: LiquidGlassView, lift: Float ->
         view.setLensLift(lift)
+      }
+
+      Prop("paused") { view: LiquidGlassView, paused: Boolean? ->
+        view.setSamplingPaused(paused ?: false)
       }
 
       OnViewDidUpdateProps { view: LiquidGlassView ->
@@ -402,9 +395,33 @@ class LiquidGlassModule : Module() {
 }
 
 private class UIManagerCompatibleLiquidBlurTarget(context: Context) : BlurTarget(context) {
+  internal var drawGeneration: Int = 0
+    private set
+
   init {
     clipChildren = false
     clipToPadding = false
+    // Keep WILL_NOT_DRAW cleared so target.invalidate() is not skipped by Android View.skipInvalidate().
+    setWillNotDraw(false)
+  }
+
+  override fun dispatchDraw(canvas: Canvas) {
+    LiquidGlassView.clearPendingTargetInvalidate(this)
+    drawGeneration++
+    super.dispatchDraw(canvas)
+  }
+
+  override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    super.onSizeChanged(w, h, oldw, oldh)
+    if (w != oldw || h != oldh) {
+      drawGeneration = 0
+    }
+  }
+
+  override fun onDetachedFromWindow() {
+    drawGeneration = 0
+    LiquidGlassView.clearPendingTargetInvalidate(this)
+    super.onDetachedFromWindow()
   }
 
   override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
@@ -598,9 +615,23 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   internal var glowReach = 1f
   internal var glowWash = 0f
   internal var lensZoom = 1f
-  internal var lensLift = 1f
+  private var lensLift = 1f
     private set
+  private var samplingPaused = false
+  private var blurCaptureEnabled = false
+  private var needsWakeRefresh = false
+  private var pausedTargetGeneration = -1
+  private var pausedCaptureX = Int.MIN_VALUE
+  private var pausedCaptureY = Int.MIN_VALUE
+  private var postBindFollowUpCount = 0
+  private var forcePostBindRefresh = false
+  private var lastCapturedTargetGen = 0
+  private var lastCapturedWidth = -1
+  private var lastCapturedHeight = -1
   private var structuralDirty = true
+  private var renderEffectDirty = true
+  private var lastEffectWidth = -1
+  private var lastEffectHeight = -1
   private val lensAsleep: Boolean
     get() = preset == "lens" && lensLift <= LENS_SLEEP_THRESHOLD
 
@@ -630,8 +661,10 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   private var captureX = Int.MIN_VALUE
   private var captureY = Int.MIN_VALUE
   private val capturePreDraw = ViewTreeObserver.OnPreDrawListener {
-    val target = configuredTarget
-    if (target != null && blurView.visibility == View.VISIBLE && isShown) {
+    val target = configuredTarget ?: configuredSharpTarget
+    if (!samplingPaused && target != null &&
+        ((sharpBlurView.visibility == View.VISIBLE && isShown) ||
+          (blurView.visibility == View.VISIBLE && isShown))) {
       getLocationInWindow(glassLocation)
       target.getLocationInWindow(targetLocation)
       val x = glassLocation[0] - targetLocation[0]
@@ -641,28 +674,38 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
         captureY = y
         // BlurView updates its sampling offset on pre-draw. Moving a glass
         // view does not change the background RenderNode it samples.
-        blurView.invalidate()
+        if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
+        if (blurView.visibility == View.VISIBLE) blurView.invalidate()
         invalidate()
       }
     }
     true
   }
 
-  private fun observeCaptureGeometry(enabled: Boolean) {
+  private fun observeCaptureGeometry(enabled: Boolean, resetCoords: Boolean = false) {
     val observer = if (enabled && isAttachedToWindow) viewTreeObserver else null
-    if (captureObserver === observer) return
+    if (captureObserver === observer) {
+      if (resetCoords) {
+        captureX = Int.MIN_VALUE
+        captureY = Int.MIN_VALUE
+      }
+      return
+    }
     captureObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(capturePreDraw)
     captureObserver = observer
-    captureX = Int.MIN_VALUE
-    captureY = Int.MIN_VALUE
+    if (resetCoords) {
+      captureX = Int.MIN_VALUE
+      captureY = Int.MIN_VALUE
+    }
     observer?.addOnPreDrawListener(capturePreDraw)
   }
 
-  private val targetLayoutListener = OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-    if (v.width > 0 && v.height > 0 && isAttachedToWindow) {
+  private val targetLayoutListener = OnLayoutChangeListener { v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+    val sizeChanged = (right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)
+    if (sizeChanged && v.width > 0 && v.height > 0 && isAttachedToWindow) {
       configureBlurTarget()
       applyRenderEffect()
-      v.invalidate()
+      if (v is BlurTarget) requestTargetInvalidate(v) else v.invalidate()
       if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
       if (blurView.visibility == View.VISIBLE) blurView.invalidate()
       invalidate()
@@ -672,18 +715,121 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   private val retryBindRunnable = Runnable {
     bindRetryScheduled = false
     if (!isAttachedToWindow) return@Runnable
+    if (!isShown || windowVisibility != View.VISIBLE) {
+      needsWakeRefresh = true
+      return@Runnable
+    }
     resolveAndConfigure(allowRetry = true)
   }
 
   private val postBindRefreshRunnable = Runnable {
-    if (!isAttachedToWindow) return@Runnable
-    val target = configuredTarget ?: configuredSharpTarget ?: return@Runnable
-    if (target.width > 0 && target.height > 0) {
-      target.invalidate()
-      if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
-      if (blurView.visibility == View.VISIBLE) blurView.invalidate()
+    runPostBindRefresh()
+  }
+
+  private fun hasValidChildBounds(): Boolean {
+    if (width <= 0 || height <= 0) return false
+    val sharpOk = sharpBlurView.visibility != View.VISIBLE ||
+      (sharpBlurView.width == width && sharpBlurView.height == height)
+    val primaryOk = blurView.visibility != View.VISIBLE ||
+      (blurView.width == width && blurView.height == height)
+    return sharpOk && primaryOk
+  }
+
+  private fun syncChildBlurBounds(): Boolean {
+    val w = width
+    val h = height
+    if (w <= 0 || h <= 0) return false
+    val sharpNeedsLayout = sharpBlurView.visibility == View.VISIBLE &&
+      (sharpBlurView.width != w || sharpBlurView.height != h)
+    val primaryNeedsLayout = blurView.visibility == View.VISIBLE &&
+      (blurView.width != w || blurView.height != h)
+    if (!sharpNeedsLayout && !primaryNeedsLayout) return false
+    val widthSpec = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
+    val heightSpec = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
+    sharpBlurView.measure(widthSpec, heightSpec)
+    blurView.measure(widthSpec, heightSpec)
+    sharpBlurView.layout(0, 0, w, h)
+    blurView.layout(0, 0, w, h)
+    return true
+  }
+
+  private fun hasValidCapturedFrame(
+    target: BlurTarget? = configuredTarget ?: configuredSharpTarget
+  ): Boolean {
+    if (!blurCaptureEnabled || !isShown || windowVisibility != View.VISIBLE ||
+        width <= 0 || height <= 0 || !hasValidChildBounds()) {
+      return false
+    }
+    if (Build.VERSION.SDK_INT >= 33 && !agslFailed && !agslActive) return false
+    if (target == null || !target.isAttachedToWindow || target.width <= 0 || target.height <= 0) {
+      return false
+    }
+    val targetGen = (target as? UIManagerCompatibleLiquidBlurTarget)?.drawGeneration ?: 1
+    return targetGen > 0 &&
+      lastCapturedTargetGen > 0 &&
+      lastCapturedWidth == width &&
+      lastCapturedHeight == height &&
+      !renderEffectDirty &&
+      lastEffectWidth == width &&
+      lastEffectHeight == height
+  }
+
+  private fun runPostBindRefresh() {
+    if (!isAttachedToWindow) return
+    if (!isShown || windowVisibility != View.VISIBLE) {
+      needsWakeRefresh = true
+      return
+    }
+    if (samplingPaused) {
+      needsWakeRefresh = true
+      return
+    }
+    val target = configuredTarget ?: configuredSharpTarget
+    if (target == null || !target.isAttachedToWindow || target.width <= 0 || target.height <= 0) {
+      scheduleBindRetry()
+      return
+    }
+    val force = forcePostBindRefresh
+    forcePostBindRefresh = false
+    val alreadyCapturedValidFrame = !force && hasValidCapturedFrame(target)
+    if (alreadyCapturedValidFrame) {
+      val autoUpdate = !samplingPaused
+      if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.setBlurAutoUpdate(autoUpdate)
+      if (blurView.visibility == View.VISIBLE) blurView.setBlurAutoUpdate(autoUpdate)
+      postBindFollowUpCount = 0
+      return
+    }
+    if (!blurCaptureEnabled) {
+      resolveAndConfigure(allowRetry = true)
+    } else {
+      syncChildBlurBounds()
+      val autoUpdate = !samplingPaused
+      if (force || target !is UIManagerCompatibleLiquidBlurTarget ||
+          target.drawGeneration == 0 || !hasValidCapturedFrame(target)) {
+        requestTargetInvalidate(target)
+      }
+      if (sharpBlurView.visibility == View.VISIBLE) {
+        sharpBlurView.setBlurEnabled(true)
+        sharpBlurView.setBlurAutoUpdate(autoUpdate)
+        sharpBlurView.invalidate()
+      }
+      if (blurView.visibility == View.VISIBLE) {
+        blurView.setBlurEnabled(true)
+        blurView.setBlurAutoUpdate(autoUpdate)
+        blurView.invalidate()
+      }
+    }
+    if (renderEffectDirty || lastEffectWidth != width || lastEffectHeight != height) {
       applyRenderEffect()
-      invalidate()
+    }
+    invalidate()
+    val needsFollowUp = !hasValidCapturedFrame(target) ||
+      (target is UIManagerCompatibleLiquidBlurTarget && target.drawGeneration == 0)
+    if (needsFollowUp && postBindFollowUpCount < 2) {
+      postBindFollowUpCount++
+      postOnAnimation(postBindRefreshRunnable)
+    } else {
+      postBindFollowUpCount = 0
     }
   }
 
@@ -708,24 +854,231 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   }
 
   fun setBlurTargetId(targetId: Int?) {
-    if (blurTargetId == targetId && targetView != null && targetView?.isAttachedToWindow == true) {
+    if (blurTargetId == targetId && targetView != null && targetView?.isAttachedToWindow == true &&
+        blurCaptureEnabled && (configuredTarget === targetView || configuredSharpTarget === targetView)) {
       return
     }
     blurTargetId = targetId
+    val existing = targetView
+    if (existing != null && existing.isAttachedToWindow && targetId != null) {
+      val resolved = extractBlurTarget(appContext.findView<View>(targetId))
+      if (resolved === existing) {
+        if (blurCaptureEnabled &&
+            (configuredTarget === existing || configuredSharpTarget === existing) &&
+            existing.width > 0 && existing.height > 0) {
+          return
+        }
+      }
+    }
     targetView = null
     bindRetryCount = 0
     markStructuralDirty()
   }
 
+  internal inline fun updateRenderFloat(current: Float, next: Float, assign: (Float) -> Unit) {
+    if (current.toBits() != next.toBits()) {
+      assign(next)
+      markRenderEffectDirty()
+    }
+  }
+
+  internal inline fun updateStructuralFloat(current: Float, next: Float, assign: (Float) -> Unit) {
+    if (current.toBits() != next.toBits()) {
+      assign(next)
+      markStructuralDirty()
+    }
+  }
+
+  internal inline fun updateRenderBoolean(current: Boolean, next: Boolean, assign: (Boolean) -> Unit) {
+    if (current != next) {
+      assign(next)
+      markRenderEffectDirty()
+    }
+  }
+
+  internal inline fun updateStructuralBoolean(current: Boolean, next: Boolean, assign: (Boolean) -> Unit) {
+    if (current != next) {
+      assign(next)
+      markStructuralDirty()
+    }
+  }
+
+  internal inline fun updateStructuralString(current: String, next: String, assign: (String) -> Unit) {
+    if (current != next) {
+      assign(next)
+      markStructuralDirty()
+    }
+  }
+
+  internal inline fun updateRgb3(current: FloatArray, next: FloatArray?, assign: (FloatArray) -> Unit) {
+    if (next != null && next.size >= 3 && (
+          current[0].toBits() != next[0].toBits() ||
+            current[1].toBits() != next[1].toBits() ||
+            current[2].toBits() != next[2].toBits()
+          )
+    ) {
+      assign(floatArrayOf(next[0], next[1], next[2]))
+      markRenderEffectDirty()
+    }
+  }
+
+  internal fun updateTintRgba(rgba: FloatArray?) {
+    if (rgba == null || rgba.size < 4) return
+    if (tintRgba[0].toBits() == rgba[0].toBits() &&
+        tintRgba[1].toBits() == rgba[1].toBits() &&
+        tintRgba[2].toBits() == rgba[2].toBits() &&
+        tintRgba[3].toBits() == rgba[3].toBits()) {
+      return
+    }
+    tintRgba = floatArrayOf(rgba[0], rgba[1], rgba[2], rgba[3])
+    if (stabilizesCapture || preset == "legacy") {
+      markStructuralDirty()
+    } else {
+      markRenderEffectDirty()
+    }
+  }
+
   fun markStructuralDirty() {
     structuralDirty = true
+    renderEffectDirty = true
+    if (samplingPaused) {
+      needsWakeRefresh = true
+    }
+  }
+
+  fun markRenderEffectDirty() {
+    renderEffectDirty = true
+    if (samplingPaused) {
+      needsWakeRefresh = true
+    }
+  }
+
+  private fun currentRelativeCaptureOffset(target: BlurTarget): Pair<Int, Int> {
+    getLocationInWindow(glassLocation)
+    target.getLocationInWindow(targetLocation)
+    return (glassLocation[0] - targetLocation[0]) to (glassLocation[1] - targetLocation[1])
+  }
+
+  private fun syncPausedSnapshot() {
+    if (!samplingPaused) return
+    val target = configuredTarget ?: configuredSharpTarget
+    pausedTargetGeneration = (target as? UIManagerCompatibleLiquidBlurTarget)?.drawGeneration ?: -1
+    if (target != null && isAttachedToWindow && target.isAttachedToWindow) {
+      val (rx, ry) = currentRelativeCaptureOffset(target)
+      pausedCaptureX = rx
+      pausedCaptureY = ry
+    }
+    if (target is UIManagerCompatibleLiquidBlurTarget && isAttachedToWindow) {
+      target.post {
+        if (samplingPaused && (configuredTarget === target || configuredSharpTarget === target)) {
+          pausedTargetGeneration = target.drawGeneration
+        }
+      }
+    }
+  }
+
+  fun setSamplingPaused(paused: Boolean) {
+    if (samplingPaused == paused) return
+    samplingPaused = paused
+    if (paused) {
+      if (bindRetryScheduled || !hasValidCapturedFrame()) {
+        needsWakeRefresh = true
+      }
+      removeCallbacks(retryBindRunnable)
+      removeCallbacks(postBindRefreshRunnable)
+      bindRetryScheduled = false
+      postBindFollowUpCount = 0
+      val target = configuredTarget ?: configuredSharpTarget
+      pausedTargetGeneration = (target as? UIManagerCompatibleLiquidBlurTarget)?.drawGeneration ?: -1
+      if (target != null && isAttachedToWindow && target.isAttachedToWindow) {
+        val (rx, ry) = currentRelativeCaptureOffset(target)
+        pausedCaptureX = rx
+        pausedCaptureY = ry
+      } else {
+        pausedCaptureX = Int.MIN_VALUE
+        pausedCaptureY = Int.MIN_VALUE
+      }
+      // Freeze blur sampling in place while keeping the last captured frame visible.
+      sharpBlurView.setBlurAutoUpdate(false)
+      blurView.setBlurAutoUpdate(false)
+      observeCaptureGeometry(false)
+      return
+    }
+    if (!isAttachedToWindow || lensAsleep || !isShown || windowVisibility != View.VISIBLE) {
+      needsWakeRefresh = true
+      return
+    }
+    if (structuralDirty || !blurCaptureEnabled ||
+        (configuredTarget == null && configuredSharpTarget == null && preset != "lens")) {
+      structuralDirty = false
+      needsClipUpdate = true
+      needsWakeRefresh = false
+      resolveAndConfigure(allowRetry = true)
+      val needsPostWake = refreshRequested || !hasValidCapturedFrame()
+      refreshRequested = false
+      if (needsPostWake) {
+        schedulePostBindRefresh(force = true)
+      }
+      invalidate()
+      return
+    }
+    val target = configuredTarget ?: configuredSharpTarget
+    val effectNeedsUpdate = renderEffectDirty || lastEffectWidth != width || lastEffectHeight != height
+    val targetRedrew = target is UIManagerCompatibleLiquidBlurTarget &&
+      (target.drawGeneration == 0 || target.drawGeneration != pausedTargetGeneration)
+    val missingValidCapture = !hasValidCapturedFrame(target)
+    if (target != null && target.isAttachedToWindow &&
+        pausedCaptureX != Int.MIN_VALUE && pausedCaptureY != Int.MIN_VALUE) {
+      val (rx, ry) = currentRelativeCaptureOffset(target)
+      if (rx != pausedCaptureX || ry != pausedCaptureY) {
+        needsWakeRefresh = true
+      }
+    }
+    val shouldInvalidate = needsWakeRefresh || targetRedrew || effectNeedsUpdate ||
+      missingValidCapture ||
+      (target != null && target !is UIManagerCompatibleLiquidBlurTarget)
+    needsWakeRefresh = false
+    if (shouldInvalidate && target != null && target.width > 0 && target.height > 0 &&
+        (target !is UIManagerCompatibleLiquidBlurTarget ||
+          target.drawGeneration == 0 ||
+          missingValidCapture ||
+          targetRedrew)) {
+      requestTargetInvalidate(target)
+    }
+    syncChildBlurBounds()
+    if (sharpBlurView.visibility == View.VISIBLE) {
+      sharpBlurView.setBlurEnabled(true)
+      sharpBlurView.setBlurAutoUpdate(true)
+      if (shouldInvalidate) sharpBlurView.invalidate()
+    }
+    if (blurView.visibility == View.VISIBLE) {
+      blurView.setBlurEnabled(true)
+      blurView.setBlurAutoUpdate(true)
+      if (shouldInvalidate) blurView.invalidate()
+    }
+    blurCaptureEnabled = sharpBlurView.visibility == View.VISIBLE || blurView.visibility == View.VISIBLE
+    observeCaptureGeometry(
+      !samplingPaused && blurCaptureEnabled && preset != "lens" &&
+        (configuredTarget != null || configuredSharpTarget != null)
+    )
+    if (effectNeedsUpdate) {
+      applyRenderEffect()
+    }
+    if (shouldInvalidate) {
+      invalidate()
+    }
+    if (missingValidCapture) {
+      schedulePostBindRefresh(force = true)
+    }
   }
 
   fun setLensLift(lift: Float) {
     val clamped = lift.coerceIn(0f, 1f)
+    if (lensLift == clamped) return
     val wasActive = lensLift > LENS_SLEEP_THRESHOLD
     val nowActive = clamped > LENS_SLEEP_THRESHOLD
     lensLift = clamped
+    markRenderEffectDirty()
     if (wasActive != nowActive) markStructuralDirty()
     if (preset == "lens" && nowActive) invalidate()
   }
@@ -763,7 +1116,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   private fun findNearestBlurTarget(): BlurTarget? {
     var current: ViewGroup? = parent as? ViewGroup
     var depth = 0
-    while (current != null && depth < 24) {
+    while (current != null && depth < 48) {
       for (i in 0 until current.childCount) {
         val child = current.getChildAt(i)
         if (child === this) continue
@@ -836,6 +1189,13 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
       sharpBlurView.setBlurEnabled(false)
       blurView.setBlurAutoUpdate(false)
       blurView.setBlurEnabled(false)
+      blurCaptureEnabled = false
+      lastCapturedTargetGen = 0
+      needsWakeRefresh = true
+      observeCaptureGeometry(false)
+    } else if (samplingPaused) {
+      sharpBlurView.setBlurAutoUpdate(false)
+      blurView.setBlurAutoUpdate(false)
       observeCaptureGeometry(false)
     }
     applyRenderEffect()
@@ -843,7 +1203,11 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     val target = targetView
     if (allowRetry && isAttachedToWindow && Build.VERSION.SDK_INT >= 31 && qualityTier != "none") {
       if (target == null || !target.isAttachedToWindow || target.width <= 0 || target.height <= 0) {
-        scheduleBindRetry()
+        if (isShown && windowVisibility == View.VISIBLE) {
+          scheduleBindRetry()
+        } else {
+          needsWakeRefresh = true
+        }
       }
     }
   }
@@ -853,6 +1217,11 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     sharpBlurView.setBlurEnabled(false)
     sharpBlurView.visibility = View.GONE
     configuredSharpTarget = null
+    if (blurView.visibility != View.VISIBLE) {
+      blurCaptureEnabled = false
+      lastCapturedTargetGen = 0
+      observeCaptureGeometry(false, resetCoords = true)
+    }
   }
 
   private fun disablePrimaryBlur() {
@@ -862,26 +1231,48 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     configuredTarget = null
     configuredBlurPrismMode = null
     configuredFrameClear = null
-    observeCaptureGeometry(false)
+    if (sharpBlurView.visibility != View.VISIBLE) {
+      blurCaptureEnabled = false
+      lastCapturedTargetGen = 0
+      observeCaptureGeometry(false, resetCoords = true)
+    }
   }
 
   private fun ensureSharpBlur(target: BlurTarget) {
+    val canShow = isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
+    val autoUpdate = !samplingPaused && canShow
     var newlyConfigured = false
     if (configuredSharpTarget !== target) {
+      if (configuredSharpTarget != null) {
+        sharpBlurView.setBlurAutoUpdate(false)
+      }
       sharpBlurView.setupWith(target, 1f, false)
-        .setBlurAutoUpdate(true)
         .setBlurRadius(0.05f)
       sharpBlurView.setOverlayColor(Color.TRANSPARENT)
       configuredSharpTarget = target
+      lastCapturedTargetGen = 0
       newlyConfigured = true
     } else {
-      sharpBlurView.setBlurAutoUpdate(true)
       sharpBlurView.setBlurRadius(0.05f)
     }
+    sharpBlurView.setBlurAutoUpdate(autoUpdate)
     sharpBlurView.alpha = 1f
     sharpBlurView.visibility = View.VISIBLE
-    sharpBlurView.setBlurEnabled(true)
-    if (newlyConfigured) {
+    sharpBlurView.setBlurEnabled(canShow)
+    if (canShow) {
+      blurCaptureEnabled = true
+      syncChildBlurBounds()
+    } else {
+      needsWakeRefresh = true
+    }
+    if (samplingPaused && (newlyConfigured || !hasValidCapturedFrame(target))) {
+      needsWakeRefresh = true
+    }
+    val targetNotDrawnYet = target is UIManagerCompatibleLiquidBlurTarget && target.drawGeneration == 0
+    if (canShow && !samplingPaused &&
+        ((newlyConfigured &&
+          (target.width <= 0 || target.height <= 0 || targetNotDrawnYet || !sharpBlurView.isAttachedToWindow)) ||
+          (width > 0 && height > 0 && !hasValidCapturedFrame(target)))) {
       schedulePostBindRefresh()
     }
   }
@@ -893,17 +1284,20 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     alphaValue: Float,
     prismMode: Boolean
   ) {
+    val canShow = isAttachedToWindow && isShown && windowVisibility == View.VISIBLE
+    val autoUpdate = !samplingPaused && canShow
     var newlyConfigured = false
     if (configuredTarget !== target || configuredBlurPrismMode != prismMode ||
         configuredFrameClear !== decorBg) {
+      if (configuredTarget != null) {
+        blurView.setBlurAutoUpdate(false)
+      }
       val facade = if (prismMode) {
         blurView.setupWith(target, 1f, false)
       } else {
         blurView.setupWith(target)
       }
-      facade
-        .setBlurAutoUpdate(true)
-        .setBlurRadius(radiusValue)
+      facade.setBlurRadius(radiusValue)
       if (decorBg != null) {
         facade.setFrameClearDrawable(decorBg)
       }
@@ -911,23 +1305,39 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
       configuredTarget = target
       configuredBlurPrismMode = prismMode
       configuredFrameClear = decorBg
+      lastCapturedTargetGen = 0
       newlyConfigured = true
     } else {
-      blurView.setBlurAutoUpdate(true)
       blurView.setBlurRadius(radiusValue)
     }
+    blurView.setBlurAutoUpdate(autoUpdate)
     blurView.alpha = alphaValue
     blurView.visibility = View.VISIBLE
-    blurView.setBlurEnabled(true)
-    if (newlyConfigured) {
+    blurView.setBlurEnabled(canShow)
+    if (canShow) {
+      blurCaptureEnabled = true
+      syncChildBlurBounds()
+    } else {
+      needsWakeRefresh = true
+    }
+    if (samplingPaused && (newlyConfigured || !hasValidCapturedFrame(target))) {
+      needsWakeRefresh = true
+    }
+    val targetNotDrawnYet = target is UIManagerCompatibleLiquidBlurTarget && target.drawGeneration == 0
+    if (canShow && !samplingPaused &&
+        ((newlyConfigured &&
+          (target.width <= 0 || target.height <= 0 || targetNotDrawnYet || !blurView.isAttachedToWindow)) ||
+          (width > 0 && height > 0 && !hasValidCapturedFrame(target)))) {
       schedulePostBindRefresh()
     }
   }
 
-  private fun schedulePostBindRefresh() {
+  private fun schedulePostBindRefresh(force: Boolean = false) {
+    if (!isAttachedToWindow) return
+    if (force) forcePostBindRefresh = true
+    postBindFollowUpCount = 0
     removeCallbacks(postBindRefreshRunnable)
     postOnAnimation(postBindRefreshRunnable)
-    postDelayed(postBindRefreshRunnable, 120L)
   }
 
   private fun captureClearColor(target: BlurTarget): ColorDrawable {
@@ -978,20 +1388,49 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
       }
     }
 
-    observeCaptureGeometry(stabilizesCapture && configuredTarget === target)
-    if (target.width > 0 && target.height > 0) {
-      target.invalidate()
+    observeCaptureGeometry(
+      !samplingPaused && blurCaptureEnabled && preset != "lens" &&
+        (configuredTarget === target || configuredSharpTarget === target)
+    )
+    if (blurCaptureEnabled && !samplingPaused && target.width > 0 && target.height > 0 &&
+        (target !is UIManagerCompatibleLiquidBlurTarget ||
+          target.drawGeneration == 0 ||
+          !hasValidCapturedFrame(target))) {
+      requestTargetInvalidate(target)
     }
     if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
     if (blurView.visibility == View.VISIBLE) blurView.invalidate()
   }
 
   fun syncGlassState() {
-    if (!structuralDirty) {
+    if (samplingPaused && (configuredTarget != null || configuredSharpTarget != null)) {
+      if (blurCaptureEnabled && !structuralDirty && !renderEffectDirty) {
+        if (!hasValidCapturedFrame()) {
+          needsWakeRefresh = true
+        }
+        return
+      }
+    }
+    val needsRecovery = !blurCaptureEnabled && isAttachedToWindow && isShown &&
+      windowVisibility == View.VISIBLE && preset != "lens" && qualityTier != "none"
+    if (!structuralDirty && !needsRecovery) {
       if (preset == "lens") {
         if (!lensAsleep) invalidate()
       } else {
         applyRenderEffect()
+        if (samplingPaused) {
+          if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
+          if (blurView.visibility == View.VISIBLE) blurView.invalidate()
+          invalidate()
+          if (blurCaptureEnabled && isShown && windowVisibility == View.VISIBLE) {
+            if (hasValidCapturedFrame()) {
+              needsWakeRefresh = false
+              syncPausedSnapshot()
+            } else {
+              needsWakeRefresh = true
+            }
+          }
+        }
       }
       return
     }
@@ -1014,7 +1453,15 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     resolveAndConfigure(allowRetry = true)
     if (refreshRequested) {
       refreshRequested = false
-      schedulePostBindRefresh()
+      schedulePostBindRefresh(force = true)
+    }
+    if (samplingPaused && blurCaptureEnabled && isShown && windowVisibility == View.VISIBLE) {
+      if (hasValidCapturedFrame()) {
+        needsWakeRefresh = false
+        syncPausedSnapshot()
+      } else {
+        needsWakeRefresh = true
+      }
     }
     invalidate()
   }
@@ -1022,9 +1469,18 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
     bindRetryCount = 0
+    postBindFollowUpCount = 0
+    forcePostBindRefresh = false
+    blurCaptureEnabled = false
+    lastCapturedTargetGen = 0
+    lastCapturedWidth = -1
+    lastCapturedHeight = -1
     configuredTarget = null
     configuredSharpTarget = null
     configuredBlurPrismMode = null
+    renderEffectDirty = true
+    lastEffectWidth = -1
+    lastEffectHeight = -1
     resolveAndConfigure(allowRetry = true)
   }
 
@@ -1032,17 +1488,22 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     removeCallbacks(retryBindRunnable)
     removeCallbacks(postBindRefreshRunnable)
     bindRetryScheduled = false
+    postBindFollowUpCount = 0
+    forcePostBindRefresh = false
+    blurCaptureEnabled = false
+    lastCapturedTargetGen = 0
+    lastCapturedWidth = -1
+    lastCapturedHeight = -1
     observeTarget(null)
-    observeCaptureGeometry(false)
+    observeCaptureGeometry(false, resetCoords = true)
     disableSharpBlur()
     disablePrimaryBlur()
     agslActive = false
+    lastEffectWidth = -1
+    lastEffectHeight = -1
     if (Build.VERSION.SDK_INT >= 31) {
       setRenderEffect(null)
     }
-    cachedShader = null
-    cachedPrismShader = null
-    cachedLensShellShader = null
     lensShellPaint.shader = null
     targetView = null
     super.onDetachedFromWindow()
@@ -1055,11 +1516,22 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
       sharpBlurView.setBlurEnabled(false)
       blurView.setBlurAutoUpdate(false)
       blurView.setBlurEnabled(false)
+      blurCaptureEnabled = false
+      lastCapturedTargetGen = 0
       observeCaptureGeometry(false)
+      needsWakeRefresh = true
       return
     }
-    if (configuredTarget != null || configuredSharpTarget != null) {
+    if (!lensAsleep && (configuredTarget != null || configuredSharpTarget != null || preset != "lens")) {
+      bindRetryCount = 0
+      if (!samplingPaused) needsWakeRefresh = false
       resolveAndConfigure(allowRetry = true)
+      syncChildBlurBounds()
+      if (samplingPaused) {
+        if (!hasValidCapturedFrame()) needsWakeRefresh = true
+      } else if (width > 0 && height > 0 && !hasValidCapturedFrame()) {
+        schedulePostBindRefresh(force = true)
+      }
     }
     // Kept-mounted tabs may become visible without a new layout or target bind.
     if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
@@ -1070,9 +1542,11 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
     super.onSizeChanged(w, h, oldw, oldh)
     needsClipUpdate = true
+    renderEffectDirty = true
     if (w > 0 && h > 0 && isAttachedToWindow && !lensAsleep) {
       val needsTargetBind =
-        configuredTarget == null && configuredSharpTarget == null
+        (configuredTarget == null && configuredSharpTarget == null) ||
+          (!blurCaptureEnabled && isShown && windowVisibility == View.VISIBLE)
       if (needsTargetBind && preset != "lens") {
         resolveAndConfigure(allowRetry = true)
       } else {
@@ -1080,7 +1554,12 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
         if (blurView.visibility == View.VISIBLE) blurView.invalidate()
         applyRenderEffect()
       }
-      if (stabilizesCapture) schedulePostBindRefresh()
+      syncChildBlurBounds()
+      if (samplingPaused) {
+        needsWakeRefresh = true
+      } else if (preset != "lens" && !hasValidCapturedFrame()) {
+        schedulePostBindRefresh()
+      }
     }
   }
 
@@ -1088,16 +1567,41 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     // ExpoView is a LinearLayout. The sharp and frosted captures occupy the same frame.
     val w = right - left
     val h = bottom - top
+    val childSizeChanged =
+      (sharpBlurView.visibility == View.VISIBLE && (sharpBlurView.width != w || sharpBlurView.height != h)) ||
+        (blurView.visibility == View.VISIBLE && (blurView.width != w || blurView.height != h))
     val widthSpec = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
     val heightSpec = MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY)
     sharpBlurView.measure(widthSpec, heightSpec)
     blurView.measure(widthSpec, heightSpec)
     sharpBlurView.layout(0, 0, w, h)
     blurView.layout(0, 0, w, h)
-    if (changed && width > 0 && height > 0 && isAttachedToWindow) {
-      if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
-      if (blurView.visibility == View.VISIBLE) blurView.invalidate()
-      if (stabilizesCapture) schedulePostBindRefresh()
+    if ((changed || childSizeChanged) && w > 0 && h > 0 && isAttachedToWindow) {
+      if (samplingPaused) {
+        needsWakeRefresh = true
+      } else {
+        if (sharpBlurView.visibility == View.VISIBLE) sharpBlurView.invalidate()
+        if (blurView.visibility == View.VISIBLE) blurView.invalidate()
+        if (preset != "lens" && !hasValidCapturedFrame()) {
+          schedulePostBindRefresh()
+        }
+      }
+    }
+  }
+
+  private fun recordValidDrawCapture() {
+    if (!blurCaptureEnabled || !isShown || windowVisibility != View.VISIBLE ||
+        width <= 0 || height <= 0 || !hasValidChildBounds()) {
+      return
+    }
+    if (Build.VERSION.SDK_INT >= 33 && !agslFailed && !agslActive) return
+    val target = configuredTarget ?: configuredSharpTarget ?: return
+    if (!target.isAttachedToWindow || target.width <= 0 || target.height <= 0) return
+    val gen = (target as? UIManagerCompatibleLiquidBlurTarget)?.drawGeneration ?: 1
+    if (gen > 0) {
+      lastCapturedTargetGen = gen
+      lastCapturedWidth = width
+      lastCapturedHeight = height
     }
   }
 
@@ -1106,10 +1610,14 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
       if (!lensAsleep && qualityTier != "none") drawLensShell(canvas)
       return
     }
+    if (width > 0 && height > 0 && !hasValidChildBounds()) {
+      syncChildBlurBounds()
+    }
     // When AGSL is active, the shader itself performs smooth subpixel SDF clipping.
     // On API 31-32 fallback or qualityTier == "none", clip via rounded rect Path.
     if (agslActive || cornerRadiusDp <= 0f) {
       super.draw(canvas)
+      recordValidDrawCapture()
       return
     }
     if (needsClipUpdate) {
@@ -1123,6 +1631,7 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     canvas.clipPath(clipPath)
     super.draw(canvas)
     canvas.restoreToCount(save)
+    recordValidDrawCapture()
   }
 
   private fun drawLensShell(canvas: Canvas) {
@@ -1175,17 +1684,30 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
     }
     if (qualityTier == "none" || lensAsleep) {
       agslActive = false
+      renderEffectDirty = false
+      lastEffectWidth = -1
+      lastEffectHeight = -1
       setRenderEffect(null)
+      return
+    }
+    if (!renderEffectDirty && lastEffectWidth == width && lastEffectHeight == height &&
+        (agslActive || Build.VERSION.SDK_INT < 33 || agslFailed)) {
       return
     }
     if (Build.VERSION.SDK_INT >= 33 && !agslFailed) {
       val ok = if (preset == "legacy") applyAgslLiquidGlass() else applyPrismAgslLiquidGlass()
       if (ok) {
         agslActive = true
+        renderEffectDirty = false
+        lastEffectWidth = width
+        lastEffectHeight = height
         return
       }
     }
     agslActive = false
+    renderEffectDirty = false
+    lastEffectWidth = width
+    lastEffectHeight = height
     applyApi31VibrancyFallback()
   }
 
@@ -1283,6 +1805,21 @@ class LiquidGlassView(context: Context, appContext: AppContext) : ExpoView(conte
   companion object {
     private const val MAX_BIND_RETRIES = 48
     private const val LENS_SLEEP_THRESHOLD = 0.001f
+    private val pendingTargets: MutableSet<BlurTarget> = Collections.newSetFromMap(WeakHashMap())
+
+    internal fun clearPendingTargetInvalidate(target: BlurTarget) {
+      pendingTargets.remove(target)
+    }
+
+    private fun requestTargetInvalidate(target: BlurTarget) {
+      if (!target.isAttachedToWindow || target.width <= 0 || target.height <= 0) return
+      if (!pendingTargets.add(target)) return
+      target.invalidate()
+      target.post { pendingTargets.remove(target) }
+      android.view.Choreographer.getInstance().postFrameCallback {
+        pendingTargets.remove(target)
+      }
+    }
   }
 }
 

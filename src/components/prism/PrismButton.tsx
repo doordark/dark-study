@@ -17,6 +17,7 @@ import {
   usePrismTheme,
   useRaisedSurfaceLevel,
   useScaledFont,
+  useSurfaceLevel,
 } from "@/theme/PrismThemeProvider";
 import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
 import { tapHaptic } from "@/utils/haptics";
@@ -73,11 +74,13 @@ export function PrismButton({
   style,
   accessibilityLabel,
 }: PrismButtonProps) {
-  const { isDark, colorScheme } = usePrismTheme();
+  const { isDark, colorScheme, minimalMode } = usePrismTheme();
+  const isPage = useSurfaceLevel() === "page";
   const raisedLevel = useRaisedSurfaceLevel();
   const nestedFill = usePrismNestedFill("block");
   const mode = usePrismGlassMode();
   const inSheet = useIsInSheet();
+  const minimalGlass = Boolean(minimalMode) && variant === "glass" && isPage && !inSheet && !tintColor;
   const whiteTonal = inSheet && !isDark && mode !== "none";
   const tonalFill = mode === "none"
     ? resolveSurfaceColor(colorScheme, raisedLevel)
@@ -129,7 +132,7 @@ export function PrismButton({
         };
       case "glass":
         return {
-          bgColor: tintColor ?? tonalFill,
+          bgColor: minimalGlass ? "transparent" : (tintColor ?? tonalFill),
           fgColor: tintColor
             ? colorScheme.onPrimary
             : isDisabled
@@ -186,7 +189,7 @@ export function PrismButton({
     onPress();
   };
 
-  if (variant === "glass" && mode !== "none" && !inSheet) {
+  if (variant === "glass" && !minimalGlass && mode !== "none" && !inSheet) {
     return (
       <Pressable
         disabled={isDisabled}

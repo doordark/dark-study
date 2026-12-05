@@ -1,0 +1,1069 @@
+{
+  "version": 1,
+  "logicalWorld": {
+    "width": 480,
+    "height": 320
+  },
+  "artResolution": {
+    "width": 1920,
+    "height": 1280,
+    "scale": 4
+  },
+  "walkBounds": {
+    "x": 14,
+    "y": 58,
+    "w": 452,
+    "h": 250
+  },
+  "playerStart": {
+    "x": 238,
+    "y": 274
+  },
+  "zones": {
+    "master": {
+      "name": "主卧 · door & 顾",
+      "bounds": {
+        "x": 8,
+        "y": 8,
+        "w": 130,
+        "h": 120
+      }
+    },
+    "xiaoba": {
+      "name": "小八的房间",
+      "bounds": {
+        "x": 142,
+        "y": 8,
+        "w": 98,
+        "h": 120
+      }
+    },
+    "yujie": {
+      "name": "玉洁的房间",
+      "bounds": {
+        "x": 244,
+        "y": 8,
+        "w": 110,
+        "h": 120
+      }
+    },
+    "weigang": {
+      "name": "唯刚的房间",
+      "bounds": {
+        "x": 357,
+        "y": 8,
+        "w": 115,
+        "h": 120
+      }
+    },
+    "hallway": {
+      "name": "二楼走廊",
+      "bounds": {
+        "x": 8,
+        "y": 128,
+        "w": 464,
+        "h": 34
+      }
+    },
+    "living": {
+      "name": "客厅",
+      "bounds": {
+        "x": 8,
+        "y": 162,
+        "w": 206,
+        "h": 150
+      }
+    },
+    "dining": {
+      "name": "餐厨区",
+      "bounds": {
+        "x": 274,
+        "y": 162,
+        "w": 198,
+        "h": 150
+      }
+    },
+    "entry": {
+      "name": "玄关门口",
+      "bounds": {
+        "x": 204,
+        "y": 244,
+        "w": 68,
+        "h": 72
+      }
+    }
+  },
+  "doorways": {
+    "master": {
+      "rect": {
+        "x": 46,
+        "y": 124,
+        "w": 32,
+        "h": 12
+      },
+      "center": {
+        "x": 62,
+        "y": 130
+      }
+    },
+    "xiaoba": {
+      "rect": {
+        "x": 169,
+        "y": 124,
+        "w": 30,
+        "h": 12
+      },
+      "center": {
+        "x": 184,
+        "y": 130
+      }
+    },
+    "yujie": {
+      "rect": {
+        "x": 275,
+        "y": 124,
+        "w": 28,
+        "h": 12
+      },
+      "center": {
+        "x": 289,
+        "y": 130
+      }
+    },
+    "weigang": {
+      "rect": {
+        "x": 392,
+        "y": 124,
+        "w": 30,
+        "h": 12
+      },
+      "center": {
+        "x": 407,
+        "y": 130
+      }
+    }
+  },
+  "blockers": [
+    {
+      "id": "top-outer-wall",
+      "x": 8,
+      "y": 8,
+      "w": 464,
+      "h": 48
+    },
+    {
+      "id": "wall-master-xiaoba",
+      "x": 137,
+      "y": 8,
+      "w": 7,
+      "h": 126
+    },
+    {
+      "id": "wall-xiaoba-yujie",
+      "x": 239,
+      "y": 8,
+      "w": 7,
+      "h": 126
+    },
+    {
+      "id": "wall-yujie-weigang",
+      "x": 352,
+      "y": 8,
+      "w": 7,
+      "h": 126
+    },
+    {
+      "id": "wall-s-master-l",
+      "x": 8,
+      "y": 125,
+      "w": 38,
+      "h": 10
+    },
+    {
+      "id": "wall-s-master-r",
+      "x": 78,
+      "y": 125,
+      "w": 60,
+      "h": 10
+    },
+    {
+      "id": "wall-s-xiaoba-l",
+      "x": 143,
+      "y": 125,
+      "w": 26,
+      "h": 10
+    },
+    {
+      "id": "wall-s-xiaoba-r",
+      "x": 199,
+      "y": 125,
+      "w": 41,
+      "h": 10
+    },
+    {
+      "id": "wall-s-yujie-l",
+      "x": 245,
+      "y": 125,
+      "w": 30,
+      "h": 10
+    },
+    {
+      "id": "wall-s-yujie-r",
+      "x": 303,
+      "y": 125,
+      "w": 50,
+      "h": 10
+    },
+    {
+      "id": "wall-s-weigang-l",
+      "x": 358,
+      "y": 125,
+      "w": 34,
+      "h": 10
+    },
+    {
+      "id": "wall-s-weigang-r",
+      "x": 422,
+      "y": 125,
+      "w": 50,
+      "h": 10
+    },
+    {
+      "id": "desk-master",
+      "x": 18,
+      "y": 54,
+      "w": 48,
+      "h": 34
+    },
+    {
+      "id": "nightstand-master",
+      "x": 74,
+      "y": 56,
+      "w": 16,
+      "h": 24
+    },
+    {
+      "id": "bed-master",
+      "x": 92,
+      "y": 52,
+      "w": 44,
+      "h": 64
+    },
+    {
+      "id": "plant-master",
+      "x": 10,
+      "y": 98,
+      "w": 38,
+      "h": 24
+    },
+    {
+      "id": "desk-xiaoba",
+      "x": 146,
+      "y": 54,
+      "w": 34,
+      "h": 34
+    },
+    {
+      "id": "nightstand-xiaoba",
+      "x": 181,
+      "y": 56,
+      "w": 17,
+      "h": 24
+    },
+    {
+      "id": "bed-xiaoba",
+      "x": 200,
+      "y": 52,
+      "w": 36,
+      "h": 58
+    },
+    {
+      "id": "bed-yujie",
+      "x": 246,
+      "y": 52,
+      "w": 36,
+      "h": 58
+    },
+    {
+      "id": "guitar-yujie",
+      "x": 284,
+      "y": 54,
+      "w": 17,
+      "h": 36
+    },
+    {
+      "id": "desk-yujie",
+      "x": 307,
+      "y": 54,
+      "w": 44,
+      "h": 36
+    },
+    {
+      "id": "rods-weigang",
+      "x": 360,
+      "y": 52,
+      "w": 26,
+      "h": 28
+    },
+    {
+      "id": "tackle-weigang",
+      "x": 358,
+      "y": 88,
+      "w": 18,
+      "h": 34
+    },
+    {
+      "id": "fishbowl-stand",
+      "x": 403,
+      "y": 54,
+      "w": 18,
+      "h": 26
+    },
+    {
+      "id": "bed-weigang",
+      "x": 424,
+      "y": 54,
+      "w": 46,
+      "h": 42
+    },
+    {
+      "id": "desk-weigang",
+      "x": 438,
+      "y": 100,
+      "w": 34,
+      "h": 24
+    },
+    {
+      "id": "wall-living-north",
+      "x": 38,
+      "y": 160,
+      "w": 138,
+      "h": 56
+    },
+    {
+      "id": "tv-console",
+      "x": 78,
+      "y": 196,
+      "w": 56,
+      "h": 28
+    },
+    {
+      "id": "coffee-table",
+      "x": 84,
+      "y": 241,
+      "w": 44,
+      "h": 26
+    },
+    {
+      "id": "sofa-back",
+      "x": 68,
+      "y": 274,
+      "w": 78,
+      "h": 30
+    },
+    {
+      "id": "living-side-plant",
+      "x": 14,
+      "y": 266,
+      "w": 50,
+      "h": 40
+    },
+    {
+      "id": "wall-dining-north",
+      "x": 302,
+      "y": 160,
+      "w": 170,
+      "h": 56
+    },
+    {
+      "id": "kitchen-counter",
+      "x": 337,
+      "y": 186,
+      "w": 135,
+      "h": 44
+    },
+    {
+      "id": "kitchen-sink-counter",
+      "x": 454,
+      "y": 230,
+      "w": 18,
+      "h": 60
+    },
+    {
+      "id": "dining-table",
+      "x": 349,
+      "y": 249,
+      "w": 73,
+      "h": 34
+    },
+    {
+      "id": "front-door-block",
+      "x": 209,
+      "y": 282,
+      "w": 61,
+      "h": 32
+    }
+  ],
+  "furniture": {
+    "beds": {
+      "master": {
+        "zone": "master",
+        "rect": {
+          "x": 92,
+          "y": 50,
+          "w": 45,
+          "h": 66
+        },
+        "sheetFoldRect": {
+          "x": 94,
+          "y": 71,
+          "w": 41,
+          "h": 14
+        },
+        "approach": {
+          "x": 82,
+          "y": 102
+        },
+        "sleepSlots": {
+          "door": {
+            "x": 96,
+            "y": 54,
+            "w": 19,
+            "h": 32
+          },
+          "gu": {
+            "x": 115,
+            "y": 54,
+            "w": 19,
+            "h": 32
+          }
+        }
+      },
+      "xiaoba": {
+        "zone": "xiaoba",
+        "rect": {
+          "x": 200,
+          "y": 52,
+          "w": 36,
+          "h": 60
+        },
+        "sheetFoldRect": {
+          "x": 202,
+          "y": 72,
+          "w": 32,
+          "h": 14
+        },
+        "approach": {
+          "x": 190,
+          "y": 100
+        },
+        "sleepSlots": {
+          "xiaoba": {
+            "x": 204,
+            "y": 56,
+            "w": 28,
+            "h": 34
+          }
+        }
+      },
+      "yujie": {
+        "zone": "yujie",
+        "rect": {
+          "x": 246,
+          "y": 52,
+          "w": 36,
+          "h": 60
+        },
+        "sheetFoldRect": {
+          "x": 248,
+          "y": 72,
+          "w": 32,
+          "h": 14
+        },
+        "approach": {
+          "x": 289,
+          "y": 100
+        },
+        "sleepSlots": {
+          "yujie": {
+            "x": 250,
+            "y": 56,
+            "w": 28,
+            "h": 34
+          }
+        }
+      },
+      "weigang": {
+        "zone": "weigang",
+        "rect": {
+          "x": 424,
+          "y": 54,
+          "w": 46,
+          "h": 44
+        },
+        "sheetFoldRect": {
+          "x": 426,
+          "y": 58,
+          "w": 26,
+          "h": 34
+        },
+        "approach": {
+          "x": 414,
+          "y": 98
+        },
+        "sleepSlots": {
+          "weigang": {
+            "x": 438,
+            "y": 56,
+            "w": 28,
+            "h": 34
+          }
+        }
+      }
+    },
+    "tv": {
+      "rect": {
+        "x": 78,
+        "y": 179,
+        "w": 56,
+        "h": 44
+      },
+      "screenRect": {
+        "x": 87,
+        "y": 182,
+        "w": 38,
+        "h": 21
+      },
+      "approach": {
+        "x": 106,
+        "y": 230
+      },
+      "sofaRect": {
+        "x": 68,
+        "y": 274,
+        "w": 78,
+        "h": 32
+      },
+      "seats": [
+        {
+          "x": 78,
+          "y": 286
+        },
+        {
+          "x": 96,
+          "y": 286
+        },
+        {
+          "x": 116,
+          "y": 286
+        },
+        {
+          "x": 134,
+          "y": 286
+        },
+        {
+          "x": 58,
+          "y": 254
+        },
+        {
+          "x": 152,
+          "y": 254
+        }
+      ]
+    },
+    "dining": {
+      "tableRect": {
+        "x": 349,
+        "y": 249,
+        "w": 73,
+        "h": 36
+      },
+      "fgSliceRect": {
+        "x": 349,
+        "y": 267,
+        "w": 73,
+        "h": 22
+      },
+      "mealSpreadRect": {
+        "x": 354,
+        "y": 250,
+        "w": 62,
+        "h": 22
+      },
+      "soupPotPos": {
+        "x": 385,
+        "y": 260
+      },
+      "approach": {
+        "x": 334,
+        "y": 266
+      },
+      "seats": [
+        {
+          "x": 369,
+          "y": 243
+        },
+        {
+          "x": 401,
+          "y": 243
+        },
+        {
+          "x": 369,
+          "y": 292
+        },
+        {
+          "x": 401,
+          "y": 292
+        },
+        {
+          "x": 340,
+          "y": 268
+        },
+        {
+          "x": 430,
+          "y": 268
+        }
+      ],
+      "stoveRect": {
+        "x": 365,
+        "y": 196,
+        "w": 88,
+        "h": 36
+      },
+      "stoveApproach": {
+        "x": 405,
+        "y": 236
+      }
+    },
+    "masterPc": {
+      "rect": {
+        "x": 18,
+        "y": 54,
+        "w": 48,
+        "h": 34
+      },
+      "screenRect": {
+        "x": 36,
+        "y": 56,
+        "w": 16,
+        "h": 12
+      },
+      "approach": {
+        "x": 46,
+        "y": 95
+      }
+    },
+    "xiaobaDesk": {
+      "rect": {
+        "x": 146,
+        "y": 54,
+        "w": 34,
+        "h": 34
+      },
+      "approach": {
+        "x": 164,
+        "y": 95
+      }
+    },
+    "yujieDesk": {
+      "rect": {
+        "x": 307,
+        "y": 54,
+        "w": 44,
+        "h": 36
+      },
+      "approach": {
+        "x": 324,
+        "y": 96
+      }
+    },
+    "weigangCorner": {
+      "deskRect": {
+        "x": 438,
+        "y": 100,
+        "w": 34,
+        "h": 24
+      },
+      "fishbowlRect": {
+        "x": 403,
+        "y": 54,
+        "w": 18,
+        "h": 24
+      },
+      "rodRect": {
+        "x": 360,
+        "y": 42,
+        "w": 26,
+        "h": 40
+      },
+      "approach": {
+        "x": 412,
+        "y": 92
+      }
+    },
+    "photoFrames": {
+      "xiaoba": {
+        "rect": {
+          "x": 178,
+          "y": 28,
+          "w": 20,
+          "h": 16
+        },
+        "innerRect": {
+          "x": 181,
+          "y": 31,
+          "w": 14,
+          "h": 10
+        },
+        "approach": {
+          "x": 188,
+          "y": 92
+        },
+        "col": 1
+      },
+      "yujie": {
+        "rect": {
+          "x": 254,
+          "y": 22,
+          "w": 22,
+          "h": 18
+        },
+        "innerRect": {
+          "x": 258,
+          "y": 25,
+          "w": 14,
+          "h": 12
+        },
+        "approach": {
+          "x": 289,
+          "y": 96
+        },
+        "col": 0
+      },
+      "weigang": {
+        "rect": {
+          "x": 416,
+          "y": 22,
+          "w": 22,
+          "h": 18
+        },
+        "innerRect": {
+          "x": 420,
+          "y": 25,
+          "w": 14,
+          "h": 12
+        },
+        "approach": {
+          "x": 414,
+          "y": 92
+        },
+        "col": 2
+      }
+    },
+    "yujieClutterSlots": {
+      "hoodie": {
+        "rect": {
+          "x": 292,
+          "y": 96,
+          "w": 16,
+          "h": 14
+        },
+        "approach": {
+          "x": 300,
+          "y": 104
+        },
+        "col": 0
+      },
+      "jeans": {
+        "rect": {
+          "x": 312,
+          "y": 94,
+          "w": 16,
+          "h": 14
+        },
+        "approach": {
+          "x": 316,
+          "y": 104
+        },
+        "col": 1
+      },
+      "socks": {
+        "rect": {
+          "x": 284,
+          "y": 110,
+          "w": 14,
+          "h": 12
+        },
+        "approach": {
+          "x": 292,
+          "y": 116
+        },
+        "col": 2
+      },
+      "jacket": {
+        "rect": {
+          "x": 324,
+          "y": 110,
+          "w": 16,
+          "h": 14
+        },
+        "approach": {
+          "x": 328,
+          "y": 116
+        },
+        "col": 3
+      },
+      "headphones_bag": {
+        "rect": {
+          "x": 304,
+          "y": 112,
+          "w": 14,
+          "h": 12
+        },
+        "approach": {
+          "x": 310,
+          "y": 118
+        },
+        "col": 4
+      }
+    },
+    "frontDoor": {
+      "rect": {
+        "x": 209,
+        "y": 271,
+        "w": 61,
+        "h": 44
+      },
+      "approach": {
+        "x": 239,
+        "y": 269
+      }
+    },
+    "chickenMat": {
+      "rect": {
+        "x": 221,
+        "y": 246,
+        "w": 36,
+        "h": 21
+      },
+      "spot": {
+        "x": 239,
+        "y": 256
+      }
+    },
+    "windows": [
+      {
+        "id": "master-window",
+        "rect": {
+          "x": 22,
+          "y": 16,
+          "w": 46,
+          "h": 34
+        }
+      },
+      {
+        "id": "living-window",
+        "x": 14,
+        "y": 182,
+        "w": 18,
+        "h": 62,
+        "rect": {
+          "x": 14,
+          "y": 182,
+          "w": 18,
+          "h": 62
+        }
+      }
+    ]
+  },
+  "atlases": {
+    "yujie-clutter-clothes.png": {
+      "columns": 5,
+      "rows": 1,
+      "cellW": 128,
+      "cellH": 128
+    },
+    "house-photo-frames.png": {
+      "columns": 3,
+      "rows": 1,
+      "cellW": 160,
+      "cellH": 128
+    },
+    "house-dynamic-props.png": {
+      "columns": 5,
+      "rows": 3,
+      "cellW": 160,
+      "cellH": 160,
+      "cells": {
+        "tv_channels": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            0,
+            2
+          ],
+          [
+            0,
+            3
+          ],
+          [
+            0,
+            4
+          ]
+        ],
+        "meal_spread": [
+          1,
+          0
+        ],
+        "soup_pot": [
+          1,
+          1
+        ],
+        "laptop_glow": [
+          1,
+          2
+        ],
+        "window_rain": [
+          1,
+          3
+        ],
+        "window_night": [
+          1,
+          4
+        ],
+        "fishbowl": [
+          [
+            2,
+            0
+          ],
+          [
+            2,
+            1
+          ],
+          [
+            2,
+            2
+          ],
+          [
+            2,
+            3
+          ]
+        ],
+        "lamp_glow": [
+          2,
+          4
+        ]
+      }
+    },
+    "house-furniture-fg.png": {
+      "columns": 4,
+      "rows": 2,
+      "cellW": 240,
+      "cellH": 200,
+      "cells": {
+        "dining_front": [
+          0,
+          0
+        ],
+        "sofa_back": [
+          0,
+          1
+        ],
+        "bed_master": [
+          0,
+          2
+        ],
+        "bed_xiaoba": [
+          0,
+          3
+        ],
+        "bed_yujie": [
+          1,
+          0
+        ],
+        "bed_weigang": [
+          1,
+          1
+        ],
+        "lintel_beam": [
+          1,
+          2
+        ],
+        "door_arch": [
+          1,
+          3
+        ]
+      }
+    },
+    "house-actors-sit.png": {
+      "columns": 8,
+      "rows": 6,
+      "cellW": 144,
+      "cellH": 144,
+      "rowOrder": [
+        "door",
+        "gu",
+        "xiaoba",
+        "yujie",
+        "weigang",
+        "hero"
+      ]
+    },
+    "house-actors-eat.png": {
+      "columns": 8,
+      "rows": 6,
+      "cellW": 144,
+      "cellH": 144,
+      "rowOrder": [
+        "door",
+        "gu",
+        "xiaoba",
+        "yujie",
+        "weigang",
+        "hero"
+      ]
+    },
+    "house-actors-specialty.png": {
+      "columns": 8,
+      "rows": 6,
+      "cellW": 144,
+      "cellH": 144,
+      "rowOrder": [
+        "door_pc_tea",
+        "gu_cook",
+        "xiaoba_draw_console",
+        "yujie_music",
+        "yujie_tidy",
+        "weigang_fish"
+      ]
+    },
+    "house-actors-sleep.png": {
+      "columns": 8,
+      "rows": 5,
+      "cellW": 144,
+      "cellH": 144,
+      "rowOrder": [
+        "door",
+        "gu",
+        "xiaoba",
+        "yujie",
+        "weigang"
+      ]
+    },
+    "house-chicken-nap.png": {
+      "columns": 8,
+      "rows": 1,
+      "cellW": 144,
+      "cellH": 144,
+      "rowOrder": [
+        "chicken"
+      ]
+    }
+  }
+}

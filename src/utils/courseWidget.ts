@@ -342,6 +342,188 @@ export interface ResolvedWidgetColors {
   emptyKaomoji: string;
 }
 
+export const WIDGET_COURSE_DEEP: Record<CourseColor, string> = {
+  sky: "#0284C7",
+  violet: "#7C3AED",
+  emerald: "#059669",
+  amber: "#B45309",
+  rose: "#E11D48",
+  cyan: "#0891B2",
+};
+
+const SOLID_TO_DEEP: Record<string, string> = {
+  "#38BDF8": WIDGET_COURSE_DEEP.sky,
+  "#A78BFA": WIDGET_COURSE_DEEP.violet,
+  "#34D399": WIDGET_COURSE_DEEP.emerald,
+  "#FBBF24": WIDGET_COURSE_DEEP.amber,
+  "#FB7185": WIDGET_COURSE_DEEP.rose,
+  "#22D3EE": WIDGET_COURSE_DEEP.cyan,
+};
+
+export interface WidgetRowSkin {
+  radius: number;
+  baseColor: string;
+  tintColors: readonly [string, string];
+  highlightColors: readonly string[] | null;
+  borderColor: string;
+  borderWidth: number;
+  solidRow: boolean;
+  deepHex: string;
+  bar: {
+    width: number;
+    height: number | null;
+    radius: number;
+    colors: readonly [string, string];
+  };
+  badge: {
+    bg: string;
+    border: string | null;
+    radius: number;
+  };
+}
+
+/** 外层底板右上角径向柔光颜色（flat 不叠加，返回 null） */
+export function widgetGlowColor(
+  style: LegacyWidgetSurfaceStyle,
+  brand: string,
+  dark: boolean,
+): string | null {
+  const normalized = resolveWidgetSurfaceStyle(style);
+  if (normalized === "flat") return null;
+  if (normalized === "glass") return rgba(brand, dark ? 0.2 : 0.25);
+  if (normalized === "prism") return rgba(brand, dark ? 0.16 : 0.2);
+  return rgba(brand, dark ? 0.1 : 0.12);
+}
+
+/** 根据 4 种质感、课程主色、深浅与高亮态生成课程行预览皮肤（与原生 XML/Kotlin 严格对齐） */
+export function widgetRowSkin(
+  style: LegacyWidgetSurfaceStyle,
+  solidHex: string,
+  dark: boolean,
+  highlight: boolean,
+): WidgetRowSkin {
+  const normalized = resolveWidgetSurfaceStyle(style);
+  const deepHex =
+    SOLID_TO_DEEP[solidHex.toUpperCase()] ?? shiftColorTone(solidHex, -18);
+
+  if (normalized === "prism") {
+    return {
+      radius: 14,
+      baseColor: highlight
+        ? rgba("#FFFFFF", dark ? 0.12 : 0.65)
+        : rgba("#FFFFFF", dark ? 0.08 : 0.55),
+      tintColors: [
+        rgba(solidHex, highlight ? (dark ? 0.25 : 0.22) : dark ? 0.15 : 0.12),
+        rgba(solidHex, highlight ? (dark ? 0.04 : 0.03) : 0),
+      ],
+      highlightColors: [
+        rgba("#FFFFFF", dark ? 0.1 : 0.35),
+        "rgba(255,255,255,0)",
+      ],
+      borderColor: highlight
+        ? rgba(solidHex, dark ? 0.5 : 0.4)
+        : rgba("#FFFFFF", dark ? 0.16 : 0.8),
+      borderWidth: 1,
+      solidRow: false,
+      deepHex,
+      bar: { width: 3, height: null, radius: 2, colors: [solidHex, solidHex] },
+      badge: {
+        bg: rgba("#FFFFFF", dark ? 0.12 : 0.65),
+        border: rgba(solidHex, 0.25),
+        radius: 8,
+      },
+    };
+  }
+
+  if (normalized === "glass") {
+    return {
+      radius: 18,
+      baseColor: "transparent",
+      tintColors: [
+        rgba(solidHex, highlight ? (dark ? 0.35 : 0.3) : dark ? 0.25 : 0.2),
+        rgba(solidHex, highlight ? (dark ? 0.2 : 0.15) : dark ? 0.14 : 0.1),
+      ],
+      highlightColors: [
+        rgba("#FFFFFF", dark ? 0.2 : 0.6),
+        rgba("#FFFFFF", dark ? 0.02 : 0.08),
+        "rgba(255,255,255,0)",
+      ],
+      borderColor: highlight
+        ? dark
+          ? rgba(solidHex, 0.6)
+          : "#FFFFFF"
+        : rgba("#FFFFFF", dark ? 0.3 : 0.9),
+      borderWidth: 1.5,
+      solidRow: false,
+      deepHex,
+      bar: { width: 6, height: 16, radius: 3, colors: [solidHex, solidHex] },
+      badge: {
+        bg: rgba(solidHex, 0.25),
+        border: rgba("#FFFFFF", dark ? 0.2 : 0.8),
+        radius: 10,
+      },
+    };
+  }
+
+  if (normalized === "frosted") {
+    return {
+      radius: 16,
+      baseColor: dark ? rgba("#2A3140", 0.85) : rgba("#FFFFFF", 0.92),
+      tintColors: [
+        rgba(solidHex, highlight ? (dark ? 0.3 : 0.28) : dark ? 0.2 : 0.18),
+        rgba(solidHex, highlight ? (dark ? 0.06 : 0.05) : 0),
+      ],
+      highlightColors: null,
+      borderColor: highlight
+        ? rgba("#FFFFFF", dark ? 0.2 : 1)
+        : rgba("#FFFFFF", dark ? 0.12 : 0.7),
+      borderWidth: 2,
+      solidRow: false,
+      deepHex,
+      bar: {
+        width: 5,
+        height: null,
+        radius: 3,
+        colors: [solidHex, rgba(solidHex, 0.5)],
+      },
+      badge: {
+        bg: rgba("#FFFFFF", dark ? 0.2 : 0.95),
+        border: null,
+        radius: 8,
+      },
+    };
+  }
+
+  // flat：纯色无渐变无描边，高亮行采用课程深色实底 + 白字
+  const solidRow = highlight;
+  const flatBg = solidRow ? deepHex : rgba(solidHex, dark ? 0.16 : 0.12);
+  return {
+    radius: 14,
+    baseColor: flatBg,
+    tintColors: [flatBg, flatBg],
+    highlightColors: null,
+    borderColor: "transparent",
+    borderWidth: 0,
+    solidRow,
+    deepHex,
+    bar: {
+      width: 3.5,
+      height: null,
+      radius: 4,
+      colors: solidRow
+        ? ["rgba(255,255,255,0.74)", "rgba(255,255,255,0.74)"]
+        : [solidHex, solidHex],
+    },
+    badge: {
+      bg: solidRow
+        ? "rgba(255,255,255,0.20)"
+        : rgba(solidHex, dark ? 0.19 : 0.14),
+      border: null,
+      radius: 8,
+    },
+  };
+}
+
 /** 根据深浅模式与 4 种卡片质感取小组件主题色对应的完整配色（与原生 XML/Canvas 同步） */
 export function widgetAccentColors(
   accent: string | undefined,

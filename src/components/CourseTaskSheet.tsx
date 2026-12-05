@@ -1,3 +1,4 @@
+import { Collapse } from "@/components/Collapse";
 import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useMemo, useState } from "react";
@@ -1281,7 +1282,9 @@ function CourseTaskSheetBody({
                         </Text>
                       </Pressable>
                     </View>
-                    {showCompleted ? completedList.map(renderTaskRow) : null}
+                    <Collapse open={showCompleted}>
+                      <View>{completedList.map(renderTaskRow)}</View>
+                    </Collapse>
                   </View>
                 ) : null}
               </View>

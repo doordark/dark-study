@@ -166,6 +166,8 @@ export interface PrismNavigationDockProps {
   hidden?: boolean;
   /** 启用大肥鱼进场波纹联动（点击 `isWhaleAnchor` 项时从底栏坐标触发） */
   whaleWaveEnabled?: boolean;
+  /** 可选刷新令牌：切换 Tab 或从极简模式恢复时通知底栏重采背景 */
+  refreshToken?: number;
   style?: StyleProp<ViewStyle>;
 }
 
@@ -441,6 +443,7 @@ export function PrismNavigationDock({
   floating,
   hidden = false,
   whaleWaveEnabled = false,
+  refreshToken,
   style,
 }: PrismNavigationDockProps) {
   const { width: windowWidth } = useWindowDimensions();
@@ -451,6 +454,7 @@ export function PrismNavigationDock({
     isDark,
     colorScheme,
     floatingNavBar,
+    minimalMode,
   } = usePrismTheme();
   const liquidGlassMode = usePrismGlassMode();
   const backgroundTint = useSettings((s) => s.backgroundTint);
@@ -1036,13 +1040,32 @@ export function PrismNavigationDock({
             barScaleStyle,
           ]}
         >
-          <PrismLiquidGlass
-            preset="pill"
-            radius={AppCorner.full}
-            shadow="dock"
-            pointerEvents="none"
-            style={StyleSheet.absoluteFill}
-          />
+          {minimalMode ? (
+            <View
+              pointerEvents="none"
+              style={[
+                StyleSheet.absoluteFill,
+                styles.minimalFloatingShell,
+                {
+                  boxShadow: [{
+                    offsetX: 0,
+                    offsetY: 5,
+                    blurRadius: 10,
+                    color: rgba("#000000", isDark ? 0.18 : 0.09),
+                  }],
+                },
+              ]}
+            />
+          ) : (
+            <PrismLiquidGlass
+              preset="pill"
+              radius={AppCorner.full}
+              shadow="dock"
+              refreshToken={refreshToken}
+              pointerEvents="none"
+              style={StyleSheet.absoluteFill}
+            />
+          )}
           <View style={styles.floatingTrackPadding}>{trackContent}</View>
         </Animated.View>
       ) : (
@@ -1052,17 +1075,19 @@ export function PrismNavigationDock({
             {
               borderTopColor: rgba(
                 colorScheme.outlineVariant,
-                isDark ? 0.35 : 0.6,
+                minimalMode ? (isDark ? 0.16 : 0.22) : (isDark ? 0.35 : 0.6),
               ),
-              backgroundColor:
-                liquidGlassMode === "none" ? attachedSurface : "transparent",
+              backgroundColor: minimalMode
+                ? "transparent"
+                : liquidGlassMode === "none" ? attachedSurface : "transparent",
             },
           ]}
         >
-          {liquidGlassMode !== "none" ? (
+          {!minimalMode && liquidGlassMode !== "none" ? (
             <PrismLiquidGlass
               preset="pill"
               radius={AppCorner.none}
+              refreshToken={refreshToken}
               pointerEvents="none"
               style={StyleSheet.absoluteFill}
             />
@@ -1097,6 +1122,10 @@ const styles = StyleSheet.create({
   floatingTrackPadding: {
     padding: PRISM_DOCK_METRICS.padding,
     overflow: "visible",
+  },
+  minimalFloatingShell: {
+    borderRadius: AppCorner.full,
+    borderCurve: "continuous",
   },
   attachedBar: {
     position: "relative",

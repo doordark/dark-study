@@ -10,6 +10,16 @@ import type { ChatMessage, ScheduleAction } from "@/types";
 import { usePrismCardSurface } from "@/components/prism/PrismLiquidGlass";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
 
+function openSafeExternalUrl(rawUrl: string) {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+    void Linking.openURL(parsed.toString()).catch(() => {});
+  } catch {
+    // 忽略畸形或非 http/https 协议链接
+  }
+}
+
 export const AssistantMessage = memo(function AssistantMessage({ message: m, whale, selectMode, checked, onSelect, onPreview, onApply }: {
   message: ChatMessage; whale: boolean; selectMode: boolean; checked: boolean;
   onSelect: (id: string, long: boolean) => void;
@@ -122,9 +132,7 @@ export const AssistantMessage = memo(function AssistantMessage({ message: m, wha
               {m.sources.map((s) => (
                 <Pressable
                   key={s.url}
-                  onPress={() =>
-                    Linking.openURL(s.url).catch(() => { })
-                  }
+                  onPress={() => openSafeExternalUrl(s.url)}
                 >
                   <Text
                     numberOfLines={1}

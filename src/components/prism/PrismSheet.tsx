@@ -16,7 +16,6 @@ import {
 } from "react-native";
 import Animated, {
   cancelAnimation,
-  Easing,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -26,6 +25,14 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from "react-native-g
 import { scheduleOnRN } from "react-native-worklets";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import {
+  COLLAPSE_EASING,
+  COLLAPSE_OPEN_DURATION,
+  CollapseViewport,
+  SHEET_CLOSE_DURATION,
+  SHEET_EASING,
+  SHEET_OPEN_DURATION,
+} from "@/components/Collapse";
 import { GlassTargetProvider } from "@/components/prism/GlassTargetContext";
 import { PrismAlertHost } from "@/components/prism/PrismAlertHost";
 import { PrismLiquidGlass, resolvePrismSheetFill, usePrismGlassMode, usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
@@ -37,7 +44,8 @@ import {
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
 import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
-import { appRenderQuality } from "@/utils/renderQuality";
+import { isOverlayRouteHandoffActive } from "@/theme/navigationMotion";
+import { tapHaptic } from "@/utils/haptics";
 
 export interface PrismSheetProps {
   visible: boolean;
@@ -58,7 +66,8 @@ export interface PrismSheetProps {
 }
 
 export const UNIFIED_SHEET_HEIGHT_RATIO = 0.88;
-const SHEET_EASING = Easing.bezier(0.22, 1, 0.36, 1);
+const EXIT_CALLBACK_GRACE_MS = 120;
+const MEASURE_FALLBACK_MS = 120;
 
 export function useSheetPresence(visible: boolean) {
   const [present, setPresent] = useState(visible);
@@ -83,11 +92,11 @@ function PrismSheetInner({
   children,
 }: PrismSheetProps) {
   // ElevatedSurfaceTheme 内取到的 colorScheme 已在深色模式下自动抬升一阶
-  const { colorScheme, liquidGlassMode } = usePrismTheme();
+  const { colorScheme } = usePrismTheme();
   const useGlass = usePrismGlassMode() !== "none";
   const closeFill = usePrismNestedFill("block");
   const reducedMotion = useReducedMotion();
-  const canAnimate = !reducedMotion && appRenderQuality(liquidGlassMode).idleAnimation;
+  const canAnimate = !reducedMotion;
   const insets = useSafeAreaInsets();
   const { height: screenHeight } = useWindowDimensions();
   const titleSize = useScaledFont(17);
@@ -104,22 +113,64 @@ function PrismSheetInner({
     setPrevVisible(visible);
     if (visible) {
       setMounted(true);
-    } else if (kbHeightState !== 0) {
-      setKbHeightState(0);
+    } else {
+      if (kbHeightState !== 0) {
+        setKbHeightState(0);
+      }
+      if (!canAnimate || isOverlayRouteHandoffActive()) {
+        if (mounted) setMounted(false);
+      }
     }
   }
   const progress = useSharedValue(0);
   const dragY = useSharedValue(0);
-  const height = useSharedValue(maxSheetHeight);
-  const exitDuration = useSharedValue(210);
+  const height = useSharedValue(0);
+  const exitDuration = useSharedValue(SHEET_CLOSE_DURATION);
   const pendingDismiss = useSharedValue(false);
   const keyboardHeight = useSharedValue(0);
   const onExitedRef = useRef(onExited);
+  const visibleRef = useRef(visible);
+  const wasVisibleRef = useRef(visible);
+  const measuredRef = useRef(false);
+  const lastHeightRef = useRef(0);
+  const fallbackHeightRef = useRef(0);
+  const enterRafRef = useRef<number | null>(null);
+  const measureFallbackRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const shown = useSharedValue(visible);
+  const availableSheetHeight =
+    Platform.OS === "android" && kbHeightState > 0
+      ? Math.max(220, Math.min(maxSheetHeight, screenHeight - topClearance - kbHeightState))
+      : maxSheetHeight;
   useLayoutEffect(() => {
     onExitedRef.current = onExited;
+    visibleRef.current = visible;
+    fallbackHeightRef.current = availableSheetHeight > 0 ? availableSheetHeight : maxSheetHeight;
     shown.set(visible);
-  }, [onExited, shown, visible]);
+  }, [availableSheetHeight, maxSheetHeight, onExited, shown, visible]);
+
+  const clearEnterSchedule = useCallback(() => {
+    if (enterRafRef.current !== null) {
+      cancelAnimationFrame(enterRafRef.current);
+      enterRafRef.current = null;
+    }
+    if (measureFallbackRef.current !== undefined) {
+      clearTimeout(measureFallbackRef.current);
+      measureFallbackRef.current = undefined;
+    }
+  }, []);
+
+  const startEnterMotion = useCallback(() => {
+    clearEnterSchedule();
+    if (!canAnimate) {
+      progress.set(1);
+      return;
+    }
+    enterRafRef.current = requestAnimationFrame(() => {
+      enterRafRef.current = null;
+      if (!visibleRef.current) return;
+      progress.set(withTiming(1, { duration: SHEET_OPEN_DURATION, easing: SHEET_EASING }));
+    });
+  }, [canAnimate, clearEnterSchedule, progress]);
 
   const requestDragDismiss = () => {
     onClose();
@@ -127,37 +178,91 @@ function PrismSheetInner({
       // A sheet may handle close by leaving a nested form.
       if (!shown.get()) return;
       pendingDismiss.set(false);
-      exitDuration.set(210);
-      dragY.set(canAnimate ? withTiming(0, { duration: 200, easing: SHEET_EASING }) : 0);
+      exitDuration.set(SHEET_CLOSE_DURATION);
+      dragY.set(canAnimate ? withTiming(0, { duration: 260, easing: SHEET_EASING }) : 0);
     }));
   };
 
   const finishExit = useCallback(() => {
+    clearEnterSchedule();
+    measuredRef.current = false;
+    lastHeightRef.current = 0;
+    height.set(0);
     setMounted(false);
     onExitedRef.current?.();
-  }, []);
+  }, [clearEnterSchedule, height]);
 
   useLayoutEffect(() => {
+    const wasVisible = wasVisibleRef.current;
+    wasVisibleRef.current = visible;
     let active = true;
-    const finish = () => { if (active) finishExit(); };
+    let exitTimeout: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (!active) return;
+      active = false;
+      clearTimeout(exitTimeout);
+      finishExit();
+    };
     if (visible) {
       pendingDismiss.set(false);
-      exitDuration.set(210);
+      exitDuration.set(SHEET_CLOSE_DURATION);
       dragY.set(0);
-      progress.set(canAnimate ? withTiming(1, { duration: 270, easing: SHEET_EASING }) : 1);
-    } else if (mounted && canAnimate) {
+      if (!canAnimate) {
+        clearEnterSchedule();
+        progress.set(1);
+      } else if (measuredRef.current) {
+        clearEnterSchedule();
+        progress.set(withTiming(1, { duration: SHEET_OPEN_DURATION, easing: SHEET_EASING }));
+      } else {
+        progress.set(0);
+        clearEnterSchedule();
+        measureFallbackRef.current = setTimeout(() => {
+          measureFallbackRef.current = undefined;
+          if (!active || !visibleRef.current || measuredRef.current) return;
+          const fallbackH = fallbackHeightRef.current;
+          if (fallbackH > 0) {
+            measuredRef.current = true;
+            lastHeightRef.current = fallbackH;
+            height.set(fallbackH);
+            startEnterMotion();
+          }
+        }, MEASURE_FALLBACK_MS);
+      }
+    } else if (mounted && canAnimate && !isOverlayRouteHandoffActive()) {
+      clearEnterSchedule();
+      const duration = exitDuration.get();
+      // 原生 Modal 会拦截触摸，动画回调中断时也要卸载窗口。
+      exitTimeout = setTimeout(finish, duration + EXIT_CALLBACK_GRACE_MS);
       progress.set(withTiming(0, {
-        duration: exitDuration.get(),
-        easing: Easing.out(Easing.cubic),
+        duration,
+        easing: SHEET_EASING,
       }, (finished) => {
         if (finished) scheduleOnRN(finish);
       }));
     } else {
+      clearEnterSchedule();
       progress.set(0);
-      if (mounted) finish();
+      if (mounted || wasVisible) finish();
     }
-    return () => { active = false; cancelAnimation(progress); };
-  }, [canAnimate, dragY, exitDuration, finishExit, mounted, pendingDismiss, progress, visible]);
+    return () => {
+      active = false;
+      clearTimeout(exitTimeout);
+      clearEnterSchedule();
+      cancelAnimation(progress);
+    };
+  }, [
+    canAnimate,
+    clearEnterSchedule,
+    dragY,
+    exitDuration,
+    finishExit,
+    height,
+    mounted,
+    pendingDismiss,
+    progress,
+    startEnterMotion,
+    visible,
+  ]);
 
   const dragToClose = Gesture.Pan()
     .enabled(visible && dismissible)
@@ -177,13 +282,13 @@ function PrismSheetInner({
           (velocityY > 750 && translationY > 18)) {
         pendingDismiss.set(true);
         const remaining = Math.max(0, sheetHeight - translationY);
-        exitDuration.set(Math.round(Math.max(130, Math.min(220, 1000 * remaining / Math.max(900, velocityY)))));
+        exitDuration.set(Math.round(Math.max(160, Math.min(280, 1000 * remaining / Math.max(900, velocityY)))));
         scheduleOnRN(requestDragDismiss);
       }
     })
     .onFinalize(() => {
       if (!pendingDismiss.get()) {
-        dragY.set(canAnimate ? withTiming(0, { duration: 200, easing: SHEET_EASING }) : 0);
+        dragY.set(canAnimate ? withTiming(0, { duration: 260, easing: SHEET_EASING }) : 0);
       }
     });
 
@@ -198,7 +303,7 @@ function PrismSheetInner({
       setKbHeightState(next);
       keyboardHeight.set(
         canAnimate
-          ? withTiming(next, { duration: 220, easing: SHEET_EASING })
+          ? withTiming(next, { duration: 280, easing: SHEET_EASING })
           : next,
       );
     });
@@ -206,7 +311,7 @@ function PrismSheetInner({
       setKbHeightState(0);
       keyboardHeight.set(
         canAnimate
-          ? withTiming(0, { duration: 180, easing: SHEET_EASING })
+          ? withTiming(0, { duration: 240, easing: SHEET_EASING })
           : 0,
       );
     });
@@ -234,19 +339,29 @@ function PrismSheetInner({
     paddingBottom: keyboardHeight.get(),
   }));
 
-  const sheetAnimStyle = useAnimatedStyle(() => {
-    const p = progress.get();
-    return {
-      transform: [{ translateY: (1 - p) * (height.get() + 24) + p * dragY.get() }],
-    };
-  });
+  const handleSheetLayout = useCallback(
+    (next: number) => {
+      if (next <= 0) return;
+      if (!measuredRef.current) {
+        measuredRef.current = true;
+        lastHeightRef.current = next;
+        height.set(next);
+        if (visibleRef.current) startEnterMotion();
+        return;
+      }
+      if (Math.abs(next - lastHeightRef.current) <= 0.5) return;
+      lastHeightRef.current = next;
+      height.set(
+        canAnimate
+          ? withTiming(next, { duration: COLLAPSE_OPEN_DURATION, easing: COLLAPSE_EASING })
+          : next,
+      );
+    },
+    [canAnimate, height, startEnterMotion],
+  );
 
   if (!mounted) return null;
 
-  const availableSheetHeight =
-    Platform.OS === "android" && kbHeightState > 0
-      ? Math.max(220, Math.min(maxSheetHeight, screenHeight - topClearance - kbHeightState))
-      : maxSheetHeight;
   const sheetBg = useGlass ? resolvePrismSheetFill(colorScheme) : resolveSurfaceColor(colorScheme, "page");
 
   const sheet = (
@@ -281,8 +396,9 @@ function PrismSheetInner({
             Platform.OS === "android" ? androidKeyboardPadStyle : null,
           ]}
         >
-          <Animated.View
-            onLayout={({ nativeEvent }) => height.set(nativeEvent.layout.height)}
+          <CollapseViewport height={height} progress={progress} dragY={dragY}>
+          <View
+            onLayout={({ nativeEvent }) => handleSheetLayout(nativeEvent.layout.height)}
             style={[
               styles.sheet,
               {
@@ -296,7 +412,6 @@ function PrismSheetInner({
                     ? 12
                     : Math.max(insets.bottom, 16),
               },
-              sheetAnimStyle,
               contentStyle,
             ]}
           >
@@ -334,13 +449,18 @@ function PrismSheetInner({
                       {headerRight ??
                         (dismissible ? (
                           <Pressable
-                            onPress={onClose}
+                            onPress={() => {
+                              tapHaptic();
+                              onClose();
+                            }}
+                            hitSlop={8}
                             accessibilityRole="button"
                             accessibilityLabel="关闭"
-                            style={[
+                            style={({ pressed }) => [
                               styles.closeBtn,
                               {
                                 backgroundColor: closeFill,
+                                opacity: pressed ? 0.72 : 1,
                               },
                             ]}
                           >
@@ -360,7 +480,8 @@ function PrismSheetInner({
 
             <View style={[styles.body, fillHeight && styles.bodyFill]}>{children}</View>
             <View pointerEvents="none" style={[styles.bottomExtension, { backgroundColor: sheetBg }]} />
-          </Animated.View>
+          </View>
+          </CollapseViewport>
         </Animated.View>
       </KeyboardAvoidingView>
     </View>
@@ -418,6 +539,9 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
   },
   sheet: {
+    position: "absolute",
+    top: 0,
+    left: 0,
     width: "100%",
     flexShrink: 1,
     borderTopLeftRadius: 32,

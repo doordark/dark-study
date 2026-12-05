@@ -1,13 +1,13 @@
 /**
  * Pure-TypeScript ISO/IEC 18004 QR Code (Model 2) matrix generator.
- * Supports Versions 1–10 in Byte mode with Error Correction Level L (up to 271 UTF-8 bytes).
- * Zero external dependencies — renders cleanly via react-native-svg <Rect>.
+ * Supports Versions 1–20 in Byte mode with Error Correction Level L (up to 858 UTF-8 bytes).
+ * Zero external dependencies.
  */
 
 export interface QrMatrix {
-  /** Width and height of the square QR symbol in modules (21..57). */
+  /** Width and height of the square QR symbol in modules (21..97). */
   size: number;
-  /** Selected QR version (1..10). */
+  /** Selected QR version (1..20). */
   version: number;
   /** Row-major boolean grid: true = dark module, false = light module. */
   modules: boolean[][];
@@ -32,8 +32,8 @@ interface VersionSpec {
 }
 
 /**
- * ISO/IEC 18004 Tables 7 & 9 — Error Correction Level L, Versions 1..10.
- * Versions 1–9 use an 8-bit Byte-mode length field; Version 10 uses a 16-bit length field.
+ * ISO/IEC 18004 Tables 7 & 9 — Error Correction Level L, Versions 1..20.
+ * Versions 1–9 use an 8-bit Byte-mode length field; Versions 10–20 use a 16-bit length field.
  */
 const VERSION_SPECS: readonly VersionSpec[] = [
   { version: 1, maxBytes: 17, dataCodewords: 19, ecCodewordsPerBlock: 7, g1Blocks: 1, g1DataCodewords: 19, g2Blocks: 0, g2DataCodewords: 0, alignmentCenters: [] },
@@ -46,10 +46,20 @@ const VERSION_SPECS: readonly VersionSpec[] = [
   { version: 8, maxBytes: 192, dataCodewords: 194, ecCodewordsPerBlock: 24, g1Blocks: 2, g1DataCodewords: 97, g2Blocks: 0, g2DataCodewords: 0, alignmentCenters: [6, 24, 42] },
   { version: 9, maxBytes: 230, dataCodewords: 232, ecCodewordsPerBlock: 30, g1Blocks: 2, g1DataCodewords: 116, g2Blocks: 0, g2DataCodewords: 0, alignmentCenters: [6, 26, 46] },
   { version: 10, maxBytes: 271, dataCodewords: 274, ecCodewordsPerBlock: 18, g1Blocks: 2, g1DataCodewords: 68, g2Blocks: 2, g2DataCodewords: 69, alignmentCenters: [6, 28, 50] },
+  { version: 11, maxBytes: 321, dataCodewords: 324, ecCodewordsPerBlock: 20, g1Blocks: 4, g1DataCodewords: 81, g2Blocks: 0, g2DataCodewords: 0, alignmentCenters: [6, 30, 54] },
+  { version: 12, maxBytes: 367, dataCodewords: 370, ecCodewordsPerBlock: 24, g1Blocks: 2, g1DataCodewords: 92, g2Blocks: 2, g2DataCodewords: 93, alignmentCenters: [6, 32, 58] },
+  { version: 13, maxBytes: 425, dataCodewords: 428, ecCodewordsPerBlock: 26, g1Blocks: 4, g1DataCodewords: 107, g2Blocks: 0, g2DataCodewords: 0, alignmentCenters: [6, 34, 62] },
+  { version: 14, maxBytes: 458, dataCodewords: 461, ecCodewordsPerBlock: 30, g1Blocks: 3, g1DataCodewords: 115, g2Blocks: 1, g2DataCodewords: 116, alignmentCenters: [6, 26, 46, 66] },
+  { version: 15, maxBytes: 520, dataCodewords: 523, ecCodewordsPerBlock: 22, g1Blocks: 5, g1DataCodewords: 87, g2Blocks: 1, g2DataCodewords: 88, alignmentCenters: [6, 26, 48, 70] },
+  { version: 16, maxBytes: 586, dataCodewords: 589, ecCodewordsPerBlock: 24, g1Blocks: 5, g1DataCodewords: 98, g2Blocks: 1, g2DataCodewords: 99, alignmentCenters: [6, 26, 50, 74] },
+  { version: 17, maxBytes: 644, dataCodewords: 647, ecCodewordsPerBlock: 28, g1Blocks: 1, g1DataCodewords: 107, g2Blocks: 5, g2DataCodewords: 108, alignmentCenters: [6, 30, 54, 78] },
+  { version: 18, maxBytes: 718, dataCodewords: 721, ecCodewordsPerBlock: 30, g1Blocks: 5, g1DataCodewords: 120, g2Blocks: 1, g2DataCodewords: 121, alignmentCenters: [6, 30, 56, 82] },
+  { version: 19, maxBytes: 792, dataCodewords: 795, ecCodewordsPerBlock: 28, g1Blocks: 3, g1DataCodewords: 113, g2Blocks: 4, g2DataCodewords: 114, alignmentCenters: [6, 30, 58, 86] },
+  { version: 20, maxBytes: 858, dataCodewords: 861, ecCodewordsPerBlock: 28, g1Blocks: 3, g1DataCodewords: 107, g2Blocks: 5, g2DataCodewords: 108, alignmentCenters: [6, 34, 62, 90] },
 ];
 
-/** Maximum UTF-8 byte capacity supported by generateQrMatrix (Version 10, EC Level L). */
-export const QR_MAX_BYTES = 271;
+/** Maximum UTF-8 byte capacity supported by generateQrMatrix (Version 20, EC Level L). */
+export const QR_MAX_BYTES = 858;
 
 /* -------------------------------------------------------------------------- */
 /*  UTF-8 encoding (Hermes/Node safe, surrogate-pair compliant)               */
@@ -568,8 +578,8 @@ function computePenaltyScore(modules: boolean[][]): number {
 /* -------------------------------------------------------------------------- */
 
 /**
- * Generates a standard scannable QR Code matrix (Byte mode, EC Level L, V1–V10).
- * Returns `null` gracefully if `text` exceeds Version 10-L capacity (271 UTF-8 bytes)
+ * Generates a standard scannable QR Code matrix (Byte mode, EC Level L, V1–V20).
+ * Returns `null` gracefully if `text` exceeds Version 20-L capacity (858 UTF-8 bytes)
  * or is invalid — never throws.
  */
 export function generateQrMatrix(text: string): QrMatrix | null {

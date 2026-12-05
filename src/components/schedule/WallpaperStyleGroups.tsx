@@ -1,4 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { LinearGradient } from "expo-linear-gradient";
 import React from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -22,7 +23,10 @@ import { rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
 import { selectHaptic } from "@/utils/haptics";
-import type { WallpaperCardStyle } from "@/utils/scheduleWallpaperExport";
+import {
+  resolvePosterSolidCourseFill,
+  type WallpaperCardStyle,
+} from "@/utils/scheduleWallpaperExport";
 
 export interface WallpaperStyleGroupsProps {
   styleState: WallpaperPosterStyleState;
@@ -82,48 +86,109 @@ const CARD_STYLE_PRESETS: readonly {
   label: string;
   hint: string;
 }[] = [
-  { key: "frosted", label: "柔雾半透", hint: "轻透磨砂与细边框" },
-  { key: "solid", label: "扁平实色", hint: "饱满色块对比鲜明" },
-  { key: "bar", label: "左侧色条", hint: "极简底色与竖向强调条" },
+  { key: "prism", label: "玻璃", hint: "通透液态玻璃与高光边框" },
+  { key: "glass", label: "气泡", hint: "立体水滴高光与折返光影" },
+  { key: "frosted", label: "柔雾", hint: "磨砂半透与柔和淡彩融合" },
+  { key: "flat", label: "扁平", hint: "总览饱满实色对比鲜明" },
 ];
 
-function CardStylePreview({
+const GLASS_DOME_DARK = [
+  "rgba(255,255,255,0.34)",
+  "rgba(255,255,255,0.06)",
+  "rgba(255,255,255,0)",
+] as const;
+const GLASS_DOME_LIGHT = [
+  "rgba(255,255,255,0.78)",
+  "rgba(255,255,255,0.16)",
+  "rgba(255,255,255,0)",
+] as const;
+const GLASS_BOUNCE_DARK = [
+  "rgba(255,255,255,0)",
+  "rgba(255,255,255,0.14)",
+] as const;
+const GLASS_BOUNCE_LIGHT = [
+  "rgba(255,255,255,0)",
+  "rgba(255,255,255,0.44)",
+] as const;
+const PRISM_SHEEN_DARK = [
+  "rgba(255,255,255,0.16)",
+  "rgba(255,255,255,0)",
+] as const;
+const PRISM_SHEEN_LIGHT = [
+  "rgba(255,255,255,0.52)",
+  "rgba(255,255,255,0)",
+] as const;
+const GLASS_LOCATIONS = [0, 0.45, 1] as const;
+const START_TL = { x: 0, y: 0 } as const;
+const END_BR = { x: 1, y: 1 } as const;
+const TOP_CENTER = { x: 0.5, y: 0 } as const;
+const BOTTOM_CENTER = { x: 0.5, y: 1 } as const;
+const PRISM_END = { x: 0.9, y: 0.9 } as const;
+const MINI_ACCENT_COLORS = [
+  coursePalette.sky.solid,
+  coursePalette.emerald.solid,
+  coursePalette.violet.solid,
+  coursePalette.amber.solid,
+] as const;
+
+const CardStylePreview = React.memo(function CardStylePreview({
   cardStyle,
   posterDark,
   posterTint,
+  showAccentBar,
 }: {
   cardStyle: WallpaperCardStyle;
   posterDark: boolean;
   posterTint: BackgroundTint;
+  showAccentBar: boolean;
 }) {
   const preset = BACKGROUND_PRESETS[posterTint];
-  const backdropColor = posterDark ? preset.dark[0] : preset.light[0];
+  const backdropColors = posterDark ? preset.glassDark : preset.glassLight;
+  const frostedColorsMap = React.useMemo(() => {
+    const map: Record<string, readonly [string, string]> = {};
+    for (const accent of MINI_ACCENT_COLORS) {
+      map[accent] = [
+        rgba(accent, posterDark ? 0.28 : 0.18),
+        rgba(accent, posterDark ? 0.14 : 0.09),
+      ];
+    }
+    return map;
+  }, [posterDark]);
   const colorA = coursePalette.sky.solid;
   const colorB = coursePalette.emerald.solid;
+  const colorC = coursePalette.violet.solid;
+  const colorD = coursePalette.amber.solid;
 
   const renderTile = (accent: string, height: number) => {
-    const bg =
-      cardStyle === "solid"
-        ? accent
-        : cardStyle === "bar"
-          ? rgba(accent, posterDark ? 0.2 : 0.14)
-          : rgba(accent, posterDark ? 0.28 : 0.2);
-    const borderColor =
-      cardStyle === "solid"
-        ? "transparent"
-        : rgba(accent, posterDark ? 0.45 : 0.35);
-    const linePrimary =
-      cardStyle === "solid"
-        ? "rgba(255,255,255,0.92)"
-        : posterDark
-          ? "rgba(241,245,249,0.88)"
-          : "rgba(15,23,42,0.82)";
-    const lineSecondary =
-      cardStyle === "solid"
-        ? "rgba(255,255,255,0.68)"
-        : posterDark
-          ? "rgba(226,232,240,0.52)"
-          : "rgba(51,65,85,0.5)";
+    const isFlat = cardStyle === "flat";
+    const bg = isFlat
+      ? resolvePosterSolidCourseFill(accent)
+      : cardStyle === "frosted"
+        ? posterDark
+          ? "rgba(24,33,49,0.68)"
+          : "rgba(255,255,255,0.68)"
+        : cardStyle === "glass"
+          ? rgba(accent, posterDark ? 0.28 : 0.19)
+          : rgba(accent, posterDark ? 0.16 : 0.1);
+    const borderColor = isFlat
+      ? "transparent"
+      : cardStyle === "frosted"
+        ? posterDark
+          ? "rgba(255,255,255,0.24)"
+          : "rgba(255,255,255,0.88)"
+        : cardStyle === "glass"
+          ? rgba(accent, posterDark ? 0.54 : 0.44)
+          : rgba("#FFFFFF", posterDark ? 0.26 : 0.72);
+    const linePrimary = isFlat
+      ? "rgba(255,255,255,0.94)"
+      : posterDark
+        ? "rgba(241,245,249,0.9)"
+        : "rgba(15,23,42,0.84)";
+    const lineSecondary = isFlat
+      ? "rgba(255,255,255,0.72)"
+      : posterDark
+        ? "rgba(226,232,240,0.54)"
+        : "rgba(51,65,85,0.5)";
 
     return (
       <View
@@ -133,13 +198,76 @@ function CardStylePreview({
             height,
             backgroundColor: bg,
             borderColor,
-            borderWidth: cardStyle === "frosted" ? 1 : 0.75,
+            borderWidth: isFlat ? 0 : 0.9,
+            paddingLeft: showAccentBar ? 7 : 4.5,
           },
         ]}
       >
-        {cardStyle === "bar" ? (
-          <View style={[styles.miniLeftBar, { backgroundColor: accent }]} />
+        {cardStyle === "frosted" ? (
+          <LinearGradient
+            pointerEvents="none"
+            colors={frostedColorsMap[accent] ?? [rgba(accent, 0.2), rgba(accent, 0.1)]}
+            start={START_TL}
+            end={END_BR}
+            style={StyleSheet.absoluteFill}
+          />
+        ) : cardStyle === "glass" ? (
+          <>
+            <LinearGradient
+              pointerEvents="none"
+              colors={posterDark ? GLASS_DOME_DARK : GLASS_DOME_LIGHT}
+              locations={GLASS_LOCATIONS}
+              start={TOP_CENTER}
+              end={BOTTOM_CENTER}
+              style={{
+                position: "absolute",
+                top: 0.5,
+                left: 1,
+                right: 1,
+                height: "48%",
+                borderTopLeftRadius: 5,
+                borderTopRightRadius: 5,
+                borderBottomLeftRadius: 7,
+                borderBottomRightRadius: 7,
+              }}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={posterDark ? GLASS_BOUNCE_DARK : GLASS_BOUNCE_LIGHT}
+              start={TOP_CENTER}
+              end={BOTTOM_CENTER}
+              style={{
+                position: "absolute",
+                bottom: 0.5,
+                left: 2,
+                right: 2,
+                height: "24%",
+                borderBottomLeftRadius: 5,
+                borderBottomRightRadius: 5,
+              }}
+            />
+          </>
+        ) : cardStyle === "prism" ? (
+          <LinearGradient
+            pointerEvents="none"
+            colors={posterDark ? PRISM_SHEEN_DARK : PRISM_SHEEN_LIGHT}
+            start={START_TL}
+            end={PRISM_END}
+            style={StyleSheet.absoluteFill}
+          />
         ) : null}
+
+        <View
+          pointerEvents="none"
+          style={[
+            styles.miniLeftBar,
+            {
+              backgroundColor: isFlat ? "rgba(255,255,255,0.74)" : accent,
+              opacity: showAccentBar ? 1 : 0,
+            },
+          ]}
+        />
+
         <View style={styles.miniTileLines}>
           <View
             style={[
@@ -159,24 +287,32 @@ function CardStylePreview({
   };
 
   return (
-    <View
+    <LinearGradient
+      colors={[backdropColors[0], backdropColors[1], backdropColors[2]]}
+      start={START_TL}
+      end={END_BR}
       style={[
         styles.miniStage,
         {
-          backgroundColor: backdropColor,
           borderColor: rgba(posterDark ? "#FFFFFF" : "#0F172A", 0.08),
         },
       ]}
     >
-      <View style={styles.miniCol}>
-        {renderTile(colorA, 28)}
-        {renderTile(colorB, 20)}
+      <View style={styles.miniGrid}>
+        <View style={styles.miniCol}>
+          {renderTile(colorA, 32)}
+          {renderTile(colorD, 22)}
+        </View>
+        <View style={styles.miniCol}>
+          {renderTile(colorC, 22)}
+          {renderTile(colorB, 32)}
+        </View>
       </View>
-    </View>
+    </LinearGradient>
   );
-}
+});
 
-export function WallpaperStyleGroups({
+export const WallpaperStyleGroups = React.memo(function WallpaperStyleGroups({
   styleState,
   onPatchStyle,
   onSyncAppTheme,
@@ -450,6 +586,7 @@ export function WallpaperStyleGroups({
                       cardStyle={item.key}
                       posterDark={styleState.posterDark}
                       posterTint={styleState.posterTint}
+                      showAccentBar={styleState.showAccentBar}
                     />
                     {selected ? (
                       <SelectionBadge
@@ -477,6 +614,21 @@ export function WallpaperStyleGroups({
             })}
           </View>
         </View>
+        <PrismRow
+          title="左侧色条"
+          haptic={false}
+          onPress={() => {
+            selectHaptic();
+            onPatchStyle({ showAccentBar: !styleState.showAccentBar });
+          }}
+          trailing={
+            <PrismSwitch
+              value={styleState.showAccentBar}
+              accessibilityLabel="左侧色条"
+              onValueChange={(next) => onPatchStyle({ showAccentBar: next })}
+            />
+          }
+        />
       </PrismListGroup>
 
       {/* 显示信息 */}
@@ -485,6 +637,7 @@ export function WallpaperStyleGroups({
         <PrismRow
           title="显示上课教室"
           subtitle="在课程格内标注教室位置"
+          haptic={false}
           onPress={() => {
             selectHaptic();
             onPatchStyle({ showClassroom: !styleState.showClassroom });
@@ -500,6 +653,7 @@ export function WallpaperStyleGroups({
         <PrismRow
           title="显示任课教师"
           subtitle="空间充裕时显示任课教师姓名"
+          haptic={false}
           onPress={() => {
             selectHaptic();
             onPatchStyle({ showTeacher: !styleState.showTeacher });
@@ -515,6 +669,7 @@ export function WallpaperStyleGroups({
         <PrismRow
           title="显示节次时间"
           subtitle="左侧节次栏附带每节课起始时间"
+          haptic={false}
           onPress={() => {
             selectHaptic();
             onPatchStyle({ showPeriodTime: !styleState.showPeriodTime });
@@ -531,7 +686,7 @@ export function WallpaperStyleGroups({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   root: {
@@ -578,11 +733,12 @@ const styles = StyleSheet.create({
   },
   cardStyleGrid: {
     flexDirection: "row",
+    flexWrap: "wrap",
     justifyContent: "space-between",
-    gap: 8,
+    rowGap: 10,
   },
   cardStyleItem: {
-    width: "31.5%",
+    width: "48%",
   },
   cardStyleFrame: {
     position: "relative",
@@ -592,18 +748,23 @@ const styles = StyleSheet.create({
   },
   cardStyleBadge: {
     position: "absolute",
-    top: 6,
-    right: 6,
+    top: 7,
+    right: 7,
   },
   miniStage: {
-    height: 68,
+    height: 76,
     borderRadius: 14,
     borderCurve: "continuous",
     borderWidth: 1,
-    padding: 6,
+    padding: 7,
     justifyContent: "center",
   },
+  miniGrid: {
+    flexDirection: "row",
+    gap: 5,
+  },
   miniCol: {
+    flex: 1,
     gap: 4,
   },
   miniCourseTile: {
@@ -612,20 +773,20 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     overflow: "hidden",
     alignItems: "center",
-    paddingHorizontal: 5,
-    gap: 4,
+    paddingRight: 5,
+    gap: 3,
   },
   miniLeftBar: {
     position: "absolute",
-    left: 0,
-    top: 0,
-    bottom: 0,
-    width: 3.5,
+    left: 2,
+    top: 3,
+    bottom: 3,
+    width: 2.5,
+    borderRadius: 1.25,
   },
   miniTileLines: {
     flex: 1,
     gap: 3,
-    paddingLeft: 2,
   },
   miniLineTitle: {
     height: 4,

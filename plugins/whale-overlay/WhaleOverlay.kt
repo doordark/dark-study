@@ -165,6 +165,7 @@ class WhaleOverlayModule(private val context: ReactApplicationContext) : ReactCo
 
   @ReactMethod fun start(payload: String, promise: Promise) {
     UiThreadUtil.runOnUiThread {
+      var ownCallback: ((Throwable?) -> Unit)? = null
       try {
         if (!Settings.canDrawOverlays(context)) throw SecurityException("请先允许显示在其他应用上层")
         JSONObject(payload)
@@ -176,14 +177,21 @@ class WhaleOverlayModule(private val context: ReactApplicationContext) : ReactCo
           promise.resolve(null)
           return@runOnUiThread
         }
-        if (WhaleOverlayService.launchResult != null) throw IllegalStateException("桌宠正在出来，请稍等")
-        WhaleOverlayService.launchResult = { error ->
+        if (WhaleOverlayService.launchResult != null) {
+          promise.reject("OVERLAY_START", "桌宠正在出来，请稍等")
+          return@runOnUiThread
+        }
+        val callback: (Throwable?) -> Unit = { error ->
           if (error == null) promise.resolve(null) else promise.reject("OVERLAY_START", error.message, error)
         }
+        ownCallback = callback
+        WhaleOverlayService.launchResult = callback
         val intent = Intent(context, WhaleOverlayService::class.java).putExtra("options", payload)
         if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent) else context.startService(intent)
       } catch (error: Exception) {
-        WhaleOverlayService.launchResult = null
+        if (ownCallback != null && WhaleOverlayService.launchResult === ownCallback) {
+          WhaleOverlayService.launchResult = null
+        }
         promise.reject("OVERLAY_START", error.message, error)
       }
     }
@@ -371,8 +379,10 @@ private data class OverlayPalette(
 }
 
 /**
- * 低内存按需图集缓存（最多仅驻留 2 张 Bitmap：idle + 当前动作图集，闲置 15s 自动回收动作图集，
- * 低内存设备/低密度屏自动 1/2 采样，OOM 降级兜底，Standby 与退出时确保零 Bitmap 残留）。
+ * 低内存 LRU 多槽位图集缓存：
+ * - 普通设备默认保留常用 6 张图集（144x192 下全量仅 ~13 MiB），彻底消除切换动作时的重解码卡顿与闪回；
+ * - 低内存设备（ActivityManager.isLowRamDevice）自动 1/2 采样并限制为 3 槽位 LRU；
+ * - 支持后台单线程静默预热核心图集（idle / actions / lively），Standby 与退出时确保零 Bitmap 残留。
  */
 private class SheetBank(
   private val context: Context,
@@ -381,26 +391,33 @@ private class SheetBank(
 ) {
   companion object {
     private val FILES = mapOf(
-      "idle" to "pet-idle-v2.png",
-      "actions" to "pet-actions-v2.png",
-      "lively" to "pet-lively-v1.png",
-      "dance" to "pet-dance-v2.png",
-      "spin" to "pet-spin-v2.png",
-      "hurt" to "pet-hurt-v1.png",
+      "idle" to "pet-idle-v3.png",
+      "walk" to "pet-walk-v3.png",
+      "greet" to "pet-greet-v3.png",
+      "care" to "pet-care-v3.png",
+      "rest" to "pet-rest-v3.png",
+      "danceidol" to "pet-danceidol-v3.png",
+      "dancewiggle" to "pet-dancewiggle-v3.png",
+      "dancewaltz" to "pet-dancewaltz-v3.png",
+      "spin" to "pet-spin-v3.png",
+      "emote" to "pet-emote-v3.png",
+      "chill" to "pet-chill-v3.png",
     )
+    private val CORE_KEYS = setOf("idle", "walk", "greet")
   }
 
   private val loader = Executors.newSingleThreadExecutor()
-  private val bitmaps = HashMap<String, Bitmap>(3)
-  private val pending = HashSet<String>(3)
-  private var activeSecondaryKey: String? = null
+  private val bitmaps = LinkedHashMap<String, Bitmap>(8, 0.75f, true)
+  private val pending = HashMap<String, Int>(6)
   @Volatile private var released = false
+  @Volatile private var evictGeneration = 0
 
-  private val baseSampleSize: Int = run {
+  private val lowRamDevice: Boolean = run {
     val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    val lowRam = am?.isLowRamDevice == true
-    if (lowRam || context.resources.displayMetrics.density < 2.15f) 2 else 1
+    am?.isLowRamDevice == true
   }
+  private val baseSampleSize: Int = if (lowRamDevice) 2 else 1
+  private val maxSlots: Int = if (lowRamDevice) 3 else 4
 
   fun peek(key: String): Bitmap? {
     val bmp = bitmaps[key]
@@ -414,6 +431,13 @@ private class SheetBank(
     return null
   }
 
+  fun prewarmCore() {
+    if (released) return
+    request("idle")
+    request("walk")
+    request("greet")
+  }
+
   private fun decodeAsset(file: String, sample: Int): Bitmap? =
     openWhaleOverlayAtlas(context, file).use { stream ->
       val opts = BitmapFactory.Options().apply {
@@ -425,41 +449,51 @@ private class SheetBank(
       BitmapFactory.decodeStream(stream, null, opts)
     }
 
+  private fun trimLru(protectKey: String) {
+    if (bitmaps.size <= maxSlots) return
+    val it = bitmaps.entries.iterator()
+    while (it.hasNext() && bitmaps.size > maxSlots) {
+      val entry = it.next()
+      if (entry.key == "idle" || entry.key == protectKey) continue
+      val bmp = entry.value
+      it.remove()
+      if (!bmp.isRecycled) bmp.recycle()
+    }
+  }
+
   fun request(key: String) {
     if (released || !FILES.containsKey(key)) return
     val existing = bitmaps[key]
     if (existing != null && !existing.isRecycled) return
-    if (!pending.add(key)) return
+    val gen = evictGeneration
+    if (pending[key] == gen) return
+    pending[key] = gen
     val file = FILES[key] ?: return
     runCatching {
       loader.execute {
-        if (released) return@execute
+        if (released || evictGeneration != gen) return@execute
         val decoded = try {
           decodeAsset(file, baseSampleSize)
         } catch (_: OutOfMemoryError) {
-          runCatching { decodeAsset(file, 2) }.getOrNull()
+          runCatching { decodeAsset(file, (baseSampleSize * 2).coerceAtMost(4)) }.getOrNull()
         } catch (_: Exception) {
           null
         }
-        if (released) {
+        if (released || evictGeneration != gen) {
           if (decoded != null && !decoded.isRecycled) decoded.recycle()
           return@execute
         }
         val posted = handler.post {
-          pending.remove(key)
-          if (released) {
+          if (pending[key] == gen) pending.remove(key)
+          if (released || evictGeneration != gen) {
             if (decoded != null && !decoded.isRecycled) decoded.recycle()
             return@post
           }
           if (decoded != null && !decoded.isRecycled) {
-            if (key != "idle") {
-              val prevKey = activeSecondaryKey
-              if (prevKey != null && prevKey != key) {
-                bitmaps.remove(prevKey)?.let { if (!it.isRecycled) it.recycle() }
-              }
-              activeSecondaryKey = key
+            bitmaps.put(key, decoded)?.let { old ->
+              if (old !== decoded && !old.isRecycled) old.recycle()
             }
-            bitmaps[key] = decoded
+            trimLru(key)
             onLoaded(key)
           }
         }
@@ -468,18 +502,40 @@ private class SheetBank(
         }
       }
     }.onFailure {
-      pending.remove(key)
+      if (pending[key] == gen) pending.remove(key)
+    }
+  }
+
+  fun evictNonCore() {
+    evictGeneration++
+    pending.clear()
+    val it = bitmaps.entries.iterator()
+    while (it.hasNext()) {
+      val entry = it.next()
+      if (entry.key !in CORE_KEYS) {
+        val bmp = entry.value
+        it.remove()
+        if (!bmp.isRecycled) bmp.recycle()
+      }
     }
   }
 
   fun evictSecondary() {
-    val key = activeSecondaryKey ?: return
-    activeSecondaryKey = null
-    bitmaps.remove(key)?.let { if (!it.isRecycled) it.recycle() }
+    evictGeneration++
+    pending.clear()
+    val it = bitmaps.entries.iterator()
+    while (it.hasNext()) {
+      val entry = it.next()
+      if (entry.key != "idle") {
+        val bmp = entry.value
+        it.remove()
+        if (!bmp.isRecycled) bmp.recycle()
+      }
+    }
   }
 
   fun evictAll() {
-    activeSecondaryKey = null
+    evictGeneration++
     pending.clear()
     bitmaps.values.forEach { if (!it.isRecycled) it.recycle() }
     bitmaps.clear()
@@ -565,7 +621,8 @@ private class PetBubbleWindow(
     overlayWindowType(),
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
       WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
     PixelFormat.TRANSLUCENT,
   ).apply { gravity = Gravity.TOP or Gravity.LEFT }
 
@@ -582,6 +639,10 @@ private class PetBubbleWindow(
   private var anchorBottom = 0f
   private val safeBounds = RectF()
   private var placedBelow = false
+  private var lastParamX = Int.MIN_VALUE
+  private var lastParamY = Int.MIN_VALUE
+  private var lastCaretX = Float.NaN
+  private var lastPlacedBelow = false
 
   fun setTheme(newPalette: OverlayPalette, reduced: Boolean) {
     palette = newPalette
@@ -625,7 +686,11 @@ private class PetBubbleWindow(
     params.width = view.measuredWinW
     params.height = view.measuredWinH
 
-    computePosition()
+    val caretX = computePosition()
+    lastParamX = params.x
+    lastParamY = params.y
+    lastCaretX = caretX
+    lastPlacedBelow = placedBelow
 
     if (!attached) {
       if (!service.safeAddView(view, params)) return
@@ -636,24 +701,45 @@ private class PetBubbleWindow(
 
     showing = true
     view.visibility = View.VISIBLE
+    view.pivotX = view.pivotAnchorX()
+    view.pivotY = view.pivotAnchorY()
+    view.invalidate()
+
     if (reducedMotion) {
-      view.animScale = 1f
-      view.animAlpha = 1f
-      view.animSlideY = 0f
-      view.invalidate()
+      view.setLayerType(View.LAYER_TYPE_NONE, null)
+      view.scaleX = 1f
+      view.scaleY = 1f
+      view.alpha = 1f
+      view.translationY = 0f
     } else {
       val fromSlide = if (placedBelow) -dp(7f) else dp(7f)
+      view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+      view.scaleX = 0.74f
+      view.scaleY = 0.74f
+      view.alpha = 0f
+      view.translationY = fromSlide
+
       val spring = OvershootInterpolator(1.0f)
       val decel = DecelerateInterpolator()
       animator = ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 260L
         addUpdateListener { a ->
           val t = a.animatedValue as Float
-          view.animScale = 0.74f + 0.26f * spring.getInterpolation(t)
-          view.animAlpha = decel.getInterpolation(min(1f, t * 1.45f))
-          view.animSlideY = fromSlide * (1f - decel.getInterpolation(t))
-          view.invalidate()
+          val s = 0.74f + 0.26f * spring.getInterpolation(t)
+          view.scaleX = s
+          view.scaleY = s
+          view.alpha = decel.getInterpolation(min(1f, t * 1.45f))
+          view.translationY = fromSlide * (1f - decel.getInterpolation(t))
         }
+        addListener(object : AnimatorListenerAdapter() {
+          override fun onAnimationEnd(animation: Animator) {
+            view.setLayerType(View.LAYER_TYPE_NONE, null)
+          }
+
+          override fun onAnimationCancel(animation: Animator) {
+            view.setLayerType(View.LAYER_TYPE_NONE, null)
+          }
+        })
         start()
       }
     }
@@ -661,7 +747,7 @@ private class PetBubbleWindow(
     handler.postDelayed(autoHideRunnable, durationMs.coerceIn(1200L, 6500L))
   }
 
-  private fun computePosition() {
+  private fun computePosition(): Float {
     val w = params.width.toFloat()
     val h = params.height.toFloat()
     val margin = dp(10f)
@@ -681,13 +767,25 @@ private class PetBubbleWindow(
 
     params.x = clampedX.roundToInt()
     params.y = clampedY.roundToInt()
-    view.setCaret(headX - clampedX, placedBelow)
+    val caretX = headX - clampedX
+    view.setCaret(caretX, placedBelow)
+    return caretX
   }
 
   private fun reposition() {
-    computePosition()
-    service.safeUpdateView(view, params)
-    view.invalidate()
+    val caretX = computePosition()
+    if (params.x != lastParamX || params.y != lastParamY) {
+      lastParamX = params.x
+      lastParamY = params.y
+      service.safeUpdateView(view, params)
+    }
+    if (lastCaretX.isNaN() || abs(caretX - lastCaretX) >= 0.5f || placedBelow != lastPlacedBelow) {
+      lastCaretX = caretX
+      lastPlacedBelow = placedBelow
+      view.pivotX = view.pivotAnchorX()
+      view.pivotY = view.pivotAnchorY()
+      view.invalidate()
+    }
   }
 
   fun dismissAnimated() {
@@ -699,20 +797,27 @@ private class PetBubbleWindow(
       hideOrDetach(detach = false)
       return
     }
-    val startAlpha = view.animAlpha
-    val startScale = view.animScale
+    val startAlpha = view.alpha
+    val startScale = view.scaleX
     val accel = AccelerateInterpolator()
+    view.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     animator = ValueAnimator.ofFloat(0f, 1f).apply {
       duration = 170L
       addUpdateListener { a ->
         val t = accel.getInterpolation(a.animatedValue as Float)
-        view.animAlpha = startAlpha * (1f - t)
-        view.animScale = startScale - 0.14f * t
-        view.invalidate()
+        view.alpha = startAlpha * (1f - t)
+        val s = startScale - 0.14f * t
+        view.scaleX = s
+        view.scaleY = s
       }
       addListener(object : AnimatorListenerAdapter() {
         override fun onAnimationEnd(animation: Animator) {
+          view.setLayerType(View.LAYER_TYPE_NONE, null)
           if (!showing) hideOrDetach(detach = false)
+        }
+
+        override fun onAnimationCancel(animation: Animator) {
+          view.setLayerType(View.LAYER_TYPE_NONE, null)
         }
       })
       start()
@@ -727,10 +832,18 @@ private class PetBubbleWindow(
   }
 
   private fun hideOrDetach(detach: Boolean) {
+    view.setLayerType(View.LAYER_TYPE_NONE, null)
     view.visibility = View.GONE
+    view.scaleX = 1f
+    view.scaleY = 1f
+    view.alpha = 1f
+    view.translationY = 0f
     if (detach && attached) {
       service.safeRemoveView(view)
       attached = false
+      lastParamX = Int.MIN_VALUE
+      lastParamY = Int.MIN_VALUE
+      lastCaretX = Float.NaN
     }
   }
 
@@ -741,6 +854,7 @@ private class PetBubbleWindow(
       cancel()
     }
     animator = null
+    view.setLayerType(View.LAYER_TYPE_NONE, null)
   }
 
   fun destroyImmediate() {
@@ -768,14 +882,16 @@ private class PetBubbleWindow(
 
     var measuredWinW = dp(120f).roundToInt()
     var measuredWinH = dp(48f).roundToInt()
-    var animScale = 1f
-    var animAlpha = 1f
-    var animSlideY = 0f
 
     private val path = Path()
     private val boxRect = RectF()
     private val sheenRect = RectF()
     private val shadowRect = RectF()
+
+    private var cachedPathW = -1f
+    private var cachedPathH = -1f
+    private var cachedCaretX = Float.NaN
+    private var cachedCaretOnTop = false
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -805,6 +921,15 @@ private class PetBubbleWindow(
       caretOffsetX = offsetX
       caretOnTop = onTop
     }
+
+    fun pivotAnchorX(): Float {
+      val left = padShadow + cornerR
+      val right = max(left, measuredWinW - padShadow - cornerR)
+      return caretOffsetX.coerceIn(left, right)
+    }
+
+    fun pivotAnchorY(): Float =
+      if (caretOnTop) padShadow else max(padShadow, measuredWinH - padShadow)
 
     fun configureContent(text: String, accent: Int, p: OverlayPalette, maxWinW: Float) {
       palette = p
@@ -842,6 +967,7 @@ private class PetBubbleWindow(
       measuredWinW = (cardW + padShadow * 2f).roundToInt()
       measuredWinH = (cardH + padShadow * 2f + caretH).roundToInt()
       shaderW = -1f
+      cachedPathW = -1f
     }
 
     private fun ensureShaders(w: Float, h: Float) {
@@ -854,26 +980,26 @@ private class PetBubbleWindow(
       strokePaint.shader = LinearGradient(0f, 0f, w, h, palette.rimStart, palette.rimEnd, Shader.TileMode.CLAMP)
     }
 
-    override fun onDraw(canvas: Canvas) {
-      if (lines.isEmpty() || animAlpha <= 0.01f) return
-      val w = width.toFloat()
-      val h = height.toFloat()
-      if (w <= 0f || h <= 0f) return
-      ensureShaders(w, h)
-
+    private fun ensurePath(w: Float, h: Float) {
+      if (cachedPathW == w && cachedPathH == h && cachedCaretX == caretOffsetX && cachedCaretOnTop == caretOnTop) return
+      cachedPathW = w
+      cachedPathH = h
+      cachedCaretX = caretOffsetX
+      cachedCaretOnTop = caretOnTop
       val topY = padShadow + if (caretOnTop) caretH else 0f
       val bottomY = h - padShadow - if (caretOnTop) 0f else caretH
       boxRect.set(padShadow, topY, w - padShadow, bottomY)
       buildUnifiedGlassPath(path, boxRect, cornerR, caretOffsetX, caretW, caretH, caretOnTop)
+    }
 
-      val pivotX = caretOffsetX.coerceIn(boxRect.left + cornerR, boxRect.right - cornerR)
-      val pivotY = if (caretOnTop) boxRect.top - caretH else boxRect.bottom + caretH
+    override fun onDraw(canvas: Canvas) {
+      if (lines.isEmpty()) return
+      val w = width.toFloat()
+      val h = height.toFloat()
+      if (w <= 0f || h <= 0f) return
+      ensureShaders(w, h)
+      ensurePath(w, h)
 
-      canvas.save()
-      canvas.translate(0f, animSlideY)
-      canvas.scale(animScale, animScale, pivotX, pivotY)
-
-      val alphaInt = (255 * animAlpha).roundToInt().coerceIn(0, 255)
       // 柔和分层阴影（硬件加速友好，无需关闭硬件层）
       val baseShadowAlpha = Color.alpha(palette.shadowColor)
       val sr = Color.red(palette.shadowColor)
@@ -883,7 +1009,7 @@ private class PetBubbleWindow(
         val spread = dp(1.5f + layer * 2.1f)
         val dy = dp(2.2f + layer * 1.4f)
         shadowPaint.color = Color.argb(
-          ((baseShadowAlpha * (0.45f - layer * 0.12f)) * animAlpha).roundToInt().coerceIn(0, 255),
+          (baseShadowAlpha * (0.45f - layer * 0.12f)).roundToInt().coerceIn(0, 255),
           sr,
           sg,
           sb,
@@ -892,18 +1018,18 @@ private class PetBubbleWindow(
         canvas.drawRoundRect(shadowRect, cornerR + spread * 0.35f, cornerR + spread * 0.35f, shadowPaint)
       }
 
-      fillPaint.alpha = alphaInt
+      fillPaint.alpha = 255
       canvas.drawPath(path, fillPaint)
 
       // 顶部液态玻璃光泽层
       canvas.save()
       canvas.clipPath(path)
       sheenRect.set(boxRect.left, boxRect.top, boxRect.right, boxRect.top + boxRect.height() * 0.56f)
-      sheenPaint.alpha = alphaInt
+      sheenPaint.alpha = 255
       canvas.drawRect(sheenRect, sheenPaint)
       canvas.restore()
 
-      strokePaint.alpha = alphaInt
+      strokePaint.alpha = 255
       canvas.drawPath(path, strokePaint)
 
       // 绘制情绪小圆点与多行高对比文字
@@ -913,20 +1039,18 @@ private class PetBubbleWindow(
       val baseY = boxRect.centerY() - contentH * 0.5f - fm.ascent
 
       dotPaint.color = accentColor
-      dotPaint.alpha = alphaInt
+      dotPaint.alpha = 255
       val dotCx = boxRect.left + padH + dotRadius
       val dotCy = baseY + (fm.ascent + fm.descent) * 0.5f
       canvas.drawCircle(dotCx, dotCy, dotRadius, dotPaint)
 
-      textPaint.alpha = alphaInt
+      textPaint.alpha = 255
       val firstLineX = dotCx + dotRadius + dotGap
       val normalLineX = boxRect.left + padH
       for (i in lines.indices) {
         val lx = if (i == 0) firstLineX else normalLineX
         canvas.drawText(lines[i], lx, baseY + i * lineH, textPaint)
       }
-
-      canvas.restore()
     }
   }
 }
@@ -953,6 +1077,7 @@ private class WhalePortraitView(
   }
   private val clipPath = Path()
   private val src = Rect()
+  private val prevSrc = Rect()
   private val dst = RectF()
   private var isDark = true
 
@@ -1005,8 +1130,8 @@ private class WhalePortraitView(
 
     val idle = bank.peek("idle")
     if (idle != null && !idle.isRecycled) {
-      val cw = idle.width / 4
-      val ch = idle.height / 3
+      val cw = idle.width / 8
+      val ch = idle.height / 4
       // 精准裁取大肥鱼脸部与蓝发蝴蝶结特写区域
       src.set(
         (cw * 0.08f).roundToInt(),
@@ -1077,6 +1202,7 @@ private class PetInteractionPanel(
   private fun dpInt(v: Float) = (v * density).roundToInt()
 
   private var root: GlassPanelFrame? = null
+  private var cachedPalette: OverlayPalette? = null
   private var attached = false
   private var openState = false
   private var closing = false
@@ -1103,6 +1229,7 @@ private class PetInteractionPanel(
   private var restIconView: TextView? = null
   private var restTitleView: TextView? = null
   private var restSubView: TextView? = null
+  private var ghostBtnView: TextView? = null
 
   private val params = WindowManager.LayoutParams(
     dpInt(288f),
@@ -1111,7 +1238,8 @@ private class PetInteractionPanel(
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
       WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
       WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
     PixelFormat.TRANSLUCENT,
   ).apply { gravity = Gravity.TOP or Gravity.LEFT }
 
@@ -1126,6 +1254,14 @@ private class PetInteractionPanel(
     val changed = palette.isDark != newPalette.isDark
     palette = newPalette
     reducedMotion = reduced
+    if (changed) {
+      if (attached) destroyImmediate()
+      else {
+        root = null
+        cachedPalette = null
+        clearViewRefs()
+      }
+    }
     return changed
   }
 
@@ -1147,12 +1283,28 @@ private class PetInteractionPanel(
     if (!Settings.canDrawOverlays(service)) return
     palette = newPalette
     reducedMotion = reduced
+    cancelAnimator()
     if (attached) {
-      destroyImmediate()
+      detachForReuse()
     }
 
-    val panelFrame = buildPanelTree(snapshot)
-    root = panelFrame
+    val panelFrame = if (root != null && cachedPalette?.isDark == newPalette.isDark) {
+      root!!.also {
+        it.updatePalette(newPalette)
+        refresh(snapshot)
+      }
+    } else {
+      root = null
+      clearViewRefs()
+      cachedPalette = newPalette
+      buildPanelTree(snapshot).also { root = it }
+    }
+
+    panelFrame.setLayerType(View.LAYER_TYPE_NONE, null)
+    panelFrame.alpha = 1f
+    panelFrame.scaleX = 1f
+    panelFrame.scaleY = 1f
+    panelFrame.translationY = 0f
 
     val targetW = min(dpInt(292f), max(dpInt(248f), (safeBounds.width() - dp(16f)).roundToInt()))
     params.width = targetW
@@ -1170,6 +1322,8 @@ private class PetInteractionPanel(
 
     if (!service.safeAddView(panelFrame, params)) {
       root = null
+      cachedPalette = null
+      clearViewRefs()
       return
     }
     attached = true
@@ -1178,18 +1332,13 @@ private class PetInteractionPanel(
     closedAtUptime = 0L
     resetIdleTimer()
 
-    cancelAnimator()
-    if (reducedMotion) {
-      panelFrame.alpha = 1f
-      panelFrame.scaleX = 1f
-      panelFrame.scaleY = 1f
-      panelFrame.translationY = 0f
-    } else {
+    if (!reducedMotion) {
       val pivotX = panelFrame.caretOffsetX.coerceIn(dp(28f), targetW - dp(28f))
       val pivotY = if (placedBelow) dp(10f) else measuredH - dp(10f)
       panelFrame.pivotX = pivotX
       panelFrame.pivotY = pivotY
       val fromSlide = if (placedBelow) -dp(10f) else dp(10f)
+      panelFrame.setLayerType(View.LAYER_TYPE_HARDWARE, null)
       panelFrame.alpha = 0f
       panelFrame.scaleX = 0.80f
       panelFrame.scaleY = 0.80f
@@ -1207,6 +1356,15 @@ private class PetInteractionPanel(
           panelFrame.alpha = decel.getInterpolation(min(1f, t * 1.55f))
           panelFrame.translationY = fromSlide * (1f - decel.getInterpolation(t))
         }
+        addListener(object : AnimatorListenerAdapter() {
+          override fun onAnimationEnd(animation: Animator) {
+            panelFrame.setLayerType(View.LAYER_TYPE_NONE, null)
+          }
+
+          override fun onAnimationCancel(animation: Animator) {
+            panelFrame.setLayerType(View.LAYER_TYPE_NONE, null)
+          }
+        })
         start()
       }
     }
@@ -1264,7 +1422,12 @@ private class PetInteractionPanel(
           tv.alpha = 0.35f
           tv.animate().cancel()
           tv.animate().alpha(1f).setDuration(200L).start()
+        } else {
+          tv.alpha = 1f
         }
+      } else {
+        tv.animate().cancel()
+        tv.alpha = 1f
       }
     }
     if (snapshot.nextCourseSummary != null) {
@@ -1277,6 +1440,7 @@ private class PetInteractionPanel(
     restIconView?.text = if (snapshot.edgeRest) "☀" else "🌙"
     restTitleView?.text = if (snapshot.edgeRest) "唤醒她" else "贴边休"
     restSubView?.text = if (snapshot.edgeRest) "恢复玩耍" else "安静靠边"
+    ghostBtnView?.text = if (snapshot.ghostMode) "✨ 恢复触控" else "👻 防误触穿透"
     portraitView?.invalidate()
   }
 
@@ -1300,12 +1464,13 @@ private class PetInteractionPanel(
     cancelAnimator()
 
     if (reducedMotion) {
-      detachNow()
+      detachForReuse()
       return
     }
     val startAlpha = frame.alpha
     val startScale = frame.scaleX
     val accel = AccelerateInterpolator()
+    frame.setLayerType(View.LAYER_TYPE_HARDWARE, null)
     animator = ValueAnimator.ofFloat(0f, 1f).apply {
       duration = 170L
       addUpdateListener { a ->
@@ -1317,23 +1482,47 @@ private class PetInteractionPanel(
       }
       addListener(object : AnimatorListenerAdapter() {
         override fun onAnimationEnd(animation: Animator) {
-          detachNow()
+          detachForReuse()
+        }
+
+        override fun onAnimationCancel(animation: Animator) {
+          frame.setLayerType(View.LAYER_TYPE_NONE, null)
         }
       })
       start()
     }
   }
 
+  private fun detachForReuse() {
+    val frame = root
+    val wasAttached = attached
+    openState = false
+    closing = false
+    if (wasAttached) closedAtUptime = SystemClock.uptimeMillis()
+    if (frame != null) {
+      frame.setLayerType(View.LAYER_TYPE_NONE, null)
+      frame.alpha = 1f
+      frame.scaleX = 1f
+      frame.scaleY = 1f
+      frame.translationY = 0f
+      if (wasAttached) service.safeRemoveView(frame)
+    }
+    attached = false
+    service.changed()
+  }
+
   private fun detachNow() {
     val frame = root
     val wasAttached = attached
     root = null
+    cachedPalette = null
     openState = false
     closing = false
     if (wasAttached) closedAtUptime = SystemClock.uptimeMillis()
     clearViewRefs()
-    if (frame != null && wasAttached) {
-      service.safeRemoveView(frame)
+    if (frame != null) {
+      frame.setLayerType(View.LAYER_TYPE_NONE, null)
+      if (wasAttached) service.safeRemoveView(frame)
     }
     attached = false
     service.changed()
@@ -1356,6 +1545,7 @@ private class PetInteractionPanel(
     restIconView = null
     restTitleView = null
     restSubView = null
+    ghostBtnView = null
   }
 
   private fun cancelAnimator() {
@@ -1365,6 +1555,7 @@ private class PetInteractionPanel(
       cancel()
     }
     animator = null
+    root?.setLayerType(View.LAYER_TYPE_NONE, null)
   }
 
   fun destroyImmediate() {
@@ -1756,6 +1947,7 @@ private class PetInteractionPanel(
         marginEnd = dpInt(7f)
       }
     }
+    ghostBtnView = ghostBtn
     applyPressScale(ghostBtn)
     ghostBtn.setOnClickListener {
       closeAnimated()
@@ -1830,6 +2022,10 @@ private class PetInteractionPanel(
     private var shaderW = -1f
     private var shaderH = -1f
     private var shaderDark = palette.isDark
+    private var cachedPathW = -1f
+    private var cachedPathH = -1f
+    private var cachedCaretX = Float.NaN
+    private var cachedCaretOnTop = false
 
     init {
       setWillNotDraw(false)
@@ -1843,11 +2039,13 @@ private class PetInteractionPanel(
     }
 
     fun setCaret(offsetX: Float, onTop: Boolean) {
+      if (caretOffsetX == offsetX && caretOnTop == onTop) return
       caretOffsetX = offsetX
       if (caretOnTop != onTop) {
         caretOnTop = onTop
         applyCaretPadding()
       }
+      cachedPathW = -1f
       invalidate()
     }
 
@@ -1875,16 +2073,24 @@ private class PetInteractionPanel(
       strokePaint.shader = LinearGradient(0f, 0f, w, h, palette.rimStart, palette.rimEnd, Shader.TileMode.CLAMP)
     }
 
+    private fun ensurePath(w: Float, h: Float) {
+      if (cachedPathW == w && cachedPathH == h && cachedCaretX == caretOffsetX && cachedCaretOnTop == caretOnTop) return
+      cachedPathW = w
+      cachedPathH = h
+      cachedCaretX = caretOffsetX
+      cachedCaretOnTop = caretOnTop
+      val topY = shadowPad + if (caretOnTop) caretH else 0f
+      val bottomY = h - shadowPad - if (caretOnTop) 0f else caretH
+      cardRect.set(shadowPad, topY, w - shadowPad, bottomY)
+      buildUnifiedGlassPath(path, cardRect, cornerR, caretOffsetX, caretW, caretH, caretOnTop)
+    }
+
     override fun onDraw(canvas: Canvas) {
       val w = width.toFloat()
       val h = height.toFloat()
       if (w <= 0f || h <= 0f) return
       ensureShaders(w, h)
-
-      val topY = shadowPad + if (caretOnTop) caretH else 0f
-      val bottomY = h - shadowPad - if (caretOnTop) 0f else caretH
-      cardRect.set(shadowPad, topY, w - shadowPad, bottomY)
-      buildUnifiedGlassPath(path, cardRect, cornerR, caretOffsetX, caretW, caretH, caretOnTop)
+      ensurePath(w, h)
 
       // 分层柔和阴影
       val baseA = Color.alpha(palette.shadowColor)
@@ -1931,6 +2137,7 @@ class WhaleOverlayService : Service() {
   private lateinit var sheetBank: SheetBank
   private val handler = Handler(Looper.getMainLooper())
   private var explicitDismiss = false
+  private var foregroundStarted = false
   private var ghostMode = false
   private var edgeRest = false
   private var options = JSONObject()
@@ -2035,8 +2242,28 @@ class WhaleOverlayService : Service() {
   }
 
   private fun refreshNotification() {
+    if (!foregroundStarted) return
     val manager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
     runCatching { manager.notify(NOTIF_ID, buildNotification()) }
+  }
+
+  private fun ensureForeground(): Throwable? {
+    if (foregroundStarted) return null
+    return try {
+      val notification = buildNotification()
+      if (Build.VERSION.SDK_INT >= 34) {
+        startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+      } else {
+        startForeground(NOTIF_ID, notification)
+      }
+      foregroundStarted = true
+      null
+    } catch (error: IllegalStateException) {
+      // Includes ForegroundServiceStartNotAllowedException on API 31+.
+      error
+    } catch (error: SecurityException) {
+      error
+    }
   }
 
   override fun onCreate() {
@@ -2045,10 +2272,6 @@ class WhaleOverlayService : Service() {
     window = resolveWindowManager()
     sheetBank = SheetBank(this, handler) { pet?.onSheetLoaded() }
     bubbleWindow = PetBubbleWindow(this, handler)
-
-    val notification = buildNotification()
-    if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-    else startForeground(NOTIF_ID, notification)
 
     val filter = IntentFilter().apply {
       addAction(Intent.ACTION_SCREEN_OFF)
@@ -2061,36 +2284,52 @@ class WhaleOverlayService : Service() {
   }
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-    when (intent?.action) {
-      ACTION_STOP -> {
-        getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("userDismissed", true).apply()
-        dismiss(explicit = true)
+    if (intent == null) {
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    if (intent.action == ACTION_STOP) {
+      dismiss(explicit = true)
+      return START_NOT_STICKY
+    }
+    if (!Settings.canDrawOverlays(this)) {
+      resolveStart(SecurityException("悬浮窗权限已关闭"))
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    ensureForeground()?.let { fgsError ->
+      resolveStart(fgsError)
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    when (intent.action) {
+      ACTION_TOGGLE_GHOST -> {
+        if (pet == null) {
+          stopSelf()
+          return START_NOT_STICKY
+        }
+        setGhostMode(!ghostMode)
         return START_NOT_STICKY
       }
-      ACTION_TOGGLE_GHOST -> {
-        setGhostMode(!ghostMode)
-        return START_STICKY
-      }
       ACTION_TOGGLE_REST -> {
+        if (pet == null) {
+          stopSelf()
+          return START_NOT_STICKY
+        }
         setEdgeRest(!edgeRest)
-        return START_STICKY
+        return START_NOT_STICKY
       }
     }
     try {
-      if (!Settings.canDrawOverlays(this)) throw SecurityException("悬浮窗权限已关闭")
       val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-      if (intent == null && prefs.getBoolean("userDismissed", false)) {
-        dismiss(explicit = true)
-        return START_NOT_STICKY
-      }
-      val rawOptions = intent?.getStringExtra("options") ?: prefs.getString("lastOptions", "{}") ?: "{}"
+      val rawOptions = intent.getStringExtra("options") ?: prefs.getString("lastOptions", "{}") ?: "{}"
       options = JSONObject(rawOptions)
       prefs.edit().putString("lastOptions", rawOptions).apply()
 
       if (pet != null) {
         applyOptions(options)
         resolveStart(null)
-        return START_STICKY
+        return START_NOT_STICKY
       }
 
       val bubble = bubbleWindow ?: PetBubbleWindow(this, handler).also { bubbleWindow = it }
@@ -2121,7 +2360,7 @@ class WhaleOverlayService : Service() {
       }
       view.setScreenAwake((getSystemService(POWER_SERVICE) as PowerManager).isInteractive)
       if (!startHidden) {
-        sheetBank.request("idle")
+        sheetBank.prewarmCore()
         view.onFirstSpawn()
       }
       ghostMode = options.optBoolean("ghostMode", false)
@@ -2133,10 +2372,10 @@ class WhaleOverlayService : Service() {
       resolveStart(null)
     } catch (error: Exception) {
       resolveStart(error)
-      dismiss(explicit = true)
+      dismiss(explicit = false)
       return START_NOT_STICKY
     }
-    return START_STICKY
+    return START_NOT_STICKY
   }
 
   fun applyOptions(json: JSONObject) {
@@ -2173,7 +2412,7 @@ class WhaleOverlayService : Service() {
     }
     pet?.setStandbyHidden(!visible)
     if (visible) {
-      sheetBank.request("idle")
+      sheetBank.prewarmCore()
       pet?.onRevealedToDesktop()
     }
     refreshNotification()
@@ -2236,6 +2475,7 @@ class WhaleOverlayService : Service() {
 
   fun dismiss(explicit: Boolean = true) {
     explicitDismiss = explicit
+    getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("userDismissed", explicit).apply()
     interactionPanel?.destroyImmediate()
     bubbleWindow?.destroyImmediate()
     pet?.let { safeRemoveView(it); it.release() }
@@ -2246,11 +2486,18 @@ class WhaleOverlayService : Service() {
 
   override fun onTrimMemory(level: Int) {
     super.onTrimMemory(level)
-    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE || pet?.isStandbyHidden() == true) {
-      sheetBank.evictSecondary()
+    if (pet?.isStandbyHidden() == true) {
+      if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+        sheetBank.evictAll()
+      } else {
+        sheetBank.evictSecondary()
+      }
+      return
     }
-    if (pet?.isStandbyHidden() == true && level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
-      sheetBank.evictAll()
+    if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+      sheetBank.evictSecondary()
+    } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+      sheetBank.evictNonCore()
     }
   }
 
@@ -2272,11 +2519,14 @@ class WhaleOverlayService : Service() {
     instance = null
     resolveStart(IllegalStateException("桌宠已收回"))
     changed()
-    if (Build.VERSION.SDK_INT >= 24) {
-      stopForeground(STOP_FOREGROUND_REMOVE)
-    } else {
-      @Suppress("DEPRECATION")
-      stopForeground(true)
+    if (foregroundStarted) {
+      foregroundStarted = false
+      if (Build.VERSION.SDK_INT >= 24) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+      } else {
+        @Suppress("DEPRECATION")
+        stopForeground(true)
+      }
     }
     super.onDestroy()
   }
@@ -2290,7 +2540,47 @@ private data class ClipSpec(
   val holds: IntArray,
   val loop: Boolean = true,
   val loopFrom: Int = 0,
-)
+  val loopTo: Int = holds.lastIndex,
+) {
+  val totalMs: Int
+  val loopStartMs: Int
+  val loopEndMs: Int
+  val loopLenMs: Int
+  private val prefixEndMs: IntArray
+
+  init {
+    var acc = 0
+    val ends = IntArray(holds.size)
+    val clampedFrom = loopFrom.coerceIn(0, holds.lastIndex.coerceAtLeast(0))
+    val clampedTo = loopTo.coerceIn(clampedFrom, holds.lastIndex.coerceAtLeast(0))
+    var loopStart = 0
+    var loopEnd = 0
+    for (i in holds.indices) {
+      if (i == clampedFrom) loopStart = acc
+      acc += holds[i].coerceAtLeast(1)
+      if (i == clampedTo) loopEnd = acc
+      ends[i] = acc
+    }
+    totalMs = acc.coerceAtLeast(1)
+    loopStartMs = loopStart
+    loopEndMs = loopEnd.coerceAtLeast(loopStartMs + 1)
+    loopLenMs = (loopEndMs - loopStartMs).coerceAtLeast(1)
+    prefixEndMs = ends
+  }
+
+  fun frameIndexAt(elapsedMs: Long): Int {
+    val t = if (loop) {
+      if (elapsedMs < loopEndMs) elapsedMs.toInt()
+      else loopStartMs + ((elapsedMs - loopStartMs) % loopLenMs).toInt()
+    } else {
+      min(elapsedMs, (totalMs - 1).toLong()).toInt().coerceAtLeast(0)
+    }
+    for (i in prefixEndMs.indices) {
+      if (t < prefixEndMs[i]) return i
+    }
+    return holds.lastIndex.coerceAtLeast(0)
+  }
+}
 
 private class ParticleSlot {
   var active = false
@@ -2322,25 +2612,42 @@ private class DesktopPetView(
 
   companion object {
     private val CLIPS = mapOf(
-      "idle" to ClipSpec("idle", 4, 3, 0, intArrayOf(520, 220, 220, 240, 65, 65, 85, 65, 80, 220, 220, 260), true, 0),
-      "happy" to ClipSpec("actions", 8, 5, 0, IntArray(8) { 68 }, false),
-      "wave" to ClipSpec("actions", 8, 5, 8, IntArray(8) { 68 }, false),
-      "eat" to ClipSpec("actions", 8, 5, 16, IntArray(8) { 74 }, false),
-      "study" to ClipSpec("actions", 8, 5, 24, intArrayOf(680, 110, 110, 110, 110, 110, 110, 420), true),
-      "sleep" to ClipSpec("actions", 8, 5, 32, intArrayOf(380, 110, 110, 160, 440, 440, 440, 440), true, 4),
-      "dance" to ClipSpec("dance", 4, 4, 0, IntArray(16) { 62 }, true),
-      "spin" to ClipSpec("spin", 4, 4, 0, IntArray(16) { 60 }, false),
-      "hurt" to ClipSpec("hurt", 4, 2, 0, IntArray(8) { 72 }, false),
-      "walk" to ClipSpec("lively", 8, 4, 0, IntArray(8) { 82 }, true),
-      "peek" to ClipSpec("lively", 8, 4, 8, intArrayOf(360, 160, 180, 220, 110, 260, 180, 320), true),
-      "dangle" to ClipSpec("lively", 8, 4, 16, IntArray(8) { 85 }, true),
-      "cuddle" to ClipSpec("lively", 8, 4, 24, intArrayOf(110, 100, 180, 220, 180, 180, 120, 140), false),
+      "idle" to ClipSpec("idle", 8, 4, 0, IntArray(32) { 42 }, true, 0),
+      "walk" to ClipSpec("walk", 8, 6, 0, IntArray(24) { 42 }, true),
+      "dangle" to ClipSpec("walk", 8, 6, 24, IntArray(24) { 42 }, true),
+      "wave" to ClipSpec("greet", 8, 6, 0, IntArray(24) { 42 }, false),
+      "happy" to ClipSpec("greet", 8, 6, 24, IntArray(24) { 42 }, false),
+      "eat" to ClipSpec("care", 8, 8, 0, IntArray(32) { 42 }, false),
+      "drink" to ClipSpec("care", 8, 8, 32, IntArray(32) { 42 }, false),
+      "sleep" to ClipSpec("rest", 8, 9, 0, IntArray(40) { 42 }, true, 10, 29),
+      "sleep_outro" to ClipSpec("rest", 8, 9, 30, IntArray(10) { 42 }, false),
+      "study" to ClipSpec("rest", 8, 9, 40, IntArray(32) { 42 }, true, 6, 25),
+      "study_outro" to ClipSpec("rest", 8, 9, 66, IntArray(6) { 42 }, false),
+      "dance" to ClipSpec("danceidol", 9, 4, 0, IntArray(36) { 42 }, true),
+      "dance_idol" to ClipSpec("danceidol", 9, 4, 0, IntArray(36) { 42 }, true),
+      "dance_wiggle" to ClipSpec("dancewiggle", 9, 4, 0, IntArray(36) { 42 }, true),
+      "dance_waltz" to ClipSpec("dancewaltz", 9, 4, 0, IntArray(36) { 42 }, true),
+      "spin" to ClipSpec("spin", 8, 6, 0, IntArray(24) { 42 }, false),
+      "hurt" to ClipSpec("spin", 8, 6, 24, IntArray(24) { 42 }, false),
+      "cuddle" to ClipSpec("emote", 8, 9, 0, IntArray(24) { 42 }, false),
+      "heart" to ClipSpec("emote", 8, 9, 24, IntArray(24) { 42 }, false),
+      "pout" to ClipSpec("emote", 8, 9, 48, IntArray(24) { 42 }, false),
+      "peek" to ClipSpec("chill", 11, 8, 0, IntArray(32) { 42 }, true, 6, 25),
+      "peek_outro" to ClipSpec("chill", 11, 8, 26, IntArray(6) { 42 }, false),
+      "play_tail" to ClipSpec("chill", 11, 8, 32, IntArray(32) { 42 }, false),
+      "stretch" to ClipSpec("chill", 11, 8, 64, IntArray(24) { 42 }, false),
     )
 
+    private val DANCE_VARIANTS = arrayOf("dance_idol", "dance_wiggle", "dance_waltz")
+    private val STEADY_CLIPS = setOf("idle", "peek", "sleep")
+
     private val ACTION_CYCLE = arrayOf(
-      Triple("dance", "跳支舞", 3600L),
-      Triple("spin", "转圈圈", 1250L),
-      Triple("study", "陪学习", 5000L),
+      Triple("dance", "跳支舞", 3024L),
+      Triple("spin", "转圈圈", 1008L),
+      Triple("heart", "比个心", 1008L),
+      Triple("study", "陪学习", 4600L),
+      Triple("play_tail", "抱尾巴", 1344L),
+      Triple("stretch", "伸懒腰", 1008L),
       Triple("peek", "探个头", 5200L),
       Triple("sleep", "眯会儿", 6000L),
     )
@@ -2367,7 +2674,8 @@ private class DesktopPetView(
     overlayWindowType(),
     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
       WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+      WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+      WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
     PixelFormat.TRANSLUCENT,
   ).apply { gravity = Gravity.TOP or Gravity.LEFT }
 
@@ -2393,6 +2701,7 @@ private class DesktopPetView(
     isFakeBoldText = true
   }
   private val src = Rect()
+  private val prevSrc = Rect()
   private val dst = RectF()
   private val limits = RectF()
   private val safeScreen = RectF()
@@ -2400,10 +2709,13 @@ private class DesktopPetView(
   private val particles = Array(16) { ParticleSlot() }
 
   private val handler = Handler(Looper.getMainLooper())
-  private val redrawRunnable = Runnable { invalidate(); schedule() }
+  private val redrawRunnable = Runnable {
+    if (!awake || released || standbyHidden) return@Runnable
+    invalidate()
+    schedule()
+  }
   private val autoBrainRunnable = Runnable { runAutonomousStep() }
   private val clipEndRunnable = Runnable { returnToIdle() }
-  private val evictSecondaryRunnable = Runnable { bank.evictSecondary() }
   private val evictStandbyRunnable = Runnable { if (standbyHidden) bank.evictAll() }
   private val firstSpawnRunnable = Runnable {
     if (!released && !standbyHidden && awake && panel?.isOpen() != true) {
@@ -2447,11 +2759,22 @@ private class DesktopPetView(
   private var rippleBorn = 0L
   private var rippleColor = 0xFF38BDF8.toInt()
   private var lastNanos = 0L
+  private var lastDrawNanos = 0L
+  private var frameCallbackPosted = false
+  private var positionDirty = false
+  private var lastAppliedX = Int.MIN_VALUE
+  private var lastAppliedY = Int.MIN_VALUE
+  private var lastAppliedW = -1
+  private var lastAppliedH = -1
   private var born = SystemClock.uptimeMillis()
 
   // 动作 & 情绪/人设状态
   private var clip = "wave"
   private var clipAt = born
+  private var prevClip: String? = null
+  private var prevClipAt = born
+  private var transitionAtMs = 0L
+  private var lastDanceClip: String? = null
   private var actionCycleIdx = 0
   private var lastWhisper = "点我摸头、喂团子或查课表都可以哦～"
   private var impactAt = 0L
@@ -2541,6 +2864,10 @@ private class DesktopPetView(
     y = limits.top + (limits.bottom - limits.top) * 0.55f
     params.x = x.roundToInt()
     params.y = y.roundToInt()
+    lastAppliedX = params.x
+    lastAppliedY = params.y
+    lastAppliedW = params.width
+    lastAppliedH = params.height
     armAutonomousBrain(5500)
   }
 
@@ -2634,8 +2961,8 @@ private class DesktopPetView(
       updateBounds()
       if (edgeRest) {
         x = if (wasOnLeft) limits.left else limits.right
-        updatePosition()
       }
+      updatePosition(force = true)
     }
 
     if (applyPosition && options.has("normX") && options.has("normY")) {
@@ -2644,7 +2971,7 @@ private class DesktopPetView(
       x = limits.left + (limits.right - limits.left) * nx
       y = limits.top + (limits.bottom - limits.top) * ny
       face = if (options.optDouble("face", 1.0) < 0) -1f else 1f
-      updatePosition()
+      updatePosition(force = true)
     }
     if (panel?.isOpen() == true) {
       panel?.refresh(buildSnapshot(lastWhisper))
@@ -2666,12 +2993,16 @@ private class DesktopPetView(
       handler.removeCallbacks(redrawRunnable)
       handler.removeCallbacks(autoBrainRunnable)
       Choreographer.getInstance().removeFrameCallback(this)
+      frameCallbackPosted = false
+      positionDirty = false
       bank.evictSecondary()
       handler.postDelayed(evictStandbyRunnable, 12_000)
     } else {
       born = SystemClock.uptimeMillis()
       lastInteractionAt = born
-      bank.request("idle")
+      lastNanos = 0L
+      lastDrawNanos = 0L
+      bank.prewarmCore()
       invalidate()
       schedule()
       armAutonomousBrain(5500)
@@ -2720,7 +3051,7 @@ private class DesktopPetView(
         playClip("walk")
       } else {
         x = walkTargetX
-        updatePosition()
+        updatePosition(force = true)
         playClip("peek")
       }
       if (announce) {
@@ -2777,12 +3108,24 @@ private class DesktopPetView(
     )
     x = x.coerceIn(limits.left, limits.right)
     y = y.coerceIn(limits.top, limits.bottom)
-    updatePosition()
+    updatePosition(force = true)
   }
 
-  private fun updatePosition() {
-    params.x = x.roundToInt()
-    params.y = y.roundToInt()
+  private fun updatePosition(force: Boolean = false) {
+    val nx = x.roundToInt()
+    val ny = y.roundToInt()
+    val nw = params.width
+    val nh = params.height
+    positionDirty = false
+    if (!force && nx == lastAppliedX && ny == lastAppliedY && nw == lastAppliedW && nh == lastAppliedH) {
+      return
+    }
+    lastAppliedX = nx
+    lastAppliedY = ny
+    lastAppliedW = nw
+    lastAppliedH = nh
+    params.x = nx
+    params.y = ny
     service.safeUpdateView(this, params)
     bubble.updateAnchor(x, y, x + viewW, y + viewH, safeScreen)
   }
@@ -2792,11 +3135,14 @@ private class DesktopPetView(
     handler.removeCallbacks(redrawRunnable)
     handler.removeCallbacks(autoBrainRunnable)
     Choreographer.getInstance().removeFrameCallback(this)
+    frameCallbackPosted = false
+    positionDirty = false
     flying = false
     walking = false
     vx = 0f
     vy = 0f
-    lastNanos = 0
+    lastNanos = 0L
+    lastDrawNanos = 0L
     if (!value) {
       panel?.destroyImmediate()
       bubble.hideImmediate(detach = true)
@@ -2932,7 +3278,11 @@ private class DesktopPetView(
     }
     walking = false
     flying = false
-    if (clip == "dangle" || clip == "walk") clip = if (edgeRest) "peek" else "idle"
+    if (clip == "dangle" || clip == "walk") {
+      clip = if (edgeRest) "peek" else "idle"
+    } else if (!edgeRest && (clip == "sleep" || clip == "study")) {
+      if (reduced) clip = "idle" else playClip(if (clip == "sleep") "sleep_outro" else "study_outro")
+    }
     bubble.hideImmediate(detach = false)
     triggerRipple(0xFF38BDF8.toInt())
     if (!reduced) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -2947,17 +3297,30 @@ private class DesktopPetView(
     schedule()
   }
 
+  private fun pickNextDanceClip(): String {
+    val candidates = DANCE_VARIANTS.filter { it != lastDanceClip }
+    val next = if (candidates.isNotEmpty()) candidates[Random.nextInt(candidates.size)] else DANCE_VARIANTS[0]
+    lastDanceClip = next
+    return next
+  }
+
   private fun playClip(name: String, autoReturnMs: Long = 0L) {
-    val spec = CLIPS[name] ?: return
+    val resolvedName = if (name == "dance") pickNextDanceClip() else name
+    val spec = CLIPS[resolvedName] ?: return
     handler.removeCallbacks(clipEndRunnable)
-    handler.removeCallbacks(evictSecondaryRunnable)
-    clip = name
-    clipAt = SystemClock.uptimeMillis()
+    val now = SystemClock.uptimeMillis()
+    if (clip != resolvedName) {
+      prevClip = clip
+      prevClipAt = clipAt
+      transitionAtMs = now
+    }
+    clip = resolvedName
+    clipAt = now
     bank.request(spec.sheet)
     if (autoReturnMs > 0) {
       handler.postDelayed(clipEndRunnable, autoReturnMs)
     } else if (!spec.loop) {
-      handler.postDelayed(clipEndRunnable, spec.holds.sum().toLong() + 120L)
+      handler.postDelayed(clipEndRunnable, spec.totalMs.toLong() + 16L)
     }
     invalidate()
     schedule()
@@ -2965,15 +3328,27 @@ private class DesktopPetView(
 
   private fun returnToIdle() {
     if (dragging || flying || walking) return
-    clip = if (edgeRest) "peek" else "idle"
-    clipAt = SystemClock.uptimeMillis()
+    if (!reduced && !edgeRest) {
+      when (clip) {
+        "sleep" -> { playClip("sleep_outro"); return }
+        "study" -> { playClip("study_outro"); return }
+        "peek" -> { playClip("peek_outro"); return }
+      }
+    }
+    val next = if (edgeRest) "peek" else "idle"
+    val now = SystemClock.uptimeMillis()
+    if (clip != next && clip != "sleep_outro" && clip != "study_outro" && clip != "peek_outro") {
+      prevClip = clip
+      prevClipAt = clipAt
+      transitionAtMs = now
+    } else {
+      prevClip = null
+    }
+    clip = next
+    clipAt = now
     tiltDeg = 0f
     invalidate()
     schedule()
-    if (!edgeRest) {
-      handler.removeCallbacks(evictSecondaryRunnable)
-      handler.postDelayed(evictSecondaryRunnable, 15_000)
-    }
   }
 
   private fun armAutonomousBrain(delayMs: Long = -1L) {
@@ -3068,26 +3443,41 @@ private class DesktopPetView(
           playClip("walk")
         }
       }
-      roll < 0.72f -> {
-        when (Random.nextInt(5)) {
+      roll < 0.74f -> {
+        when (Random.nextInt(8)) {
           0 -> {
-            playClip("dance", 3200)
+            playClip("dance", 3024)
             spawnParticles("♪", Color.parseColor("#38BDF8"), 4)
             sayBubble("♪ 扭一扭～今天也要加油呀！", 2500L, 0xFF38BDF8.toInt(), force = false)
           }
           1 -> {
-            playClip("spin", 1150)
+            playClip("spin", 1008)
             spawnParticles("✧", Color.parseColor("#67E8F9"), 4)
             sayBubble("转个圈圈——嘿咻！", 2000L, 0xFF22D3EE.toInt(), force = false)
           }
           2 -> {
-            playClip("study", 4500)
-            sayBubble("掏出小书桌，陪${owner}一起学习～", 2600L, 0xFF60A5FA.toInt(), force = false)
+            playClip("study", 4600)
+            sayBubble("拿出小本本，陪${owner}一起学习～", 2600L, 0xFF60A5FA.toInt(), force = false)
           }
           3 -> {
-            playClip("happy", 1000)
-            triggerSquash(0.84f)
+            playClip("happy", 1008)
+            triggerSquash(0.86f)
             spawnParticles("✦", Color.parseColor("#FBBF24"), 3)
+          }
+          4 -> {
+            playClip("drink", 1344)
+            spawnParticles("○", Color.parseColor("#38BDF8"), 3)
+            sayBubble("吨吨吨…海盐珍珠奶茶真解渴！", 2400L, 0xFF06B6D4.toInt(), force = false)
+          }
+          5 -> {
+            playClip("play_tail", 1344)
+            spawnParticles("✧", Color.parseColor("#67E8F9"), 3)
+            sayBubble("抱会儿自己的大尾巴，软软的～", 2400L, 0xFF38BDF8.toInt(), force = false)
+          }
+          6 -> {
+            playClip("stretch", 1008)
+            spawnParticles("○", Color.parseColor("#A5B4FC"), 2)
+            sayBubble("唔——伸个大懒腰继续加油！", 2400L, 0xFF818CF8.toInt(), force = false)
           }
           else -> {
             playClip("peek", 5200)
@@ -3119,12 +3509,17 @@ private class DesktopPetView(
     fullness = min(100, fullness + 24)
     mood = min(100, mood + 5)
     bond = min(100, bond + 2)
-    playClip("eat", 2600)
-    triggerSquash(0.85f)
-    triggerRipple(0xFFF59E0B.toInt())
-    spawnParticles("♪", Color.parseColor("#FBBF24"), 4)
-    val line = if (tsundere >= 72) "哼，勉强收下你的白饭团子…真香！" else "嗷呜——白饭团子最好吃啦，谢谢${owner}！"
-    if (!fromPanel) sayBubble(line, 2600L, 0xFFF59E0B.toInt(), force = true) else lastWhisper = line
+    val isDrink = Random.nextFloat() < 0.42f
+    playClip(if (isDrink) "drink" else "eat", 1344)
+    triggerSquash(0.87f)
+    triggerRipple(if (isDrink) 0xFF06B6D4.toInt() else 0xFFF59E0B.toInt())
+    spawnParticles(if (isDrink) "○" else "♪", Color.parseColor(if (isDrink) "#38BDF8" else "#FBBF24"), 4)
+    val line = if (isDrink) {
+      if (tsundere >= 72) "海盐珍珠奶茶…才、才没有很喜欢喝呢！（吨吨）" else "吨吨吨…海盐奶盖珍珠最好喝啦，谢谢${owner}！"
+    } else {
+      if (tsundere >= 72) "哼，勉强收下你的白饭团子…真香！" else "嗷呜——白饭团子最好吃啦，谢谢${owner}！"
+    }
+    if (!fromPanel) sayBubble(line, 2600L, if (isDrink) 0xFF06B6D4.toInt() else 0xFFF59E0B.toInt(), force = true) else lastWhisper = line
     bumpCounter("pendingFeeds")
     return line
   }
@@ -3134,8 +3529,9 @@ private class DesktopPetView(
     lastInteractionAt = SystemClock.uptimeMillis()
     mood = min(100, mood + 8)
     bond = min(100, bond + 2)
-    playClip("cuddle", 1800)
-    triggerSquash(0.86f)
+    val showHeart = bond >= 70 && Random.nextFloat() < 0.35f
+    playClip(if (showHeart) "heart" else "cuddle", 1008)
+    triggerSquash(0.88f)
     triggerRipple(0xFFF472B6.toInt())
     spawnParticles("♥", Color.parseColor("#F472B6"), 5)
     val line = if (tsundere >= 70) "唔…才不是喜欢被摸头呢，头发都要揉乱啦。" else "嘿嘿…${owner}的手好暖，再摸一小会儿～"
@@ -3150,13 +3546,16 @@ private class DesktopPetView(
     val (clipName, _, durationMs) = ACTION_CYCLE[actionCycleIdx % ACTION_CYCLE.size]
     actionCycleIdx = (actionCycleIdx + 1) % ACTION_CYCLE.size
     playClip(clipName, durationMs)
-    triggerSquash(0.86f)
+    triggerSquash(0.88f)
     val (glyph, color, line) = when (clipName) {
-      "dance" -> Triple("♪", Color.parseColor("#38BDF8"), "♪ 扭一扭～${owner}快看我跳舞！")
+      "dance" -> Triple("♪", Color.parseColor("#38BDF8"), "♪ 扭一扭～${owner}快看我新学的舞！")
       "spin" -> Triple("✧", Color.parseColor("#22D3EE"), "转个大圈圈——嘿咻，炫不炫！")
-      "study" -> Triple("✦", Color.parseColor("#60A5FA"), "搬出小书桌啦，安安静静陪${owner}专注～")
+      "heart" -> Triple("♥", Color.parseColor("#F43F5E"), "biu～大肥鱼把心心送给${owner}！")
+      "study" -> Triple("✦", Color.parseColor("#60A5FA"), "拿出小鲸鱼笔记本啦，安安静静陪${owner}专注～")
+      "play_tail" -> Triple("✧", Color.parseColor("#38BDF8"), "尾巴软软乎乎的，抱一会儿真解压～")
+      "stretch" -> Triple("○", Color.parseColor("#8B5CF6"), "唔——伸个大懒腰，精神满格！")
       "peek" -> Triple("○", Color.parseColor("#7DD3FC"), "晃晃小脚探个头，乖乖不挡视野～")
-      else -> Triple("Z", Color.parseColor("#A5B4FC"), "打个小盹充充电，叫我随时醒来哦…")
+      else -> Triple("Z", Color.parseColor("#A5B4FC"), "抱好小鲸鱼抱枕打个盹，叫我随时醒来哦…")
     }
     spawnParticles(glyph, color, 4)
     if (!fromPanel) sayBubble(line, 2500L, color, force = true) else lastWhisper = line
@@ -3169,8 +3568,8 @@ private class DesktopPetView(
     return when (kind) {
       "praise" -> {
         mood = min(100, mood + 4)
-        playClip("happy", 1300)
-        triggerSquash(0.85f)
+        playClip("heart", 1008)
+        triggerSquash(0.88f)
         spawnParticles("♥", Color.parseColor("#F472B6"), 5)
         val line = when {
           tsundere >= 70 -> "咳…${owner}今天其实挺厉害的啦，别骄傲太久哦！"
@@ -3181,7 +3580,7 @@ private class DesktopPetView(
         line
       }
       "course" -> {
-        playClip("wave", 1300)
+        playClip("wave", 1008)
         spawnParticles("✧", Color.parseColor("#38BDF8"), 3)
         val upcoming = formatUpcomingCourseSummary()
         val line = if (upcoming != null) {
@@ -3193,48 +3592,66 @@ private class DesktopPetView(
         line
       }
       else -> {
-        playClip("study", 5200)
+        playClip("study", 4600)
         spawnParticles("✦", Color.parseColor("#60A5FA"), 4)
-        val line = "好！小书桌摆好啦，我就在旁边安静陪${owner}冲刺～"
+        val line = "好！小本本拿出来啦，我就在旁边安静陪${owner}冲刺～"
         lastWhisper = line
         line
       }
     }
   }
 
-  private fun needsSmoothChoreographer(now: Long): Boolean {
+  private fun needsHighFps(now: Long): Boolean {
     if (reduced) return false
-    return flying ||
-      walking ||
-      dragging ||
-      hasActiveParticles(now) ||
-      hasActiveRipple(now) ||
-      abs(squashX - 1f) > 0.004f ||
-      abs(squashY - 1f) > 0.004f ||
-      now - born < 320L ||
-      clip == "dance" ||
-      clip == "spin" ||
-      clip == "happy" ||
-      clip == "hurt" ||
-      clip == "cuddle"
+    if (dragging || flying || walking || positionDirty) return true
+    if (hasActiveParticles(now) || hasActiveRipple(now)) return true
+    if ((now - born) < 320L) return true
+    if (prevClip != null && (now - transitionAtMs) in 0L until 85L) return true
+    if (abs(squashX - 1f) > 0.003f || abs(squashY - 1f) > 0.003f ||
+      abs(squashVelX) > 0.01f || abs(squashVelY) > 0.01f ||
+      abs(tiltDeg) > 0.12f
+    ) {
+      return true
+    }
+    return clip !in STEADY_CLIPS
   }
 
   private fun schedule() {
     handler.removeCallbacks(redrawRunnable)
-    if (!awake || released || standbyHidden) return
-    val now = SystemClock.uptimeMillis()
-    if (needsSmoothChoreographer(now)) {
-      Choreographer.getInstance().removeFrameCallback(this)
-      Choreographer.getInstance().postFrameCallback(this)
-    } else if (!reduced) {
-      val interval = when {
-        edgeRest || clip == "sleep" -> 85L
-        else -> 50L
+    if (!awake || released || standbyHidden) {
+      if (frameCallbackPosted) {
+        Choreographer.getInstance().removeFrameCallback(this)
+        frameCallbackPosted = false
       }
-      handler.postDelayed(redrawRunnable, interval)
-    } else if (clip != "idle") {
-      handler.postDelayed(redrawRunnable, 120L)
+      return
     }
+    val now = SystemClock.uptimeMillis()
+    if (needsHighFps(now)) {
+      if (!frameCallbackPosted) {
+        frameCallbackPosted = true
+        Choreographer.getInstance().postFrameCallback(this)
+      }
+      return
+    }
+    if (frameCallbackPosted) {
+      Choreographer.getInstance().removeFrameCallback(this)
+      frameCallbackPosted = false
+    }
+    lastNanos = 0L
+    squashX = 1f
+    squashY = 1f
+    squashVelX = 0f
+    squashVelY = 0f
+    tiltDeg = 0f
+    if (reduced) {
+      if (clip != "idle") {
+        handler.postDelayed(redrawRunnable, 120L)
+      }
+      return
+    }
+    // 稳态（idle/peek/sleep/edgeRest）退出 Choreographer，改由 Handler 驱动 24fps 丝滑呼吸（贴边省电降为 12fps）
+    val steadyDelayMs = if (edgeRest) 84L else 42L
+    handler.postDelayed(redrawRunnable, steadyDelayMs)
   }
 
   private fun impact(speed: Float, edge: String) {
@@ -3256,9 +3673,13 @@ private class DesktopPetView(
   }
 
   override fun doFrame(nanos: Long) {
+    frameCallbackPosted = false
     if (!awake || released || standbyHidden) return
     val dt = if (lastNanos == 0L) 0.016f else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.035f)
     lastNanos = nanos
+    lastDrawNanos = nanos
+
+    val now = SystemClock.uptimeMillis()
 
     val k = 180f
     val c = 14f
@@ -3267,7 +3688,6 @@ private class DesktopPetView(
     squashX += squashVelX * dt
     squashY += squashVelY * dt
 
-    val now = SystemClock.uptimeMillis()
     for (p in particles) {
       if (!p.active || now < p.born) continue
       if (now - p.born >= p.life) {
@@ -3300,7 +3720,7 @@ private class DesktopPetView(
         x += sign(dx) * speed * dt
         tiltDeg = sin(now * 0.014f) * 3.5f
       }
-      updatePosition()
+      positionDirty = true
     } else if (flying) {
       val steps = ceil(hypot(vx, vy) * dt / dp(8f)).toInt().coerceIn(1, 16)
       val step = dt / steps
@@ -3340,9 +3760,13 @@ private class DesktopPetView(
         tiltDeg = 0f
         if (clip != "hurt") returnToIdle()
       }
-      updatePosition()
+      positionDirty = true
     } else if (!dragging) {
       tiltDeg *= max(0f, 1f - 10f * dt)
+    }
+
+    if (positionDirty) {
+      updatePosition(force = false)
     }
 
     invalidate()
@@ -3354,52 +3778,84 @@ private class DesktopPetView(
     if (standbyHidden || released) return
     val now = SystemClock.uptimeMillis()
 
-    var spec = CLIPS[clip] ?: CLIPS["idle"]!!
-    var sheet = bank.get(spec.sheet)
-    if (sheet == null) {
-      spec = CLIPS["idle"]!!
-      sheet = bank.get("idle") ?: return
-    }
-
-    val total = spec.holds.sum()
-    val elapsed = (now - clipAt).coerceAtLeast(0)
-    var index = 0
-    if (reduced) {
-      index = if (clip == "hurt") 3 else 0
-    } else if (spec.loop) {
-      val loopStartMs = if (spec.loopFrom > 0) spec.holds.take(spec.loopFrom).sum() else 0
-      val loopLen = (total - loopStartMs).coerceAtLeast(1)
-      var time = if (elapsed < total) elapsed.toInt() else loopStartMs + ((elapsed - total) % loopLen).toInt()
-      while (index < spec.holds.lastIndex && time >= spec.holds[index]) {
-        time -= spec.holds[index]
-        index++
-      }
+    val spec = CLIPS[clip] ?: CLIPS["idle"]!!
+    val sheet = bank.get(spec.sheet)
+    val activeSpec: ClipSpec
+    val activeSheet: Bitmap
+    if (sheet != null) {
+      activeSpec = spec
+      activeSheet = sheet
     } else {
-      var time = min(elapsed, (total - 1).toLong()).toInt().coerceAtLeast(0)
-      while (index < spec.holds.lastIndex && time >= spec.holds[index]) {
-        time -= spec.holds[index]
-        index++
-      }
+      activeSpec = CLIPS["idle"]!!
+      activeSheet = bank.get("idle") ?: return
     }
 
-    val frame = spec.startFrame + index
-    val cw = sheet.width / spec.cols
-    val ch = sheet.height / spec.rows
-    src.set((frame % spec.cols) * cw, (frame / spec.cols) * ch, ((frame % spec.cols) + 1) * cw, ((frame / spec.cols) + 1) * ch)
+    val elapsed = (now - clipAt).coerceAtLeast(0L)
+    val index = if (reduced) {
+      if (clip == "hurt") 3 else 0
+    } else {
+      activeSpec.frameIndexAt(elapsed)
+    }
+
+    val frame = activeSpec.startFrame + index
+    val cw = activeSheet.width / activeSpec.cols
+    val ch = activeSheet.height / activeSpec.rows
+    src.set((frame % activeSpec.cols) * cw, (frame / activeSpec.cols) * ch, ((frame % activeSpec.cols) + 1) * cw, ((frame / activeSpec.cols) + 1) * ch)
 
     val reveal = if (reduced) 1f else ((now - born) / 260f).coerceIn(0f, 1f)
     val rise = dp(8f) * (1f - reveal) * (1f - reveal)
 
     val breathPeriod = when {
       edgeRest || clip == "sleep" -> 0.0020f
-      clip == "walk" || clip == "dance" -> 0.0095f
+      clip == "walk" || clip == "dance" || clip.startsWith("dance_") -> 0.0095f
       else -> 0.0036f
     }
-    val breathWave = if (reduced || dragging || flying) 0f else sin(now * breathPeriod)
-    val breathScaleX = 1f + breathWave * 0.018f
-    val breathScaleY = 1f - breathWave * 0.016f
-    val breathBobY = breathWave * dp(2.2f)
-    val breathRot = if (clip == "idle" || clip == "peek") breathWave * 1.4f else 0f
+    val breathWave = if (reduced || dragging || flying) {
+      0f
+    } else {
+      sin(now * breathPeriod) * 0.78f + sin(now * breathPeriod * 2.03f + 0.7f) * 0.22f
+    }
+    var extraBobY = 0f
+    var extraRot = 0f
+    var extraScaleX = 1f
+    var extraScaleY = 1f
+    if (!reduced && !dragging && !flying) {
+      when (clip) {
+        "walk" -> {
+          val hop = abs(sin(now * 0.014f))
+          extraBobY = -hop * dp(3.0f)
+          extraScaleX = 1f + (1f - hop) * 0.022f
+          extraScaleY = 1f - (1f - hop) * 0.020f
+        }
+        "dance", "dance_idol", "dance_wiggle", "dance_waltz" -> {
+          val pulse = sin(now * 0.012f)
+          val hop = abs(pulse)
+          extraRot = pulse * 4.8f
+          extraBobY = -hop * dp(3.4f)
+          extraScaleX = 1f + hop * 0.026f
+          extraScaleY = 1f - hop * 0.022f
+        }
+        "spin" -> {
+          extraBobY = -dp(1.8f) + sin(now * 0.011f) * dp(1.4f)
+        }
+        "eat", "drink" -> {
+          val chew = sin(now * 0.018f)
+          extraScaleX = 1f + chew * 0.028f
+          extraScaleY = 1f - chew * 0.026f
+        }
+        "cuddle", "heart" -> {
+          extraRot = sin(now * 0.0085f) * 2.8f
+        }
+        "happy", "wave" -> {
+          val hop = abs(sin(now * 0.013f))
+          extraBobY = -hop * dp(2.6f)
+        }
+      }
+    }
+    val breathScaleX = (1f + breathWave * 0.018f) * extraScaleX
+    val breathScaleY = (1f - breathWave * 0.016f) * extraScaleY
+    val breathBobY = breathWave * dp(2.2f) + extraBobY
+    val breathRot = (if (clip == "idle" || clip == "peek") breathWave * 1.4f else 0f) + extraRot
 
     val petW = dp(98f * scaleFactor)
     val petH = dp(131f * scaleFactor)
@@ -3431,15 +3887,44 @@ private class DesktopPetView(
       uiPaint,
     )
 
-    // 绘制大肥鱼本体
+    // 绘制大肥鱼本体（含动作中途打断 85ms 零分配微叠化）
     canvas.save()
     canvas.translate(pivotX, pivotY)
     canvas.rotate(tiltDeg + breathRot)
     canvas.scale(face * squashX * breathScaleX, squashY * breathScaleY)
     canvas.translate(-pivotX, -pivotY)
     dst.set(petLeft, petTop, petLeft + petW, petTop + petH)
-    bitmapPaint.alpha = (255 * reveal).roundToInt()
-    canvas.drawBitmap(sheet, src, dst, bitmapPaint)
+
+    val fadeElapsed = now - transitionAtMs
+    val pClip = prevClip
+    var drewCrossfade = false
+    if (!reduced && pClip != null && fadeElapsed in 0L until 85L) {
+      val prevSpec = CLIPS[pClip]
+      val prevSheet = if (prevSpec != null) bank.peek(prevSpec.sheet) else null
+      if (prevSpec != null && prevSheet != null && !prevSheet.isRecycled) {
+        val prevIdx = prevSpec.frameIndexAt((now - prevClipAt).coerceAtLeast(0L))
+        val pFrame = prevSpec.startFrame + prevIdx
+        val pcw = prevSheet.width / prevSpec.cols
+        val pch = prevSheet.height / prevSpec.rows
+        prevSrc.set(
+          (pFrame % prevSpec.cols) * pcw,
+          (pFrame / prevSpec.cols) * pch,
+          ((pFrame % prevSpec.cols) + 1) * pcw,
+          ((pFrame / prevSpec.cols) + 1) * pch,
+        )
+        val t = (fadeElapsed / 85f).coerceIn(0f, 1f)
+        val prevAlpha = (1f - t * t)
+        bitmapPaint.alpha = (255 * reveal * prevAlpha).roundToInt().coerceIn(0, 255)
+        canvas.drawBitmap(prevSheet, prevSrc, dst, bitmapPaint)
+        drewCrossfade = true
+      }
+    } else if (fadeElapsed >= 85L) {
+      prevClip = null
+    }
+
+    val activeAlpha = if (drewCrossfade) (0.38f + 0.62f * (fadeElapsed / 85f).coerceIn(0f, 1f)) else 1f
+    bitmapPaint.alpha = (255 * reveal * activeAlpha).roundToInt().coerceIn(0, 255)
+    canvas.drawBitmap(activeSheet, src, dst, bitmapPaint)
     canvas.restore()
     bitmapPaint.alpha = 255
 
@@ -3506,6 +3991,13 @@ private class DesktopPetView(
     }
     lastTapAt = now
 
+    if (clip == "sleep") {
+      returnToIdle()
+      spawnParticles("✧", Color.parseColor("#7DD3FC"), 3)
+      sayBubble("唔…伸个小懒腰醒啦，${owner}找我玩吗？", 2400L, 0xFF38BDF8.toInt(), force = true)
+      return
+    }
+
     // 分区触摸：上半身（头部）→ 温柔摸头蹭蹭；下半身 → 戳肚子（连戳 4 次傲娇炸毛）
     val petTop = height - dp(131f * scaleFactor) - dp(14f)
     val isHead = ty < petTop + dp(58f * scaleFactor)
@@ -3521,11 +4013,11 @@ private class DesktopPetView(
 
     if (pokeStreak >= 4) {
       pokeStreak = 0
-      playClip("hurt", 1250)
-      triggerSquash(0.78f)
+      playClip("pout", 1008)
+      triggerSquash(0.82f)
       spawnParticles("✦", Color.parseColor("#FBBF24"), 4)
       sayBubble(
-        if (tsundere >= 68) "够了啦！再戳我就气鼓鼓不理你了！" else "哎呀哎呀投降啦，头都要点晕咯～",
+        if (tsundere >= 68) "哼！再乱戳我就要气鼓鼓跺脚给你看了！" else "哼！鼓起腮帮子抗议啦，不许再戳人家～",
         2600L,
         0xFFF59E0B.toInt(),
         force = true,
@@ -3533,7 +4025,7 @@ private class DesktopPetView(
       return
     }
 
-    playClip(if (Random.nextBoolean()) "happy" else "wave", 1200)
+    playClip(if (Random.nextBoolean()) "happy" else "wave", 1008)
     triggerSquash(0.83f)
     spawnParticles("✧", Color.parseColor("#67E8F9"), 3)
     val line = if (tsundere >= 68) "喂！摸头可以，戳肚子不行！" else "在呢在呢，${owner}～双击我可以打开互动卡片哦！"
@@ -3623,8 +4115,13 @@ private class DesktopPetView(
           }
           x = tx.coerceIn(limits.left, limits.right)
           y = ty.coerceIn(limits.top, limits.bottom)
-          updatePosition()
-          invalidate()
+          if (reduced) {
+            updatePosition(force = false)
+            invalidate()
+          } else {
+            positionDirty = true
+            schedule()
+          }
         }
       }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -3634,6 +4131,9 @@ private class DesktopPetView(
         track(event)
         tracker?.computeCurrentVelocity(1000, dp(3600f))
         dragging = false
+        if (positionDirty) {
+          updatePosition(force = false)
+        }
         if (!longPressTriggered) {
           if (event.actionMasked == MotionEvent.ACTION_UP && !moved) {
             if (!suppressedTap) handleTap(event.x, event.y)
@@ -3672,6 +4172,8 @@ private class DesktopPetView(
     released = true
     handler.removeCallbacksAndMessages(null)
     Choreographer.getInstance().removeFrameCallback(this)
+    frameCallbackPosted = false
+    positionDirty = false
     tracker?.recycle()
     tracker = null
   }

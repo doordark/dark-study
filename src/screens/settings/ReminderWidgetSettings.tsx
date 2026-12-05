@@ -6,11 +6,25 @@ import { CourseReminderSettings } from "@/components/CourseReminderSettings";
 
 import { SettingsCategoryFallback, useCardEnter } from "./SettingsShared";
 
-const LazyCourseWidgetSettings = React.lazy(() =>
-  import("@/components/CourseWidgetSettings").then((m) => ({
-    default: m.CourseWidgetSettings,
-  })),
-);
+let resolvedWidgetSettings: React.ComponentType | null = null;
+let widgetSettingsPromise: Promise<{ default: React.ComponentType }> | null = null;
+
+export function preloadDeps() {
+  if (!widgetSettingsPromise) {
+    widgetSettingsPromise = import("@/components/CourseWidgetSettings")
+      .then((m) => {
+        resolvedWidgetSettings = m.CourseWidgetSettings;
+        return { default: m.CourseWidgetSettings };
+      })
+      .catch((err) => {
+        widgetSettingsPromise = null;
+        throw err;
+      });
+  }
+  return widgetSettingsPromise;
+}
+
+const LazyCourseWidgetSettings = React.lazy(preloadDeps);
 
 export function ReminderWidgetSettings() {
   const enter0 = useCardEnter(0);
@@ -22,11 +36,15 @@ export function ReminderWidgetSettings() {
         <CourseReminderSettings />
       </Animated.View>
       <Animated.View entering={enter1}>
-        <Suspense
-          fallback={<SettingsCategoryFallback label="加载桌面小组件设置…" />}
-        >
-          <LazyCourseWidgetSettings />
-        </Suspense>
+        {resolvedWidgetSettings ? (
+          React.createElement(resolvedWidgetSettings)
+        ) : (
+          <Suspense
+            fallback={<SettingsCategoryFallback label="加载桌面小组件设置…" />}
+          >
+            <LazyCourseWidgetSettings />
+          </Suspense>
+        )}
       </Animated.View>
     </View>
   );

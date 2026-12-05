@@ -165,11 +165,15 @@ export function AppearanceSettings() {
   const setHapticsEnabled = useSettings((s) => s.setHapticsEnabled);
   const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
   const setLiquidGlassMode = useSettings((s) => s.setLiquidGlassMode);
+  const minimalMode = useSettings((s) => s.minimalMode);
+  const setMinimalMode = useSettings((s) => s.setMinimalMode);
   const textScale = useSettings((s) => s.textScale);
   const setTextScale = useSettings((s) => s.setTextScale);
 
   const material = useSettings((s) => s.material);
   const setMaterial = useSettings((s) => s.setMaterial);
+  const showCourseAccentBar = useSettings((s) => s.showCourseAccentBar);
+  const setShowCourseAccentBar = useSettings((s) => s.setShowCourseAccentBar);
   const setBackgroundMode = useSettings((s) => s.setBackgroundMode);
   const backgroundImage = useSettings((s) => s.backgroundImage);
   const setBackgroundImage = useSettings((s) => s.setBackgroundImage);
@@ -523,16 +527,18 @@ export function AppearanceSettings() {
                 </View>
                 <View style={styles.wallpaperActions}>
                   <PrismButton
-                    label={backgroundImage ? "更换背景图" : "上传背景图"}
+                    label={backgroundImage ? "更换背景图" : "选择背景图"}
                     size="section"
                     fullWidth
                     onPress={async () => {
                       try {
                         const img = await pickImageForBackground();
-                        if (img)
-                          runThemeCrossFade(() => setBackgroundImage(img.uri));
+                        if (!img) return;
+                        const { persistPickedWallpaper } = await import("@/services/backupMedia");
+                        const uri = await persistPickedWallpaper(img.uri);
+                        runThemeCrossFade(() => setBackgroundImage(uri));
                       } catch {
-                        prismAlert("无法读取图片", "请检查相册权限后重试。");
+                        prismAlert("无法设置背景图", "请检查相册权限、图片格式和剩余存储空间后重试。");
                       }
                     }}
                   />
@@ -579,7 +585,7 @@ export function AppearanceSettings() {
       <Animated.View entering={enter2}>
         <PrismListGroup
           header="课程卡片样式"
-          footer={`当前课程卡片为「${MATERIAL_LABELS[material] ?? "扁平"}」，仅作用于课表中的课程卡片。「玻璃」会随全局玻璃档位切换，全局扁平时使用标准轻玻璃。`}
+          footer={`当前课程卡片为「${MATERIAL_LABELS[material] ?? "扁平"}」，作用于课表卡片与课表总览。「玻璃」会随全局玻璃档位切换，「扁平」在总览中显示为课程实色。`}
         >
           <View style={styles.groupBlock}>
             <View className="flex-row flex-wrap justify-between gap-y-3">
@@ -628,6 +634,25 @@ export function AppearanceSettings() {
                   </Pressable>
                 );
               })}
+            </View>
+          </View>
+
+          <View style={[styles.groupBlock, styles.switchBlock]}>
+            <View style={styles.rowBetween}>
+              <Text
+                style={{
+                  fontSize: bodySize,
+                  fontWeight: "600",
+                  color: colorScheme.onSurface,
+                }}
+              >
+                左侧色条
+              </Text>
+              <PrismSwitch
+                accessibilityLabel="左侧色条"
+                value={showCourseAccentBar}
+                onValueChange={setShowCourseAccentBar}
+              />
             </View>
           </View>
         </PrismListGroup>
@@ -696,6 +721,39 @@ export function AppearanceSettings() {
                   setHapticsEnabled(next);
                   if (next) selectHaptic();
                 }}
+              />
+            </View>
+          </View>
+
+          <View style={[styles.groupBlock, styles.switchBlock]}>
+            <View style={styles.rowBetween}>
+              <View style={styles.flexItem}>
+                <Text
+                  style={{
+                    fontSize: bodySize,
+                    fontWeight: "600",
+                    color: colorScheme.onSurface,
+                  }}
+                >
+                  极简模式
+                </Text>
+                <Text
+                  style={{
+                    marginTop: 2,
+                    fontSize: hintSize,
+                    lineHeight: Math.round(hintSize * 1.35),
+                    color: colorScheme.onSurfaceVariant,
+                  }}
+                >
+                  隐藏卡片、顶栏与底栏胶囊的玻璃框体，呈现无边框通透质感。
+                </Text>
+              </View>
+              <PrismSwitch
+                accessibilityLabel="极简模式"
+                value={minimalMode}
+                onValueChange={(next) =>
+                  runThemeCrossFade(() => setMinimalMode(next))
+                }
               />
             </View>
           </View>

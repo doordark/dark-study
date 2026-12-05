@@ -25,7 +25,7 @@
 - **丰富导出与空课对比**：
   - **高清课表壁纸**：可自定义导出范围与排版样式的课表壁纸保存至系统相册；
   - **日历与成绩单导出**：支持标准 `.ics` 导出、一键写入系统日历与成绩单导出；
-  - **好友空课对比**：通过分享码 / 二维码（`DS1` 编码）导入多名好友课表，快速发现共同空闲时段。
+  - **好友空课对比**：通过离线压缩口令、相机扫码或相册识别导入多名好友课表（兼容旧版 `DS1` 口令），快速发现共同空闲时段。
 
 ### 📊 成绩管理与绩点分析
 - **灵活学期与成绩类型**：支持自由增删学年及「上 / 下 / 短」学期；兼容百分制、等级制与文字成绩自动换算。
@@ -48,9 +48,8 @@
 - **HCT 动态色彩引擎**：基于 `src/theme/hct/` 生成和谐色阶，支持「鲜明 / 染彩 / 柔和 / 单色」四种风格、浅色 / 深色 / 跟随系统，以及「炫彩渐变 / 纯色配色 / 自定义壁纸」三类背景。
 - **四种卡片材质与原生液态玻璃**：支持「扁平 / Prism / 磨砂 / 玻璃」切换；自研 Android 原生模块 `modules/liquid-glass`（`LiquidGlassModule` + `DockContentLensView`）基于 **AGSL 着色器**实现悬浮胶囊底栏的真实光学折射质感。
 
-### ☁️ 本地备份、WebDAV 云同步与应用内更新
-- **事务级备份恢复**：支持完整 JSON 本地导出与按模块勾选恢复，兼容历史版本数据迁移。
-- **WebDAV 云端同步**：内置**坚果云**、**Nextcloud**、**Alist** 与自定义 WebDAV 预设，支持启动自动同步。
+### 本地备份与应用内更新
+- **本地备份与恢复**：手机端可导出包含自定义背景和本机聊天图片的 ZIP，也可单独导出 JSON 数据。选择文件后可预览内容，再合并导入或覆盖恢复。历史 WebDAV 备份下载到设备后可直接选取。
 - **应用内更新**：内置 GitHub Releases 检查更新、多镜像线路测速与安装包 SHA-256 完整性校验。
 
 ---
@@ -75,10 +74,10 @@ dark-study/
 │   ├── app/          # Expo Router 页面路由（(tabs) 主标签、assistant、farm、import、settings 等）
 │   ├── screens/      # 页面主体 UI（课表、成绩、更多工具、设置分类、大肥鱼、农场、导入）
 │   ├── components/   # 通用与 Prism UI 组件、弹窗面板、夜空与农场组件
-│   ├── store/        # Zustand 持久化状态（课表、成绩、设置、导入/更新任务、WebDAV、桌宠等）
-│   ├── services/     # 多模型 AI 接入、OCR/文档导入、语音 TTS、WebDAV、小组件与更新器
+│   ├── store/        # Zustand 持久化状态（课表、成绩、设置、导入/更新任务、桌宠等）
+│   ├── services/     # 多模型 AI 接入、OCR/文档导入、语音 TTS、本地备份、小组件与更新器
 │   ├── theme/        # PrismThemeProvider、Token 定义与 HCT 动态色彩引擎
-│   ├── constants/    # AI 预设、WebDAV 预设、背景预设、调色板等
+│   ├── constants/    # AI 预设、背景预设、调色板等
 │   ├── hooks/        # 前台时钟、Tab 转场与底栏适配 Hooks
 │   ├── types/        # TypeScript 业务类型定义
 │   └── utils/        # 课表/时间/绩点/备份/导出/坐标存储等工具函数
@@ -111,12 +110,14 @@ npm run check:optimization   # 运行 60 项回归与架构健康检查
 
 > **关于 Android Release 签名**：项目通过 `plugins/withReleaseSigning.js` 固定读取本地 `keystore/dark-study-release.keystore`（已由 `.gitignore` 排除，切勿提交到仓库），以保证应用内更新下载的正式包可顺利覆盖安装。
 
+运行 `npm run android:apk` 可构建供 ARM64 真机下载安装的签名 APK，产物位于 `android/app/build/outputs/apk/release/app-release.apk`。x86_64 模拟器请单独构建对应 ABI 的包。
+
 ---
 
 ## 🔐 隐私与安全须知
 
 - **纯本地优先**：课表、成绩、待办、专注记录、农场存档与 AI 对话记忆默认仅保存在本地设备。
-- **凭据隔离存储**：AI 服务商 API Key、语音服务 Key 与 WebDAV 密码均由使用者在「设置」中自行填写，加密存储于设备原生 `expo-secure-store`，代码仓库与构建产物中**不包含任何密钥**。
+- **凭据隔离存储**：AI 服务商 API Key 与语音服务 Key 均由使用者在「设置」中自行填写，加密存储于设备原生 `expo-secure-store`，代码仓库与构建产物中**不包含任何密钥**。
 
 ---
 

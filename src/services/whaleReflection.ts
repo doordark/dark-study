@@ -1,4 +1,6 @@
+import { isAiConfigured } from "@/constants/aiProviders";
 import { chatJson, TEXT_MODEL } from "@/services/deepseek";
+import { useSettings } from "@/store/useSettings";
 import { useWhaleMemory } from "@/store/useWhaleMemory";
 import { useWhalePersona } from "@/store/useWhalePersona";
 import { describeWhaleMessage } from "@/utils/whaleExpression";
@@ -8,6 +10,24 @@ const REFLECT_TURN_THRESHOLD = 14;
 const REFLECT_MIN_COOLDOWN_MS = 15 * 60_000;
 
 let inFlight = false;
+
+function isReflectionAiConfigured(apiKey: string): boolean {
+  try {
+    const s = useSettings?.getState?.();
+    if (s) {
+      return isAiConfigured({
+        aiProvider: s.aiProvider,
+        aiBaseUrl: s.aiBaseUrl,
+        aiTextModel: s.aiTextModel,
+        aiVisionModel: s.aiVisionModel,
+        apiKey,
+      });
+    }
+  } catch {
+    // 孤立测试环境未加载 settings store 时回退到 apiKey 校验
+  }
+  return Boolean(apiKey.trim());
+}
 
 interface ReflectionResponse {
   reflections?: {
@@ -29,7 +49,9 @@ export async function consolidateWhaleMemory(
   apiKey: string,
   opts: { manual?: boolean; signal?: AbortSignal } = {},
 ): Promise<{ added: number; pruned: number; resolved: number }> {
-  if (!apiKey.trim()) throw new Error("请先在设置里填写 DeepSeek API Key");
+  if (!isReflectionAiConfigured(apiKey)) {
+    throw new Error("请先在设置里配置 AI 服务商或填写 API Key");
+  }
   if (inFlight) return { added: 0, pruned: 0, resolved: 0 };
 
   const state = useWhaleMemory.getState();
@@ -146,7 +168,7 @@ export async function consolidateWhaleMemory(
 
 /** 对话结束后静默检查是否达到自动反思阈值；绝不阻塞主对话，失败静默忽略。 */
 export function maybeScheduleWhaleReflection(apiKey: string) {
-  if (!apiKey.trim() || inFlight) return;
+  if (!isReflectionAiConfigured(apiKey) || inFlight) return;
   const s = useWhaleMemory.getState();
   if (!s.autoReflect || !s.autoMemory || s.turnsSinceReflect < REFLECT_TURN_THRESHOLD) return;
   if (Date.now() - s.lastReflectedAt < REFLECT_MIN_COOLDOWN_MS) return;

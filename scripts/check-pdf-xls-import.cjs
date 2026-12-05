@@ -9,9 +9,13 @@ const load = require("./load-project-ts.cjs")({
   "react-native": { Platform: { OS: "android" } },
 });
 
+const { inflateRaw, DocumentSizeLimitError } = load("src/utils/documentParser.ts");
+const compressed = zlib.deflateRawSync(Buffer.from("small parser fixture"));
+assert.throws(() => inflateRaw(compressed, 4), DocumentSizeLimitError);
+assert.equal(Buffer.from(inflateRaw(compressed, 100)).toString(), "small parser fixture");
 const { parsePdfToText } = load("src/utils/pdfParser.ts");
 const { parseXlsToTsv } = load("src/utils/xlsParser.ts");
-const edu = load("src/utils/eduAdapters.ts");
+const { captureEduPage, readEduPageMessage, schoolHttpOrigin, schoolPortalEntry, schoolPortalHost, schoolPortalUrl } = load("src/utils/eduPage.ts");
 const offline = load("src/services/offlineImport.ts");
 const fileImport = load("src/services/fileImport.ts");
 
@@ -623,11 +627,58 @@ assert.equal(zfGrades[2].name, "金工实习");
 assert.equal(zfGrades[2].semester, "summer");
 assert.equal(zfGrades[2].type, "elective");
 
-// 4e) 只读浏览器提取脚本安全检查（严禁包含网络或凭据读写）
-assert.equal(typeof edu.EDU_EXTRACT_SNIPPET, "string");
-assert(edu.EDU_EXTRACT_SNIPPET.length > 80);
-assert(!/fetch\(|XMLHttpRequest|document\.cookie|localStorage/i.test(edu.EDU_EXTRACT_SNIPPET));
+// 4e) 教务网页导入：登录后的新正方网格、强智网格与通用课表列表。
+const zfGrid = `
+<table id="kbgrid_table_0">
+  <tr><th>节次</th><th>星期一</th><th>星期二</th><th>星期三</th></tr>
+  <tr><th>第3节</th><td rowspan="2">
+    <div class="timetable_con"><p>概率论</p><p><span title="周次">9-19周(单)</span></p><p><font title="教师">李老师</font></p></div>
+    <div class="timetable_con"><p>离散数学</p><p>周次：2-16周(双)</p><p>教室：主楼302</p></div>
+  </td><td></td><td></td></tr>
+  <tr><th>第4节</th><td></td><td></td></tr>
+</table>`;
+const zfPage = offline.recognizeScheduleFromEduPage([{ format: "grid", text: zfGrid }], { totalWeeks: 16 });
+assert.equal(zfPage.courses.length, 2);
+assert.equal(zfPage.totalWeeks, 19);
+assert.deepEqual(zfPage.courses[0].weeks, [9, 11, 13, 15, 17, 19]);
+assert.deepEqual(zfPage.courses[1].weeks, [2, 4, 6, 8, 10, 12, 14, 16]);
+assert(zfPage.courses.every((course) => course.weekday === 1 && course.startPeriod === 3 && course.endPeriod === 4));
+assert.equal(zfPage.courses[0].teacher, "李老师");
+assert.equal(zfPage.courses[1].classroom, "主楼302");
+const qzPage = offline.recognizeScheduleFromEduPage([{ format: "grid", text: qiangzhiHtml }], { totalWeeks: 16 });
+assert.deepEqual(qzPage.courses, qzCourses);
+const list = "课程名\t星期\t节次\t开课周\t教师\t教室\n数值分析\t星期四\t3-4节\t1,3,17周\t陈老师\t教学楼 C305";
+const listPage = offline.recognizeScheduleFromEduPage([{ format: "list", text: list }], { totalWeeks: 16 });
+assert.deepEqual(listPage.courses[0].weeks, [1, 3, 17]);
+assert.equal(listPage.courses[0].weekday, 4);
+assert.equal(listPage.courses[0].classroom, "教学楼 C305");
+assert.throws(() => offline.recognizeScheduleFromEduPage([{ format: "list", text: list.replace("1,3,17周", "99周") }], { totalWeeks: 16 }), /没有识别到课程/);
+assert.throws(() => offline.recognizeScheduleFromEduPage([{ format: "list", text: "课程名\t成绩\n线性代数\t99" }], {}), /没有识别到课程/);
+
+const script = captureEduPage("request-id");
+assert.doesNotThrow(() => new (require("node:vm").Script)(script));
+assert(!/fetch\(|XMLHttpRequest|document\.cookie|localStorage/i.test(script));
+const message = JSON.stringify({ nonce: "request-id", type: "result", tables: [{ format: "list", text: list }], login: false });
+assert.equal(readEduPageMessage(message, "wrong-request"), null);
+assert.equal(readEduPageMessage(message, "request-id").tables[0].text, list);
+assert.equal(schoolPortalUrl("jwc.example.edu.cn", true), "https://jwc.example.edu.cn/");
+assert.deepEqual(schoolPortalEntry(" WWW.GDJW.ZJUT.EDU.CN/jwglxt/?view=all "), {
+  url: "https://www.gdjw.zjut.edu.cn/jwglxt/?view=all",
+  httpFallback: "http://www.gdjw.zjut.edu.cn/jwglxt/?view=all",
+});
+assert.deepEqual(schoolPortalEntry("HTTP://school.example.edu.cn/"), {
+  url: "http://school.example.edu.cn/",
+  httpFallback: null,
+});
+assert.equal(schoolPortalEntry("https://school.example.edu.cn/").httpFallback, null);
+assert.equal(schoolPortalEntry("http://school.example.edu.cn%40other.example/"), null);
+assert.equal(schoolPortalHost("https://school.example.edu.cn/login?relay=https://other.example/"), "school.example.edu.cn");
+assert.equal(schoolHttpOrigin("http://school.example.edu.cn:80/redirect"), "http://school.example.edu.cn");
+assert.equal(schoolHttpOrigin("http://school.example.edu.cn:8080/sso"), "http://school.example.edu.cn:8080");
+assert.equal(schoolHttpOrigin("https://school.example.edu.cn/"), null);
+assert.equal(schoolPortalUrl("javascript:alert(1)", true), null);
+assert.equal(schoolPortalUrl("https://user:password@jwc.example.edu.cn/"), null);
 
 console.log(
-  "PASS: PDF FlateDecode/ToUnicode/scanned-error, XLS HTML/XML/OLE2-BIFF8, WakeUp/Zhengfang/Qiangzhi edu adapters & snippet checks",
+  "PASS: PDF, XLS, WakeUp, Zhengfang/Qiangzhi and school-page timetable imports",
 );

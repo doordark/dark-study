@@ -9,6 +9,7 @@ const TOOLS = require("../../../assets/images/farm-tools.png");
 const DISHES_FISH = require("../../../assets/images/farm-dishes-fish.png");
 const UI_ICONS = require("../../../assets/images/farm-ui-icons.png");
 const EXPANSION_PROPS = require("../../../assets/images/farm-expansion-props.png");
+const BOARD_ICONS = require("../../../assets/images/farm-board-icons.webp");
 
 const ROW: Partial<Record<CropKind, number>> = {
   radish: 0, wheat: 1, carrot: 2, berry: 3, tomato: 4,
@@ -84,4 +85,22 @@ const PROP_INDEX: Record<FarmPropName, number> = {
 export function FarmPropSprite({ name, size = 26 }: { name: FarmPropName; size?: number }) {
   const index = PROP_INDEX[name];
   return <AtlasSprite source={EXPANSION_PROPS} columns={4} rows={2} column={index % 4} row={Math.floor(index / 4)} width={size} height={size} />;
+}
+
+/** 二级界面专属语义图标（farm-board-icons.webp，4×4，每格 64px），避免一图多义 */
+export type FarmBoardIconName =
+  | "rumor" | "adventure" | "studyLink" | "report"
+  | "relation" | "workshop" | "festival" | "visitor"
+  | "routine" | "sleep" | "townBoard" | "horror"
+  | "chat" | "followCam" | "reward" | "mood";
+const BOARD_ICON_ORDER: FarmBoardIconName[] = [
+  "rumor", "adventure", "studyLink", "report",
+  "relation", "workshop", "festival", "visitor",
+  "routine", "sleep", "townBoard", "horror",
+  "chat", "followCam", "reward", "mood",
+];
+
+export function FarmBoardIcon({ name, size = 20 }: { name: FarmBoardIconName; size?: number }) {
+  const index = BOARD_ICON_ORDER.indexOf(name);
+  return <AtlasSprite source={BOARD_ICONS} columns={4} rows={4} column={index % 4} row={Math.floor(index / 4)} width={size} height={size} />;
 }

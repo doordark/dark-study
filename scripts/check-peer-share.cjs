@@ -1,7 +1,9 @@
 const assert = require("node:assert/strict");
+const { Buffer } = require("node:buffer");
 const fs = require("node:fs");
 const path = require("node:path");
 const ts = require("typescript");
+const { crc32, deflateRawSync, inflateRawSync } = require("node:zlib");
 
 const ROOT = process.cwd();
 
@@ -119,6 +121,16 @@ const ALIGN_CENTERS = {
   8: [6, 24, 42],
   9: [6, 26, 46],
   10: [6, 28, 50],
+  11: [6, 30, 54],
+  12: [6, 32, 58],
+  13: [6, 34, 62],
+  14: [6, 26, 46, 66],
+  15: [6, 26, 48, 70],
+  16: [6, 26, 50, 74],
+  17: [6, 30, 54, 78],
+  18: [6, 30, 56, 82],
+  19: [6, 30, 58, 86],
+  20: [6, 34, 62, 90],
 };
 
 const RS_SPECS_L = {
@@ -132,6 +144,16 @@ const RS_SPECS_L = {
   8: { ec: 24, blocks: [97, 97] },
   9: { ec: 30, blocks: [116, 116] },
   10: { ec: 18, blocks: [68, 68, 69, 69] },
+  11: { ec: 20, blocks: [81, 81, 81, 81] },
+  12: { ec: 24, blocks: [92, 92, 93, 93] },
+  13: { ec: 26, blocks: [107, 107, 107, 107] },
+  14: { ec: 30, blocks: [115, 115, 115, 116] },
+  15: { ec: 22, blocks: [87, 87, 87, 87, 87, 88] },
+  16: { ec: 24, blocks: [98, 98, 98, 98, 98, 99] },
+  17: { ec: 28, blocks: [107, 108, 108, 108, 108, 108] },
+  18: { ec: 30, blocks: [120, 120, 120, 120, 120, 121] },
+  19: { ec: 28, blocks: [113, 113, 113, 114, 114, 114, 114] },
+  20: { ec: 28, blocks: [107, 107, 107, 108, 108, 108, 108, 108] },
 };
 
 function maskCond(mask, r, c) {
@@ -440,6 +462,17 @@ function makeMySchedule() {
   };
 }
 
+function wrapSharePayload(version, bytes) {
+  const payload = Buffer.from(bytes).toString("base64url");
+  const checksum = crc32(Buffer.from(payload)).toString(16).padStart(8, "0");
+  return `DS${version}:${payload}.${checksum}`;
+}
+
+function legacyCodeFor(compressedToken) {
+  const encoded = compressedToken.slice(4, compressedToken.indexOf("."));
+  return wrapSharePayload(1, inflateRawSync(Buffer.from(encoded, "base64url")));
+}
+
 async function run() {
   const { load } = createTsLoader();
   const qrMod = load("src/utils/qrMatrix.ts");
@@ -459,6 +492,17 @@ async function run() {
     { text: "I".repeat(192), expectedVersion: 8 },
     { text: "J".repeat(230), expectedVersion: 9 },
     { text: "K".repeat(271), expectedVersion: 10 },
+    { text: "L".repeat(272), expectedVersion: 11 },
+    { text: "L".repeat(321), expectedVersion: 11 },
+    { text: "M".repeat(367), expectedVersion: 12 },
+    { text: "N".repeat(425), expectedVersion: 13 },
+    { text: "O".repeat(458), expectedVersion: 14 },
+    { text: "P".repeat(520), expectedVersion: 15 },
+    { text: "Q".repeat(586), expectedVersion: 16 },
+    { text: "R".repeat(644), expectedVersion: 17 },
+    { text: "S".repeat(718), expectedVersion: 18 },
+    { text: "T".repeat(792), expectedVersion: 19 },
+    { text: "U".repeat(858), expectedVersion: 20 },
     { text: "DS1:中文测试课表口令🎉.01234567", expectedVersion: 3 },
   ];
 
@@ -470,9 +514,8 @@ async function run() {
     verifyQrMatrixFully(qr, tc.text);
   }
 
-  // Graceful null when > 271 bytes (must never throw)
-  assert.equal(qrMod.generateQrMatrix("X".repeat(272)), null);
-  assert.equal(qrMod.generateQrMatrix("课表".repeat(100)), null);
+  assert.equal(qrMod.generateQrMatrix("X".repeat(859)), null);
+  assert.equal(qrMod.generateQrMatrix("课表".repeat(144)), null);
   assert.equal(qrMod.generateQrMatrix(null), null);
 
   /* ---------------- 2. Share Code Codec Tests ---------------- */
@@ -486,8 +529,9 @@ async function run() {
 
   const mySchedule = makeMySchedule();
   const token = shareMod.encodeScheduleShareCode(mySchedule, "小明");
-  assert.ok(token.startsWith("DS1:"));
-  assert.match(token, /^DS1:[A-Za-z0-9_-]+\.[0-9a-f]{8}$/);
+  assert.match(token, /^DS2:[A-Za-z0-9_-]+\.[0-9a-f]{8}$/);
+  const legacyCode = legacyCodeFor(token);
+  assert.ok(token.length < legacyCode.length);
 
   const decoded = shareMod.decodeScheduleShareCode(token);
   assert.equal(decoded.nickname, "小明");
@@ -510,6 +554,10 @@ async function run() {
   assert.deepEqual(decoded.courses[3].w, [5]);
   assert.equal(decoded.courses[3].r, undefined);
   assert.equal(decoded.courses[3].t, "陈老师");
+
+  assert.deepEqual(shareMod.decodeScheduleShareCode(legacyCode), decoded);
+  const wrappedToken = token.slice(0, 28) + "\r\n" + token.slice(28);
+  assert.deepEqual(shareMod.decodeScheduleShareCode(wrappedToken), decoded);
 
   // Extraction from noisy WeChat/QQ surrounding text
   const wrappedChat = `嗨，这是我这学期的课表，复制到 Dark Study 就能看共同空课啦！\n  ${token}  \n周末一起自习吗？`;
@@ -537,72 +585,56 @@ async function run() {
   assert.throws(() => shareMod.decodeScheduleShareCode("随便一段没有口令的文字"), /DS1:/);
   assert.throws(() => shareMod.decodeScheduleShareCode("DS1:truncated"), /不完整/);
 
-  /* ---------------- 3. Compact QR Summary Tests ---------------- */
-  // Tiny schedule fits in full QR code directly
-  const tinySchedule = {
-    ...mySchedule,
-    courses: [mySchedule.courses[0]],
-  };
-  const tinyQrToken = shareMod.buildCompactQrSummary(tinySchedule, 5);
-  assert.equal(tinyQrToken, shareMod.encodeScheduleShareCode(tinySchedule));
-  assert.ok(Buffer.byteLength(tinyQrToken, "utf8") <= 271);
-  const tinyQr = qrMod.generateQrMatrix(tinyQrToken);
-  assert.ok(tinyQr);
-  verifyQrMatrixFully(tinyQr, tinyQrToken);
-
-  // Huge 20-course semester schedule falls back cleanly to week-scoped QR <= 271 bytes
-  const hugeCourses = [];
-  for (let i = 0; i < 20; i++) {
-    hugeCourses.push({
-      id: `hc-${i}`,
-      name: `计算机系统结构与编译原理专题课程${i + 1}`,
-      teacher: `张老师${i}`,
-      classroom: `理科教学楼 A${100 + i}`,
-      weekday: (i % 5) + 1,
-      startPeriod: ((i % 4) * 2) + 1,
-      endPeriod: ((i % 4) * 2) + 2,
-      weeks: i < 8 ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] : [1, 2, 3, 4],
-      color: "sky",
-    });
-  }
-  const hugeSchedule = { ...mySchedule, courses: hugeCourses };
-  const hugeFull = shareMod.encodeScheduleShareCode(hugeSchedule);
-  assert.ok(Buffer.byteLength(hugeFull, "utf8") > 271, "Huge schedule should exceed 271 bytes");
-  const hugeQrToken = shareMod.buildCompactQrSummary(hugeSchedule, 5);
-  assert.ok(
-    Buffer.byteLength(hugeQrToken, "utf8") <= 271,
-    `Compact QR token must be <= 271 bytes, got ${Buffer.byteLength(hugeQrToken, "utf8")}`,
+  assert.throws(
+    () => shareMod.decodeScheduleShareCode(wrapSharePayload(2, Buffer.from([255, 255]))),
+    /内容损坏/,
   );
-  const hugeQr = qrMod.generateQrMatrix(hugeQrToken);
-  assert.ok(hugeQr, "Compact QR token must produce a valid QR matrix");
-  verifyQrMatrixFully(hugeQr, hugeQrToken);
-  const decodedHugeQr = shareMod.decodeScheduleShareCode(hugeQrToken);
-  assert.ok(decodedHugeQr.courses.length > 0);
-  assert.ok(decodedHugeQr.courses.every((c) => c.w.includes(5)));
+  assert.throws(
+    () => shareMod.decodeScheduleShareCode(wrapSharePayload(2, deflateRawSync(Buffer.alloc(600 * 1024)))),
+    /超出大小上限/,
+  );
 
-  // Extreme density stress test: 25 courses all in the SAME week still fits <= 271 bytes & valid QR
-  const extremeCourses = Array.from({ length: 25 }, (_, i) => ({
-    id: `ex-${i}`,
-    name: `超长名字的专业方向前沿讨论课第${i + 1}模块`,
-    teacher: `教授${i}`,
-    classroom: `教学大楼B区${300 + i}`,
-    weekday: (i % 7) + 1,
+  /* ---------------- 3. Full Semester QR Tests ---------------- */
+  const courseNames = [
+    "嵌入式系统设计", "数据结构与算法", "概率论与数理统计", "操作系统原理",
+    "计算机网络", "大学英语", "数据库系统", "计算机组成原理", "软件工程",
+    "形势与政策", "大学体育", "数字逻辑实验", "工程数学", "离散数学", "工程伦理",
+  ];
+  const semesterCourses = courseNames.map((name, i) => ({
+    id: `course-${i}`,
+    name,
+    teacher: ["张老师", "刘老师", "李老师", "周老师", "陈老师"][i % 5],
+    classroom: `教学楼 A${100 + i}`,
+    weekday: (i % 5) + 1,
     startPeriod: ((i % 4) * 2) + 1,
     endPeriod: ((i % 4) * 2) + 2,
-    weeks: [5],
-    color: "violet",
+    weeks: i < 8 ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] : [1, 2, 3, 4],
+    color: "sky",
   }));
-  const extremeQrToken = shareMod.buildCompactQrSummary(
-    { ...mySchedule, courses: extremeCourses },
-    5,
-    "超长测试昵称",
-  );
-  assert.ok(Buffer.byteLength(extremeQrToken, "utf8") <= 271);
-  const extremeQr = qrMod.generateQrMatrix(extremeQrToken);
-  assert.ok(extremeQr);
-  verifyQrMatrixFully(extremeQr, extremeQrToken);
-  const decodedExtreme = shareMod.decodeScheduleShareCode(extremeQrToken);
-  assert.ok(decodedExtreme.courses.length > 0);
+  const semester = { ...mySchedule, courses: semesterCourses };
+  const semesterCode = shareMod.encodeScheduleShareCode(semester, "小明");
+  const legacySemesterCode = legacyCodeFor(semesterCode);
+  assert.ok(semesterCode.length < legacySemesterCode.length * 0.7);
+  const semesterQr = qrMod.generateQrMatrix(semesterCode);
+  assert.ok(semesterQr);
+  verifyQrMatrixFully(semesterQr, semesterCode);
+  const decodedSemester = shareMod.decodeScheduleShareCode(semesterCode);
+  assert.deepEqual(decodedSemester, shareMod.decodeScheduleShareCode(legacySemesterCode));
+  assert.equal(decodedSemester.courses.length, 15);
+  assert.deepEqual(decodedSemester.courses.at(-1).w, [1, 2, 3, 4]);
+  console.log(`15-course semester: ${legacySemesterCode.length} -> ${semesterCode.length} characters (QR V${semesterQr.version})`);
+
+  const largeSemester = {
+    ...semester,
+    courses: Array.from({ length: 400 }, (_, i) => ({
+      ...semesterCourses[i % semesterCourses.length],
+      id: `large-${i}`,
+      name: `${courseNames[i % courseNames.length]}第${i + 1}专题`,
+    })),
+  };
+  const largeCode = shareMod.encodeScheduleShareCode(largeSemester);
+  assert.equal(qrMod.generateQrMatrix(largeCode), null);
+  assert.equal(shareMod.decodeScheduleShareCode(largeCode).courses.length, 400);
 
   /* ---------------- 4. Multi-Peer Common Free Slot Radar Tests ---------------- */
   const peerA = {
@@ -785,7 +817,7 @@ async function run() {
   assert.equal(usePeerSchedules.getState().peers.length, 0);
 
   console.log(
-    "PASS: qrMatrix (V1-V10 full RS/BCH/Golay/Byte decode + >271B null), scheduleShare (DS1 codec, chat extract, tamper reject, compact QR fallback, multi-peer free-slot radar), and usePeerSchedules store",
+    "PASS: qrMatrix (V1–V20 RS/BCH/Golay and byte decode), scheduleShare (DS1 compatibility, DS2 compression, chat extraction, checksum, full semester QR, multi-peer free-slot radar), and usePeerSchedules store",
   );
 }
 

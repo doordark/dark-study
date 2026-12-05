@@ -20,6 +20,7 @@ import {
 } from './farmTown';
 import { pickNearbyDecorComment, type DecorId } from './farmDecor';
 import type { NightSoloEvent } from './farmSleep';
+import type { ResidentWorldPresence } from './farmWorldPresence';
 export type ResidentState = 'idle' | 'wandering' | 'walking' | 'talking' | 'working' | 'going_home';
 export interface ResidentMotion {
   id: number;
@@ -198,6 +199,7 @@ export class FarmResidentEngine {
   history: ResidentConversation[] = [];
   private placedDecor: DecorId[] = [];
   private sleepingResidents = new Set<ResidentId>();
+  private worldPresence: Partial<Record<ResidentId, ResidentWorldPresence>> = {};
   private sleepDeprived = false;
   private nightSoloEvent: NightSoloEvent | null = null;
   private lastWeatherKey = '';
@@ -216,9 +218,18 @@ export class FarmResidentEngine {
   private townDuties: Partial<Record<ResidentId, ResidentDuty>> = {};
   private townEvents: TownEvent[] = [];
   private residentAffinities: Partial<Record<ResidentId, number>> = {};
+  private residentMoods: Partial<Record<ResidentId, string>> = {};
   private residentEpisodes: Partial<Record<ResidentId, { text: string; privacy: string }[]>> = {};
   private lastAutoWorkAt = new Map<ResidentId, number>();
   private lastThoughtAt = new Map<ResidentId, number>();
+  private activeRandomEvent: {
+    id: string;
+    hotspot: WaypointId;
+    participants: ResidentId[];
+    callout: string;
+  } | null = null;
+  private lastEventCalloutAt = new Map<string, number>();
+  private currentBusyResident: ResidentId | null = null;
   private sequence = 0;
   private encounterAt = 0;
   private night = false;
@@ -227,7 +238,10 @@ export class FarmResidentEngine {
     ...DEFAULT_LIFE
   };
   constructor(at: number, private random: () => number = Math.random) {
-    this.residents = Object.fromEntries(RESIDENT_IDS.map(id => {
+    this.residents = this.buildInitialResidents(at);
+  }
+  private buildInitialResidents(at: number): Record<ResidentId, ResidentModel> {
+    return Object.fromEntries(RESIDENT_IDS.map(id => {
       const p = {
         ...RESIDENT_PLACEMENTS[id].home
       };
@@ -252,6 +266,25 @@ export class FarmResidentEngine {
       }];
     })) as Record<ResidentId, ResidentModel>;
   }
+  resetHistoryState(at: number) {
+    this.history = [];
+    this.historyRevision++;
+    this.conversations.clear();
+    this.activities.clear();
+    this.projectDays.clear();
+    this.followups.clear();
+    this.pairs.clear();
+    this.effects = [];
+    this.memoryEvents = [];
+    this.autoWorkEvents = [];
+    this.lastAutoWorkAt.clear();
+    this.lastThoughtAt.clear();
+    this.lastEventCalloutAt.clear();
+    this.encounterAt = 0;
+    this.sequence = 0;
+    this.currentBusyResident = null;
+    this.residents = this.buildInitialResidents(at);
+  }
   setPublicTopics(topics: Record<ResidentId, FarmTopicId[]>) {
     this.publicTopics = topics;
   }
@@ -259,20 +292,36 @@ export class FarmResidentEngine {
     duties?: Partial<Record<ResidentId, ResidentDuty>>;
     events?: TownEvent[];
     affinities?: Partial<Record<ResidentId, number>>;
+    moods?: Partial<Record<ResidentId, string>>;
     episodes?: Partial<Record<ResidentId, { text: string; privacy: string }[]>>;
     placedDecor?: DecorId[];
     sleepingResidents?: readonly ResidentId[];
+    worldPresence?: Partial<Record<ResidentId, ResidentWorldPresence>>;
     sleepDeprived?: boolean;
     nightSoloEvent?: NightSoloEvent | null;
+    activeRandomEvent?: {
+      id: string;
+      hotspot: WaypointId;
+      participants: ResidentId[];
+      callout: string;
+    } | null;
   }) {
     if (context.duties) this.townDuties = context.duties;
     if (context.events) this.townEvents = context.events;
     if (context.affinities) this.residentAffinities = context.affinities;
+    if (context.moods) this.residentMoods = context.moods;
     if (context.episodes) this.residentEpisodes = context.episodes;
     if (context.placedDecor) this.placedDecor = context.placedDecor;
     if (context.sleepingResidents !== undefined) this.sleepingResidents = new Set(context.sleepingResidents);
+    if (context.worldPresence !== undefined) this.worldPresence = context.worldPresence;
     if (context.sleepDeprived !== undefined) this.sleepDeprived = context.sleepDeprived;
     if (context.nightSoloEvent !== undefined) this.nightSoloEvent = context.nightSoloEvent;
+    if (context.activeRandomEvent !== undefined) {
+      if (context.activeRandomEvent?.id !== this.activeRandomEvent?.id) {
+        this.lastEventCalloutAt.clear();
+      }
+      this.activeRandomEvent = context.activeRandomEvent;
+    }
   }
   drainAutoWorkEvents() {
     const events = this.autoWorkEvents;
@@ -475,6 +524,22 @@ export class FarmResidentEngine {
       speed
     };
   }
+  private maybeShowActiveEventCallout(r: ResidentModel, at: number): boolean {
+    const ev = this.activeRandomEvent;
+    if (!ev || !ev.callout || !ev.participants.includes(r.id)) return false;
+    if (this.sleepingResidents.has(r.id) || r.task || r.conversationPartner || r.id === this.currentBusyResident) {
+      return false;
+    }
+    const hotspotPos = WAYPOINTS[ev.hotspot];
+    if (!hotspotPos || distance(r.logicalPosition, hotspotPos) > 36) return false;
+    const key = `${ev.id}:${r.id}`;
+    const last = this.lastEventCalloutAt.get(key) ?? 0;
+    if (last > 0 && at - last < 28_000) return false;
+    if (r.bubble && r.bubble.until > at && r.bubble.text === ev.callout) return false;
+    this.lastEventCalloutAt.set(key, at);
+    this.bubble(r, ev.callout, at, 'speech');
+    return true;
+  }
   private arrive(r: ResidentModel, at: number) {
     r.motion = null;
     r.destination = null;
@@ -491,6 +556,7 @@ export class FarmResidentEngine {
     } else {
       r.state = 'idle';
       r.nextDecisionAt = at + this.settings.activitySeconds * 1000;
+      this.maybeShowActiveEventCallout(r, at);
     }
   }
   private yieldUntil = new Map<ResidentId, number>();
@@ -1087,12 +1153,22 @@ export class FarmResidentEngine {
     if (scheduled) {
       r.currentActivity = scheduled.activity;
     }
+    const ev = this.activeRandomEvent;
+    const isEventParticipant = !!ev && ev.participants.includes(r.id) && !this.sleepingResidents.has(r.id);
+    const eventNeighbors: readonly string[] = isEventParticipant ? WAYPOINTS[ev.hotspot].neighbors : [];
     const choices = (Object.keys(WAYPOINTS) as WaypointId[]).filter(id => id !== r.currentWaypoint);
     const weights = choices.map(id => {
       const pref = PREFERENCES[r.id].includes(id) ? 5 : 1;
-      const scheduleBoost = scheduled && scheduled.waypoint === id ? 14 : 1;
+      const scheduleBoost = scheduled && scheduled.waypoint === id ? (isEventParticipant ? 4 : 14) : 1;
       const nightBoost = night && (id === 'houseDoor' || r.id === 'chicken' && id === 'coop') ? 5 : 1;
-      return pref * scheduleBoost * nightBoost / (1 + distance(r.logicalPosition, WAYPOINTS[id]) / 80);
+      const eventBoost = !isEventParticipant
+        ? 1
+        : id === ev.hotspot
+          ? 240
+          : eventNeighbors.includes(id)
+            ? 24
+            : 1;
+      return pref * scheduleBoost * nightBoost * eventBoost / (1 + distance(r.logicalPosition, WAYPOINTS[id]) / 80);
     });
     let choice = this.random() * weights.reduce((a, b) => a + b, 0);
     for (let i = 0; i < choices.length; i++) {
@@ -1118,6 +1194,7 @@ export class FarmResidentEngine {
   } = {}) {
     if (this.pausedAt !== null) return;
     this.night = night;
+    this.currentBusyResident = busyResident;
     this.advancePositions(at);
     for (const c of [...this.conversations.values()]) {
       if (c.arranging) {
@@ -1192,7 +1269,7 @@ export class FarmResidentEngine {
         let reactedCount = 0;
         const maxBubbles = enteredWeather ? 2 : clearedFromRain ? 1 : 0;
         for (const r of Object.values(this.residents)) {
-          if (this.sleepingResidents.has(r.id) || r.id === busyResident || r.task || r.conversationPartner) continue;
+          if (this.sleepingResidents.has(r.id) || this.worldPresence[r.id]?.location === 'indoor' || r.id === busyResident || r.task || r.conversationPartner) continue;
           const slot = residentCurrentSchedule(r.id, farmNeeds.period, farmNeeds.weather, farmNeeds.rainbow, activeEvents);
           r.currentActivity = slot.activity;
           if (farmNeeds.rainbow) {
@@ -1257,6 +1334,9 @@ export class FarmResidentEngine {
         continue;
       }
       if (!autonomous || r.conversationPartner || r.id === busyResident) continue;
+      if (!r.motion && this.activeRandomEvent) {
+        this.maybeShowActiveEventCallout(r, at);
+      }
       const activity = this.activities.get(r.id);
       if (activity && at >= activity.at) {
         this.activities.delete(r.id);
@@ -1271,13 +1351,23 @@ export class FarmResidentEngine {
         r.nextDecisionAt = at + this.settings.activitySeconds * 1000;
         if (farmNeeds) {
           if (this.sleepingResidents.has(r.id)) continue;
+          if (this.worldPresence[r.id]?.location === 'indoor') {
+            r.currentActivity = this.worldPresence[r.id]!.activityLabel;
+            if (distance(r.logicalPosition, WAYPOINTS.houseDoor) > 14) {
+              this.move(r, WAYPOINTS.houseDoor, at, 'going_home', true);
+            }
+            continue;
+          }
           const activeEvents = this.townEvents.filter(ev => ev.expiresAt > at);
           r.currentActivity = residentCurrentSchedule(r.id, farmNeeds.period, farmNeeds.weather, farmNeeds.rainbow, activeEvents).activity;
           // Autonomous AI Farm helper duty execution (bounded per-resident cooldown)
           const duty = this.townDuties[r.id];
           const lastAuto = this.lastAutoWorkAt.get(r.id) ?? 0;
           if (duty && at - lastAuto >= 95_000 && this.random() < 0.42) {
-            const plan = pickAutonomousDutyAction(r.id, duty, farmNeeds, this.residentAffinities[r.id] ?? 0);
+            const plan = pickAutonomousDutyAction(r.id, duty, farmNeeds, this.residentAffinities[r.id] ?? 0, {
+              mood: this.residentMoods[r.id],
+              sleepDeprived: this.sleepDeprived,
+            });
             if (plan && this.doAutoDuty(r, plan.duty, plan.waypoint, plan.bubble, at)) continue;
           }
           // Gentle occasional thought bubble reflecting schedule, weather, rainbow, sleep deprivation, solo emo or decor
@@ -1298,7 +1388,7 @@ export class FarmResidentEngine {
             }
           }
         }
-        if (this.sleepingResidents.has(r.id)) continue;
+        if (this.sleepingResidents.has(r.id) || this.worldPresence[r.id]?.location === 'indoor') continue;
         if (night && this.nightSoloEvent?.resident === r.id) {
           const spot = WAYPOINTS[this.nightSoloEvent.waypoint];
           if (distance(r.logicalPosition, spot) > 12) {
@@ -1306,8 +1396,9 @@ export class FarmResidentEngine {
           }
           continue;
         }
-        if (!night && this.projectDays.get(r.id) !== lifeDate(at) && this.random() < 0.2 && this.doActivity(r, 'project', at)) continue;
-        if (!night || this.random() * 100 < this.settings.nightActivity) this.move(r, WAYPOINTS[this.chooseDestination(r, night, farmNeeds, at)], at, 'wandering');
+        const eventGather = !!this.activeRandomEvent && this.activeRandomEvent.participants.includes(r.id) && !this.sleepingResidents.has(r.id);
+        if (!night && !eventGather && this.projectDays.get(r.id) !== lifeDate(at) && this.random() < 0.2 && this.doActivity(r, 'project', at)) continue;
+        if (!night || eventGather || this.random() * 100 < this.settings.nightActivity) this.move(r, WAYPOINTS[this.chooseDestination(r, night, farmNeeds, at)], at, 'wandering');
       }
     }
     if (!autonomous || !this.settings.chatter || at - this.encounterAt < 2000) return;
@@ -1336,6 +1427,7 @@ export class FarmResidentEngine {
       const a = this.residents[RESIDENT_IDS[i]],
         b = this.residents[RESIDENT_IDS[j]];
       if (this.sleepingResidents.has(a.id) || this.sleepingResidents.has(b.id)) continue;
+      if (this.worldPresence[a.id]?.location === 'indoor' || this.worldPresence[b.id]?.location === 'indoor') continue;
       if (a.task || b.task || a.conversationPartner || b.conversationPartner) continue;
       if (a.id === busyResident || b.id === busyResident) continue;
       if (at - Math.max(a.lastInteractionAt, b.lastInteractionAt) < 10000) continue;
@@ -1350,7 +1442,7 @@ export class FarmResidentEngine {
       const pool = fresh.length ? fresh : topics;
       const topic = pool[Math.floor(this.random() * pool.length) % pool.length];
       const guest = roll >= 0.12 && roll < 0.32 ? Object.values(this.residents).find(r =>
-        r.id !== a.id && r.id !== b.id && r.id !== busyResident && !this.sleepingResidents.has(r.id) && !r.task && !r.conversationPartner && at - r.lastConversationAt >= this.settings.conversationCooldown * 1000 &&
+        r.id !== a.id && r.id !== b.id && r.id !== busyResident && !this.sleepingResidents.has(r.id) && this.worldPresence[r.id]?.location !== 'indoor' && !r.task && !r.conversationPartner && at - r.lastConversationAt >= this.settings.conversationCooldown * 1000 &&
         distance(a.logicalPosition, r.logicalPosition) >= 18 && distance(a.logicalPosition, r.logicalPosition) < 48 && farmSegmentClear(a.logicalPosition, r.logicalPosition)
       ) : undefined;
       if (guest && this.startConversation([a.id, b.id, guest.id], 'encounter', at, { kind: 'discussion', topic }, false, automaticNetworkBlock?.reason)) continue;

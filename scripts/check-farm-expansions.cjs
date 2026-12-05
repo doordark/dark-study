@@ -73,9 +73,9 @@ const settled = focus.settleFocusSession({
   topic: '复习算法',
   at: baseAt,
 });
-assert.equal(settled.rewardCoins, 40);
+assert.equal(settled.rewardCoins, 20);
 assert.equal(settled.rewardCompost, 1);
-assert.equal(settled.growthBoostMs, 35 * 60_000);
+assert.equal(settled.growthBoostMs, 40 * 60_000);
 assert.equal(settled.nextStats.totalSessions, 1);
 assert.equal(settled.nextStats.streakDays, 1);
 assert.ok((settled.nextMemories.door.episodes ?? []).some(e => e.tags.includes('伴读')));
@@ -135,6 +135,13 @@ assert.equal(soupRes.ok, true);
 assert.equal(soupRes.nextBook.fishStock.crucian, 0);
 const soldRes = fishing.sellFishFromBook(soupRes.nextBook, 'moonfish');
 assert.equal(soldRes.earned, fishing.FISH_META.moonfish.sell);
+assert.equal(fishing.FISHING_DAILY_CAST_LIMIT, 12);
+assert.deepEqual([...fishing.FISHING_BAIT_CROPS], ['wheat']);
+let limitedBook = fishing.emptyFishingBook();
+assert.equal(fishing.fishingDailyRemaining(limitedBook, baseAt), 12);
+for (let i = 0; i < 12; i++) limitedBook = fishing.recordFishingCast(limitedBook, baseAt);
+assert.equal(fishing.fishingDailyRemaining(limitedBook, baseAt), 0);
+assert.equal(fishing.fishingDailyRemaining(limitedBook, baseAt + 86_400_000), 12);
 
 // 5. Module D: Personal 5-Act Stories & Family Album
 let storyProg = stories.emptyStoryProgress();

@@ -24,12 +24,6 @@ const COLOR_VALUES: CourseColor[] = [
   "cyan",
 ];
 
-/**
- * 桌面浏览器 / 油猴只读提取脚本：
- * 严禁发起任何网络请求或读取 Cookie/Token，仅从当前教务页面 DOM 读取课表或成绩表格并复制到剪贴板。
- */
-export const EDU_EXTRACT_SNIPPET = `(()=>{const t=e=>(e?.innerText||e?.textContent||'').replace(/\\s+/g,' ').trim();const cp=v=>{if(typeof copy==='function')copy(v);else navigator.clipboard?.writeText?.(v);};const kb=document.querySelector('table#kbtable');if(kb){const out=kb.outerHTML;cp(out);console.log('[DarkStudy] 已提取强智课表 HTML，请粘贴到 App 导入');return out;}const grid=document.querySelector('#kbgrid_table_0,#ylkbTable,table.timetable');if(grid){const out=grid.outerHTML;cp(out);console.log('[DarkStudy] 已提取教务课表 HTML，请粘贴到 App 导入');return out;}const tables=[...document.querySelectorAll('table')];const gradeTbl=tables.find(tb=>/课程名称|课程名/.test(t(tb))&&/成绩|分数/.test(t(tb)))||tables.sort((a,b)=>b.rows.length-a.rows.length)[0];if(!gradeTbl){console.warn('[DarkStudy] 当前页面未找到课表或成绩表格');return '';}const tsv=[...gradeTbl.rows].map(r=>[...r.cells].map(c=>t(c)).join('\\t')).filter(Boolean).join('\\n');cp(tsv);console.log('[DarkStudy] 已复制表格 TSV（'+gradeTbl.rows.length+' 行），请粘贴到 App 导入');return tsv;})();`;
-
 /* -------------------------------------------------------------------------- */
 /*  通用工具：星期、节次、周次解析                                              */
 /* -------------------------------------------------------------------------- */
@@ -94,14 +88,14 @@ function expandWeekRange(
  * - 强智：`1-16(周)`、`1-8,10-16(单周)`、`1-16(周)[01-02节]`
  * - 青果：`{第1-16周|单周}`、`1-16`
  */
-function parseEduWeeks(raw: unknown, totalWeeks: number): number[] {
-  const maxW = Math.max(1, totalWeeks);
-  const all = Array.from({ length: maxW }, (_, i) => i + 1);
+export function parseEduWeeks(raw: unknown, totalWeeks: number, weekLimit?: number): number[] {
+  const maxW = weekLimit ?? totalWeeks;
+  const all = Array.from({ length: Math.max(1, totalWeeks) }, (_, i) => i + 1);
   if (Array.isArray(raw)) {
     const nums = raw
       .map(Number)
       .filter((n) => Number.isInteger(n) && n >= 1 && n <= maxW);
-    return nums.length ? [...new Set(nums)].sort((a, b) => a - b) : all;
+    return nums.length ? [...new Set(nums)].sort((a, b) => a - b) : weekLimit == null ? all : [];
   }
   const text = String(raw ?? "").trim();
   if (!text) return all;
@@ -110,6 +104,8 @@ function parseEduWeeks(raw: unknown, totalWeeks: number): number[] {
   const cleaned = text
     .replace(/\[[^\]]*节[^\]]*\]/g, "")
     .replace(/[（(][^（）()]*节[^（）()]*[）)]/g, "")
+    .replace(/(?:第\s*)?\d{1,2}(?:\s*[-~—–至到,，、]\s*\d{1,2})?\s*节/g, "")
+    .replace(/\d{3,}/g, "")
     .replace(/[{}]/g, "");
 
   const collected = new Set<number>();
@@ -143,7 +139,7 @@ function parseEduWeeks(raw: unknown, totalWeeks: number): number[] {
     }
   }
 
-  return collected.size ? [...collected].sort((a, b) => a - b) : all;
+  return collected.size ? [...collected].sort((a, b) => a - b) : weekLimit == null ? all : [];
 }
 
 function parsePeriodBounds(raw: unknown): [number, number] | null {
@@ -473,6 +469,14 @@ function stripHtmlKeepBreaks(html: string): string {
   );
 }
 
+function parseCoursePeriodBounds(text: string): [number, number] | null {
+  // A span followed by 周 describes weeks. Only spans marked 节 can override the grid period.
+  const periods = text.match(/(?:第\s*)?\d{1,2}(?:\s*[-~—–至到,，、]\s*\d{1,2})?\s*节/);
+  return periods ? parsePeriodBounds(periods[0]) : null;
+}
+
+const EDU_FIELD_TITLE = /^(?:老师|教师|任课教师|主讲|教室|地点|上课地点|场地|周次|节次|时间|上课时间|节[/／]周)/;
+
 function parseQiangzhiOrHtmlCell(
   cellHtml: string,
   weekday: number,
@@ -480,38 +484,57 @@ function parseQiangzhiOrHtmlCell(
   defaultEnd: number,
   totalWeeks: number,
   colorOffset: number,
+  weekLimit?: number,
 ): Course[] {
   // 强智系统常在同一个 td 内同时放 kbcontent1（简版）和 kbcontent（完整版），优先只取 kbcontent
   const fullDivs = [
     ...cellHtml.matchAll(
-      /<div\b[^>]*class="[^"]*\bkbcontent\b(?!1)[^"]*"[^>]*>([\s\S]*?)<\/div>/gi,
+      /<div\b[^>]*class=["'][^"']*\bkbcontent\b[^"']*["'][^>]*>([\s\S]*?)<\/div>/gi,
     ),
   ].map((m) => m[1]);
 
   const targetHtml = fullDivs.length ? fullDivs.join("\n-----\n") : cellHtml;
+  // New Zhengfang puts each assignment in a timetable_con block, including nested markup.
   const blocks = targetHtml
-    .split(/(?:-{5,}|<hr\b[^>]*>|<br\s*\/?>\s*<br\s*\/?>)/i)
+    .split(/(?:-{5,}|<hr\b[^>]*>|<br\s*\/?>\s*<br\s*\/?>|(?=<div\b[^>]*class=["'][^"']*\btimetable_con\b))/i)
     .map((b) => b.trim())
     .filter(Boolean);
 
   const out: Course[] = [];
-  for (const block of blocks) {
-    // 提取强智 `<font title="老师/周次/教室">` 结构化字段
+  for (const courseBlock of blocks) {
+    // Zhengfang can put a tooltip on an icon span and the field value in the next span.
+    const block = courseBlock.replace(
+      /(<span\b[^>]*\s(?:data-original-title|title)\s*=\s*["']([^"']+)["'][^>]*>)((?:(?!<\/span>)[\s\S])*)<\/span>\s*<span\b([^>]*)>([\s\S]*?)<\/span>/gi,
+      (match, tag: string, title: string, label: string, valueAttrs: string, value: string) => {
+        const key = title.replace(/\s/g, "");
+        const labelText = stripHtmlKeepBreaks(label).replace(/[\s:：]/g, "");
+        if (!EDU_FIELD_TITLE.test(key) || (labelText && labelText !== key) || /\s(?:data-original-title|title)\s*=/.test(valueAttrs)) {
+          return match;
+        }
+        return `${tag}${value}</span>`;
+      },
+    );
+    // Strongly labelled fields can be font, span or div elements across versions.
     const fontFields: { title: string; value: string }[] = [];
-    const fontRe = /<font\b[^>]*title=["']([^"']+)["'][^>]*>([\s\S]*?)<\/font>/gi;
+    const fontRe = /<(font|span|p|div)\b[^>]*\s(?:data-original-title|title)\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/\1>/gi;
     let fm: RegExpExecArray | null;
     while ((fm = fontRe.exec(block)) !== null) {
-      const val = stripHtmlKeepBreaks(fm[2]).replace(/\s+/g, " ").trim();
-      if (val) fontFields.push({ title: fm[1], value: val });
+      const val = stripHtmlKeepBreaks(fm[3]).replace(/\s+/g, " ").trim();
+      const title = fm[2].replace(/\s/g, "");
+      if (val && EDU_FIELD_TITLE.test(title)) {
+        fontFields.push({ title, value: val });
+      }
     }
 
     if (fontFields.length > 0) {
-      const withoutFonts = block.replace(fontRe, "\n");
+      const withoutFonts = block.replace(fontRe, (match, _tag, title: string) =>
+        fontFields.some((field) => field.title === title.replace(/\s/g, "")) ? "\n" : match,
+      );
       const headLines = stripHtmlKeepBreaks(withoutFonts)
         .split(/\r?\n/)
         .map((l) => l.trim())
         .filter((l) => l.length >= 2 && !/^[-—_=*]+$/.test(l));
-      const name = headLines[0] ?? "";
+      const name = headLines[0]?.replace(/^(?:课程名称|课程)\s*[:：]\s*/, "") ?? "";
       if (!name) continue;
 
       let teacher = "";
@@ -524,9 +547,11 @@ function parseQiangzhiOrHtmlCell(
           teacher = f.value;
         } else if (/教室|地点|场地/.test(f.title)) {
           classroom = f.value;
-        } else if (/周次|节次|时间/.test(f.title)) {
-          weeksRaw = weeksRaw ? `${weeksRaw},${f.value}` : f.value;
-          explicitPeriod = explicitPeriod ?? parsePeriodBounds(f.value);
+        } else {
+          if (/周次|时间|节[/／]周/.test(f.title) && !/^第?\s*\d+(?:[-,]\d+)?节$/.test(f.value)) {
+            weeksRaw = weeksRaw ? `${weeksRaw},${f.value}` : f.value;
+          }
+          explicitPeriod = explicitPeriod ?? (/^节次/.test(f.title) ? parsePeriodBounds(f.value) : parseCoursePeriodBounds(f.value));
         }
       }
 
@@ -542,7 +567,7 @@ function parseQiangzhiOrHtmlCell(
         weekday,
         startPeriod,
         endPeriod,
-        weeks: parseEduWeeks(weeksRaw, totalWeeks),
+        weeks: parseEduWeeks(weeksRaw, totalWeeks, weekLimit),
         color: COLOR_VALUES[(colorOffset + out.length) % COLOR_VALUES.length],
         note: "",
       });
@@ -573,10 +598,15 @@ function parseQiangzhiOrHtmlCell(
         classroom = roomLabel[1].trim();
         continue;
       }
-      const weekLabel = line.match(/^(?:周次|时间|周次\(节次\))\s*[:：]\s*(.+)$/);
+      const periodLabel = line.match(/^节次\s*[:：]\s*(.+)$/);
+      if (periodLabel) {
+        explicitPeriod = explicitPeriod ?? parsePeriodBounds(periodLabel[1]);
+        continue;
+      }
+      const weekLabel = line.match(/^(?:周次(?:[（(]节次[）)])?|时间|上课时间|开课周次)\s*[:：]\s*(.+)$/);
       if (weekLabel) {
         weeksRaw = weeksRaw ? `${weeksRaw},${weekLabel[1]}` : weekLabel[1];
-        explicitPeriod = explicitPeriod ?? parsePeriodBounds(weekLabel[1]);
+        explicitPeriod = explicitPeriod ?? parseCoursePeriodBounds(weekLabel[1]);
         continue;
       }
       if (!name) {
@@ -585,7 +615,7 @@ function parseQiangzhiOrHtmlCell(
       }
       if (/\d{1,2}\s*[-~—–]\s*\d{1,2}\s*(?:[(（]?(?:单|双)?周[)）]?)|第?\d{1,2}周/.test(line)) {
         weeksRaw = weeksRaw ? `${weeksRaw},${line}` : line;
-        explicitPeriod = explicitPeriod ?? parsePeriodBounds(line);
+        explicitPeriod = explicitPeriod ?? parseCoursePeriodBounds(line);
         continue;
       }
       if (
@@ -616,25 +646,23 @@ function parseQiangzhiOrHtmlCell(
       weekday,
       startPeriod,
       endPeriod,
-      weeks: parseEduWeeks(weeksRaw, totalWeeks),
+      weeks: parseEduWeeks(weeksRaw, totalWeeks, weekLimit),
       color: COLOR_VALUES[(colorOffset + out.length) % COLOR_VALUES.length],
       note: "",
     });
   }
-  return out;
+  return out.filter((course) => course.weeks.length > 0);
 }
 
-function parseEduHtmlTable(rawText: string, totalWeeks: number): Course[] {
+export function parseEduHtmlTable(rawText: string, totalWeeks: number, weekLimit?: number): Course[] {
   if (!/<table\b/i.test(rawText)) return [];
-  const hasEduSignal =
-    /id=["']kbtable["']|class=["'][^"']*kbcontent|kbgrid_table|星期[一二三四五]|周[一二三四五]/i.test(
-      rawText,
-    );
-  if (!hasEduSignal) return [];
-
   const sanitized = rawText
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, "");
+  const hasEduSignal =
+    /id=["']kbtable["']|class=["'][^"']*kbcontent|kbgrid_table|(?:星期|周)[一二三四五1-5]|\bMonday\b/i.test(sanitized) ||
+    /(?:星期|周|礼拜)[一二三四五六日天1-7]/.test(stripHtmlKeepBreaks(sanitized).replace(/\s/g, ""));
+  if (!hasEduSignal) return [];
 
   // 逐个 table 尝试，优先挑含 kbtable / kbcontent 的表
   const tableMatches = [...sanitized.matchAll(/<table\b([^>]*)>([\s\S]*?)<\/table>/gi)];
@@ -674,8 +702,8 @@ function parseEduHtmlTable(rawText: string, totalWeeks: number): Course[] {
         const inner = cm[3] ?? "";
         const rsMatch = attrs.match(/\browspan\s*=\s*["']?(\d+)/i);
         const csMatch = attrs.match(/\bcolspan\s*=\s*["']?(\d+)/i);
-        const rowspan = Math.max(1, Number(rsMatch?.[1] ?? 1));
-        const colspan = Math.max(1, Number(csMatch?.[1] ?? 1));
+        const rowspan = Math.min(trMatches.length - r, Math.max(1, Number(rsMatch?.[1] ?? 1)));
+        const colspan = Math.min(32, Math.max(1, Number(csMatch?.[1] ?? 1)));
         const text = stripHtmlKeepBreaks(inner).replace(/\s+/g, " ").trim();
 
         for (let dr = 0; dr < rowspan; dr++) {
@@ -697,7 +725,7 @@ function parseEduHtmlTable(rawText: string, totalWeeks: number): Course[] {
     // 查找星期表头行（至少含 3 个不同的星期列）
     let headerRow = -1;
     let weekdayCols = new Map<number, number>();
-    for (let r = 0; r < Math.min(grid.length, 4); r++) {
+    for (let r = 0; r < Math.min(grid.length, 6); r++) {
       const map = new Map<number, number>();
       const row = grid[r] ?? [];
       for (let c = 0; c < row.length; c++) {
@@ -715,6 +743,9 @@ function parseEduHtmlTable(rawText: string, totalWeeks: number): Course[] {
     if (headerRow < 0) continue;
 
     const firstWeekdayCol = Math.min(...weekdayCols.keys());
+    const periodColumn = grid[headerRow].slice(0, firstWeekdayCol).findIndex(
+      (cell) => /^(?:节次|节数|课节)$/.test(cell?.text.replace(/\s/g, "") ?? ""),
+    );
     const courses: Course[] = [];
     let fallbackPeriod = 1;
 
@@ -725,7 +756,7 @@ function parseEduHtmlTable(rawText: string, totalWeeks: number): Course[] {
         if (row[c]?.text) labelText += ` ${row[c]!.text}`;
       }
       labelText = labelText.trim();
-      const parsedLabel = parsePeriodBounds(labelText);
+      const parsedLabel = parsePeriodBounds(row[periodColumn]?.text) ?? parsePeriodBounds(labelText);
       const rowStart = parsedLabel ? parsedLabel[0] : fallbackPeriod;
       const rowEnd = parsedLabel ? parsedLabel[1] : fallbackPeriod;
       fallbackPeriod = rowEnd + 1;
@@ -746,6 +777,7 @@ function parseEduHtmlTable(rawText: string, totalWeeks: number): Course[] {
           cellEnd,
           totalWeeks,
           courses.length,
+          weekLimit,
         );
         courses.push(...parsed);
       }

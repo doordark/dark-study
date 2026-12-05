@@ -20,7 +20,6 @@ import {
   LazyCourseEditorPanel,
   LazyCourseStudyModal,
   LazyCourseTaskSheet,
-  LazyNightSky,
 } from "@/components/schedule/lazyScheduleModals";
 import {
   ScheduleDayView,
@@ -37,12 +36,12 @@ import { GravityBadge } from "@/components/ZeroG";
 import { WEEKDAY_LABELS } from "@/constants/palette";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
 import { useHideMainTabChrome } from "@/hooks/useMainTabChrome";
+import { setNightSkyOverlay } from "@/hooks/useNightSkyHost";
+import { recordManualCourseChange } from "@/services/assistantSchedule";
 import { playSfx, playStarScaleNote } from "@/services/soundEffects";
-import { useDataSession } from "@/store/useDataSession";
-import { useScheduleTools } from "@/store/useScheduleTools";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
-import { useStudyProgress } from "@/store/useStudyProgress";
+import { handoffOverlayToRoute } from "@/theme/navigationMotion";
 import type { Course } from "@/types";
 import { selectHaptic, thumpHaptic } from "@/utils/haptics";
 import {
@@ -66,7 +65,7 @@ export interface CourseScheduleScreenProps {
   /** 打开设置（可选，主 Tab 架构下由 PrismNavigationDock 接管） */
   onSettings?: () => void;
   /** 通往doordoor农场的小径（隐藏） */
-  onFarm?: () => void;
+  onFarm?: (handoff?: string) => void;
   /** 外部控制的主题层容器样式 */
   style?: StyleProp<ViewStyle>;
 }
@@ -83,7 +82,6 @@ export function CourseScheduleScreen({
   const updateCourse = useStore((s) => s.updateCourse);
   const removeCourse = useStore((s) => s.removeCourse);
   const removeCourseOnce = useStore((s) => s.removeCourseOnce);
-  const replaceActiveCourses = useStore((s) => s.replaceActiveCourses);
   const { colorScheme } = useColorScheme();
   const isDark = colorScheme !== "light";
 
@@ -139,7 +137,9 @@ export function CourseScheduleScreen({
   useEffect(() => {
     const prev = prevTodayRef.current;
     if (prev.iso !== semesterStatus.todayIso) {
-      if (activeWeek === prev.week && weekday === prev.day) {
+      const followingToday =
+        activeWeek === prev.week && (mode === "week" || weekday === prev.day);
+      if (followingToday) {
         setWeekIndex(semesterStatus.clampedWeek);
         setWeekday(dateInfo.weekday);
       }
@@ -152,6 +152,7 @@ export function CourseScheduleScreen({
   }, [
     activeWeek,
     dateInfo.weekday,
+    mode,
     semesterStatus.clampedWeek,
     semesterStatus.todayIso,
     setWeekday,
@@ -167,14 +168,17 @@ export function CourseScheduleScreen({
   const [editorInitialException, setEditorInitialException] = useState(false);
   const [editorToken, setEditorToken] = useState(0);
   const [quickCourse, setQuickCourse] = useState<Course | null>(null);
+  const [lastQuickCourse, setLastQuickCourse] = useState<Course | null>(null);
+  if (quickCourse && quickCourse !== lastQuickCourse) setLastQuickCourse(quickCourse);
+  const quickCourseSheet = useSheetPresence(Boolean(quickCourse));
+  const activeQuickCourse = quickCourse ?? lastQuickCourse;
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const switcherOpenSheet = useSheetPresence(switcherOpen);
   const [taskSheetOpen, setTaskSheetOpen] = useState(false);
   const taskSheetOpenSheet = useSheetPresence(taskSheetOpen);
   const [taskSheetCourse, setTaskSheetCourse] = useState<Course | null>(null);
   const [taskSheetCreate, setTaskSheetCreate] = useState(false);
   const [taskSheetToken, setTaskSheetToken] = useState(0);
-  const holidayUndo = useScheduleTools((s) => s.holidayUndo);
-  const setHolidayUndo = useScheduleTools((s) => s.setHolidayUndo);
   const [studyModalOpen, setStudyModalOpen] = useState(false);
   const studyModalOpenSheet = useSheetPresence(studyModalOpen);
   const [studyCourse, setStudyCourse] = useState<Course | null>(null);
@@ -182,10 +186,14 @@ export function CourseScheduleScreen({
     "focus" | "attendance"
   >("focus");
   const [nightOpen, setNightOpen] = useState(false);
+  const closeNightSky = useCallback(() => setNightOpen(false), []);
   const [afterHours, setAfterHours] = useState<AfterHoursKind | null>(null);
   useHideMainTabChrome(nightOpen || afterHours !== null);
+  const nightCourseNames = useMemo(
+    () => schedule.courses.map((c) => c.name),
+    [schedule.courses],
+  );
 
-  const dataRevision = useDataSession((s) => s.revision);
 
   // 桌面小组件单课深链（dark-study://?courseId=...&week=...）：每个参数值仅自动定位并弹一次
   const deepLinkParams = useLocalSearchParams<{
@@ -242,41 +250,6 @@ export function CourseScheduleScreen({
     }, 0);
     return () => clearTimeout(timer);
   }, [rawLinkCourseId, rawLinkWeek, schedule.courses, setWeekday, totalWeeks]);
-
-  // 勾掉作业/复习/考试时自动掉落doordoor农场奖励（过滤备份恢复与重复勾选）
-  const prevTasksMapRef = useRef<Map<string, boolean> | null>(null);
-  const prevRevisionRef = useRef(dataRevision);
-  const rewardedTaskIdsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (
-      useDataSession.getState().restoring ||
-      prevRevisionRef.current !== dataRevision
-    ) {
-      prevRevisionRef.current = dataRevision;
-      prevTasksMapRef.current = new Map(
-        courseTasks.map((t) => [t.id, Boolean(t.completedAt)]),
-      );
-      return;
-    }
-    const prevMap = prevTasksMapRef.current;
-    if (prevMap) {
-      for (const task of courseTasks) {
-        const wasDone = prevMap.get(task.id);
-        const isDone = Boolean(task.completedAt);
-        if (
-          wasDone === false &&
-          isDone &&
-          !rewardedTaskIdsRef.current.has(task.id)
-        ) {
-          rewardedTaskIdsRef.current.add(task.id);
-          useStudyProgress.getState().queueTaskReward(task.type, task.title);
-        }
-      }
-    }
-    prevTasksMapRef.current = new Map(
-      courseTasks.map((t) => [t.id, Boolean(t.completedAt)]),
-    );
-  }, [courseTasks, dataRevision]);
 
   const openStudyModal = useCallback(
     (
@@ -408,18 +381,6 @@ export function CourseScheduleScreen({
     [],
   );
 
-  const handleUndoHolidayShift = useCallback(() => {
-    if (!holidayUndo) return;
-    if (holidayUndo.scheduleId !== activeScheduleId) {
-      setHolidayUndo(null);
-      prismAlert("已切换课表", "当前课表已切换，无法直接撤销上次调休。");
-      return;
-    }
-    selectHaptic();
-    replaceActiveCourses(holidayUndo.prevCourses);
-    setHolidayUndo(null);
-  }, [activeScheduleId, holidayUndo, replaceActiveCourses, setHolidayUndo]);
-
   // 真实今天的课程数（不随用户翻看的周/日变化），供夜空感知课业松紧
   const realTodayCourseCount = useMemo(() => {
     if (semesterStatus.phase !== "active") return 0;
@@ -434,6 +395,17 @@ export function CourseScheduleScreen({
     dateInfo.weekday,
     dateInfo.weekIndex,
   ]);
+
+  useEffect(() => {
+    const nextOverlay = nightOpen ? {
+      onClose: closeNightSky,
+      onEnterFarm: onFarm,
+      courseNames: nightCourseNames,
+      todayCourseCount: realTodayCourseCount,
+    } : null;
+    setNightSkyOverlay(nextOverlay);
+    return () => setNightSkyOverlay(null);
+  }, [closeNightSky, nightCourseNames, nightOpen, onFarm, realTodayCourseCount]);
 
   const goToDay = useCallback(
     (day: number, week: number | undefined, dir: number) => {
@@ -471,13 +443,22 @@ export function CourseScheduleScreen({
   }, []);
 
   const handleSave = useCallback(
-    (draft: Omit<Course, "id"> & { id?: string }, targetWeeks?: number[]) => {
+    (draft: Omit<Course, "id"> & { id?: string }, targetWeeks?: number[], additionalWeekdays?: number[]) => {
       try {
+        const scheduleBefore = schedule;
         if (draft.id) {
           const { id, ...patch } = draft;
-          updateCourse(id, patch, targetWeeks);
+          updateCourse(id, patch, targetWeeks, additionalWeekdays);
+          recordManualCourseChange(
+            scheduleBefore,
+            `编辑课程 · ${draft.name}`,
+          );
         } else {
-          addCourse(draft);
+          addCourse(draft, additionalWeekdays);
+          recordManualCourseChange(
+            scheduleBefore,
+            `添加课程 · ${draft.name}`,
+          );
         }
         setEditorOpen(false);
       } catch (error) {
@@ -487,7 +468,7 @@ export function CourseScheduleScreen({
         );
       }
     },
-    [addCourse, updateCourse],
+    [addCourse, schedule, updateCourse],
   );
 
   const semesterBadge =
@@ -520,7 +501,6 @@ export function CourseScheduleScreen({
             secretCharge={secretCharge}
             isDark={isDark}
             studyModalOpen={studyModalOpen}
-            holidayUndo={holidayUndo}
             nowMs={minuteNowMs}
             onOpenSwitcher={() => setSwitcherOpen(true)}
             onAfterHoursPlatform={() => setAfterHours("platform")}
@@ -530,8 +510,6 @@ export function CourseScheduleScreen({
             onChangeMode={setMode}
             onClockTap={handleClockTap}
             onSelectWeek={setWeekIndex}
-            onUndoHolidayShift={handleUndoHolidayShift}
-            onDismissHolidayUndo={() => setHolidayUndo(null)}
             onOpenTaskSheet={() => openTaskSheet()}
             onOpenStudyModal={openStudyModal}
           />
@@ -601,11 +579,16 @@ export function CourseScheduleScreen({
 
       {gravityOff ? <GravityBadge key={gravityToken} /> : null}
 
-      {quickCourse ? (
+      {quickCourseSheet.present && activeQuickCourse ? (
         <ScheduleQuickCourseModal
-          course={quickCourse}
+          visible={Boolean(quickCourse)}
+          course={activeQuickCourse}
           schedule={schedule}
           onClose={() => setQuickCourse(null)}
+          onExited={() => {
+            setLastQuickCourse(null);
+            quickCourseSheet.onExited();
+          }}
           onOpenStudy={openStudyModal}
           onOpenExceptionEdit={(c) => openEdit(c, true)}
           onDuplicateCourse={openCreate}
@@ -614,8 +597,12 @@ export function CourseScheduleScreen({
         />
       ) : null}
 
-      {switcherOpen ? (
-        <ScheduleSwitcherModal onClose={() => setSwitcherOpen(false)} />
+      {switcherOpenSheet.present ? (
+        <ScheduleSwitcherModal
+          visible={switcherOpen}
+          onClose={() => setSwitcherOpen(false)}
+          onExited={switcherOpenSheet.onExited}
+        />
       ) : null}
 
       {editorOpenSheet.present ? (
@@ -651,6 +638,12 @@ export function CourseScheduleScreen({
               if (targetWeeks) removeCourseOnce(id, targetWeeks);
               else if (recordOnly) removeCourseOnce(id);
               else removeCourse(id);
+              recordManualCourseChange(
+                confirmedSchedule,
+                targetWeeks || recordOnly
+                  ? `删除单次课程 · ${editing.name}`
+                  : `删除课程 · ${editing.name}`,
+              );
               setEditorOpen(false);
             }}
           />
@@ -687,7 +680,15 @@ export function CourseScheduleScreen({
             schedule={schedule}
             isDark={isDark}
             initialTab={studyInitialTab}
-            onVisitFarm={onFarm}
+            onVisitFarm={
+              onFarm
+                ? () =>
+                    handoffOverlayToRoute(
+                      () => setStudyModalOpen(false),
+                      () => onFarm(),
+                    )
+                : undefined
+            }
             onClose={() => setStudyModalOpen(false)}
           />
         </Suspense>
@@ -698,17 +699,6 @@ export function CourseScheduleScreen({
           <LazyAfterHours
             kind={afterHours}
             onClose={() => setAfterHours(null)}
-          />
-        </Suspense>
-      ) : null}
-
-      {nightOpen ? (
-        <Suspense fallback={null}>
-          <LazyNightSky
-            onClose={() => setNightOpen(false)}
-            onEnterFarm={() => onFarm?.()}
-            courseNames={schedule.courses.map((c) => c.name)}
-            todayCourseCount={realTodayCourseCount}
           />
         </Suspense>
       ) : null}

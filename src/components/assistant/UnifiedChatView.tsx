@@ -57,6 +57,7 @@ export interface UnifiedChatViewProps {
   listRef?: React.RefObject<FlatList<ChatMessage> | null>;
   /** compact 模式参数 */
   compactMaxHeight?: number;
+  compactHideMessages?: boolean;
   compactListContentStyle?: StyleProp<ViewStyle>;
   compactFrameStyle?: StyleProp<ViewStyle>;
   compactEmptyText?: string;
@@ -94,6 +95,7 @@ export function UnifiedChatView({
   backdropDeco,
   listRef: externalListRef,
   compactMaxHeight = 140,
+  compactHideMessages = false,
   compactListContentStyle,
   compactFrameStyle,
   compactEmptyText,
@@ -111,95 +113,97 @@ export function UnifiedChatView({
 
     return (
       <>
-        <View
-          style={[
-            styles.compactFrame,
-            {
-              backgroundColor: isDark
-                ? "rgba(6,14,28,0.66)"
-                : "rgba(214,234,248,0.72)",
-              borderColor: isDark
-                ? "rgba(125,211,252,0.20)"
-                : "rgba(125,211,252,0.52)",
-            },
-            compactFrameStyle,
-          ]}
-        >
-          <ChatMessageList
-            messages={messages}
-            renderMessage={
-              compactRenderMessage ??
-              ((item) => (
-                <WhaleChatBubble
-                  message={item}
-                  isDark={isDark}
-                  selectMode={false}
-                  checked={false}
-                  onSelect={() => {}}
-                  onPreview={onPreview ?? (() => {})}
-                  onApply={onApplyActions ?? (() => {})}
-                />
-              ))
-            }
-            maxHeight={compactMaxHeight}
-            itemGap={9}
-            contentContainerStyle={compactListContentStyle}
-            emptyComponent={
-              emptyComponent ?? (
-                <View style={styles.compactEmptyBox}>
-                  <Text
-                    style={[
-                      styles.compactEmptyText,
-                      {
-                        color: isDark ? "rgba(186,230,253,0.68)" : "#64748B",
-                      },
-                    ]}
-                  >
-                    {compactEmptyText ?? `点下方互动或发句话逗逗${personaName}吧～`}
-                  </Text>
-                </View>
-              )
-            }
-            header={
-              busy ? (
-                <View style={styles.compactBusyWrap}>
-                  <View
-                    style={[
-                      styles.compactBusyPill,
-                      {
-                        backgroundColor: isDark
-                          ? "rgba(28,50,82,0.92)"
-                          : "#FFFFFF",
-                        borderColor: isDark
-                          ? "rgba(125,211,252,0.30)"
-                          : "rgba(56,189,248,0.42)",
-                      },
-                    ]}
-                  >
+        {!compactHideMessages ? (
+          <View
+            style={[
+              styles.compactFrame,
+              {
+                backgroundColor: isDark
+                  ? "rgba(6,14,28,0.66)"
+                  : "rgba(214,234,248,0.72)",
+                borderColor: isDark
+                  ? "rgba(125,211,252,0.20)"
+                  : "rgba(125,211,252,0.52)",
+              },
+              compactFrameStyle,
+            ]}
+          >
+            <ChatMessageList
+              messages={messages}
+              renderMessage={
+                compactRenderMessage ??
+                ((item) => (
+                  <WhaleChatBubble
+                    message={item}
+                    isDark={isDark}
+                    selectMode={false}
+                    checked={false}
+                    onSelect={() => {}}
+                    onPreview={onPreview ?? (() => {})}
+                    onApply={onApplyActions ?? (() => {})}
+                  />
+                ))
+              }
+              maxHeight={compactMaxHeight}
+              itemGap={9}
+              contentContainerStyle={compactListContentStyle}
+              emptyComponent={
+                emptyComponent ?? (
+                  <View style={styles.compactEmptyBox}>
                     <Text
                       style={[
-                        styles.compactBusyText,
-                        { color: isDark ? "#BAE6FD" : "#0369A1" },
+                        styles.compactEmptyText,
+                        {
+                          color: isDark ? "rgba(186,230,253,0.68)" : "#64748B",
+                        },
                       ]}
                     >
-                      {personaName}正在想回复…
+                      {compactEmptyText ?? `点下方互动或发句话逗逗${personaName}吧～`}
                     </Text>
                   </View>
-                </View>
-              ) : null
-            }
-          />
-          <LinearGradient
-            pointerEvents="none"
-            colors={[edgeColor, edgeTransparent]}
-            style={styles.compactEdgeTop}
-          />
-          <LinearGradient
-            pointerEvents="none"
-            colors={[edgeTransparent, edgeColor]}
-            style={styles.compactEdgeBottom}
-          />
-        </View>
+                )
+              }
+              header={
+                busy ? (
+                  <View style={styles.compactBusyWrap}>
+                    <View
+                      style={[
+                        styles.compactBusyPill,
+                        {
+                          backgroundColor: isDark
+                            ? "rgba(28,50,82,0.92)"
+                            : "#FFFFFF",
+                          borderColor: isDark
+                            ? "rgba(125,211,252,0.30)"
+                            : "rgba(56,189,248,0.42)",
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.compactBusyText,
+                          { color: isDark ? "#BAE6FD" : "#0369A1" },
+                        ]}
+                      >
+                        {personaName}正在想回复…
+                      </Text>
+                    </View>
+                  </View>
+                ) : null
+              }
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={[edgeColor, edgeTransparent]}
+              style={styles.compactEdgeTop}
+            />
+            <LinearGradient
+              pointerEvents="none"
+              colors={[edgeTransparent, edgeColor]}
+              style={styles.compactEdgeBottom}
+            />
+          </View>
+        ) : null}
 
         {quickStrip}
 

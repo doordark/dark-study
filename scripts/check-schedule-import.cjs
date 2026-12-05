@@ -1,9 +1,9 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const ts = require("typescript");
 
 let response;
+const imageResponses = new Map();
+const offlinePages = [];
+const asImage = uri => ({ type: "image_url", image_url: { url: uri } });
 const mocks = {
   "react-native": { Platform: { OS: "android" } },
   "@react-native-async-storage/async-storage": {
@@ -16,8 +16,24 @@ const mocks = {
     setItemAsync: async () => {},
     deleteItemAsync: async () => {},
   },
-  "@/services/deepseek": { chatJson: async () => response },
-  "@/services/offlineImport": {},
+  "@/services/deepseek": {
+    imagePart: asImage,
+    chatJson: async messages => {
+      const image = messages.flatMap(message => message.content).find(part => part?.type === "image_url");
+      if (!image) return response;
+      const result = imageResponses.get(image.image_url.url);
+      if (result instanceof Error) throw result;
+      return result;
+    },
+  },
+  "@/services/offlineImport": {
+    recognizeScheduleOffline: async (uri, context) => {
+      offlinePages.push(uri);
+      return { ...context, courses: [{ id: "offline", name: "离线课", weekday: 2, startPeriod: 1, endPeriod: 2, weeks: [1] }] };
+    },
+    recognizePeriodsOffline: async () => [{ index: 1, label: "第1节", startTime: "08:00", endTime: "08:45" }],
+    recognizeGradesOffline: async () => [{ name: "数学", score: "90", semester: "fall" }],
+  },
   "@/services/whaleAgent": { runWhaleAgent: async () => null },
   "@/services/whaleContext": { formatTimeContext: () => "" },
   "@/services/whaleReflection": { maybeScheduleWhaleReflection: () => {} },
@@ -30,21 +46,7 @@ const mocks = {
   "@/utils/whaleThemeControl": { describeCurrentAppearanceSettings: () => "", sanitizeWhaleThemePatch: p => p },
   "@/store/useWhalePersona": {},
 };
-const cache = new Map();
-function load(relative) {
-  const filename = path.resolve(__dirname, "..", relative);
-  if (cache.has(filename)) return cache.get(filename).exports;
-  const mod = { exports: {} };
-  cache.set(filename, mod);
-  const compiled = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  new Function("require", "module", "exports", compiled)(name => {
-    if (Object.hasOwn(mocks, name)) return mocks[name];
-    return name.startsWith("@/") ? load(`src/${name.slice(2)}.ts`) : require(name);
-  }, mod, mod.exports);
-  return mod.exports;
-}
+const load = require("./load-project-ts.cjs")(mocks);
 
 async function run() {
   const ai = load("src/services/ai.ts");
@@ -77,6 +79,28 @@ async function run() {
   assert.deepEqual(await ai.recognizePeriods({ text: "作息表" }, "mock"), [
     { index: 1, label: "第1节", startTime: "08:00", endTime: "08:45" },
   ]);
+
+  const images = ["cloud-page", "offline-page", "wrong-page"].map(imageBase64 => ({
+    imageBase64, uri: imageBase64, mimeType: "image/jpeg",
+  }));
+  imageResponses.set("cloud-page", { courses: [{ ...course, name: "在线课", weeks: [2] }] });
+  imageResponses.set("offline-page", new Error("synthetic transport failure"));
+  imageResponses.set("wrong-page", { error: "NOT_TARGET" });
+  const completed = new Map();
+  const failures = [];
+  const batch = await ai.recognizeSchedulesBatch(images, "mock", ctx, {
+    useAI: true,
+    onPageRows: (index, rows) => completed.set(index, rows[0].name),
+    onPageFailure: index => failures.push(index),
+  });
+  assert.deepEqual(batch.schedule.courses.map(row => row.name), ["在线课", "离线课"]);
+  assert.equal(batch.usedOfflineFallback, true);
+  assert.equal(batch.skipped, 1);
+  assert.deepEqual(offlinePages, ["offline-page"]);
+  assert.deepEqual([...completed.keys()].sort(), [0, 1]);
+  assert.deepEqual(failures, [2]);
+  assert.equal((await ai.recognizePeriodsBatch(images.slice(0, 1), "", { useAI: false })).periods.length, 1);
+  assert.equal((await ai.recognizeGradesBatch(images.slice(0, 1), "", "fall", { useAI: false })).grades[0].score, "90");
 
   // Compare the optimized conflict detector to a simple reference on varied inputs.
   const time = load("src/utils/time.ts");

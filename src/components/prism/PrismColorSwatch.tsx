@@ -10,7 +10,6 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 
-import { getColorTone } from "@/theme/hct";
 import { AppCorner } from "@/theme/prismTokens";
 import { selectHaptic } from "@/utils/haptics";
 
@@ -70,8 +69,6 @@ export function PrismColorSwatch({
     transform: [{ scale: pressScale.get() }],
   }));
 
-  const checkColor = getColorTone(hex) < 76 ? "#FFFFFF" : "#111827";
-
   return (
     <Animated.View style={[styles.swatchBtn, wide && styles.wide, pressStyle]}>
       <Pressable
@@ -100,7 +97,7 @@ export function PrismColorSwatch({
         <View style={[styles.swatchInnerDot, wide && styles.wideDot, { backgroundColor: hex }]}>
           {!hideCheck ? (
             <Animated.View style={checkStyle}>
-              <Ionicons name="checkmark" size={18} color={checkColor} />
+              <Ionicons name="checkmark" size={18} color="#FFFFFF" style={styles.checkIcon} />
             </Animated.View>
           ) : null}
         </View>
@@ -166,5 +163,10 @@ const styles = StyleSheet.create({
     borderRadius: AppCorner.full,
     alignItems: "center",
     justifyContent: "center",
+  },
+  checkIcon: {
+    textShadowColor: "rgba(0, 0, 0, 0.22)",
+    textShadowOffset: { width: 0, height: 0.5 },
+    textShadowRadius: 2,
   },
 });

@@ -1,8 +1,11 @@
 import React from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { AppCorner, DEFAULT_PRIMARY_COLOR } from "@/theme/prismTokens";
+
 export interface AppErrorBoundaryProps {
   isDark: boolean;
+  primaryColor?: string;
   onGoHome?: () => void;
   children: React.ReactNode;
 }
@@ -62,7 +65,7 @@ export class AppErrorBoundary extends React.Component<
       return this.props.children;
     }
 
-    const { isDark } = this.props;
+    const { isDark, primaryColor = DEFAULT_PRIMARY_COLOR } = this.props;
     const bg = isDark ? "#0D1524" : "#F8FAFC";
     const cardBg = isDark ? "#162033" : "#FFFFFF";
     const border = isDark ? "#25334D" : "#E2E8F0";
@@ -105,7 +108,7 @@ export class AppErrorBoundary extends React.Component<
               onPress={this.handleReset}
               style={({ pressed }) => [
                 styles.button,
-                styles.primaryButton,
+                { backgroundColor: primaryColor },
                 pressed && styles.pressed,
               ]}
             >
@@ -141,7 +144,8 @@ const styles = StyleSheet.create({
   card: {
     width: "100%",
     maxWidth: 420,
-    borderRadius: 20,
+    borderRadius: AppCorner.listGroup,
+    borderCurve: "continuous",
     borderWidth: 1,
     padding: 22,
     gap: 14,
@@ -174,10 +178,8 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     paddingVertical: 12,
     paddingHorizontal: 14,
-    borderRadius: 12,
-  },
-  primaryButton: {
-    backgroundColor: "#0EA5E9",
+    borderRadius: AppCorner.full,
+    borderCurve: "continuous",
   },
   primaryButtonText: {
     color: "#FFFFFF",

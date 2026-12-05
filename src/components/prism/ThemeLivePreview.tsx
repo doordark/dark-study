@@ -1,20 +1,25 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useEffect, useState, type ReactNode } from "react";
 import { Image, Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
-  cancelAnimation,
-  Easing,
   withTiming,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
+  type SharedValue,
 } from "react-native-reanimated";
 
 import { PrismCard } from "@/components/prism/PrismCard";
 import { resolvePrismCardFallbackStyle, resolvePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import { resolveBackgroundLayers } from "@/constants/backgrounds";
-import { getTabEnterStyle, tabEnterTiming } from "@/hooks/useTabEnterMotion";
+import { getTabLayerStyle, useTabTransition, type TabTransition } from "@/hooks/useTabEnterMotion";
+import {
+  CollapseViewport,
+  SHEET_CLOSE_DURATION,
+  SHEET_EASING,
+  SHEET_OPEN_DURATION,
+} from "@/components/Collapse";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings } from "@/store/useSettings";
 import { rgba } from "@/theme/hct";
@@ -33,6 +38,16 @@ const MINI_TABS = [
 const PHONE_WIDTH = 178;
 const PHONE_HEIGHT = Math.round((PHONE_WIDTH * 17) / 9);
 
+function MiniTabLayer({ index, frame, progress, children }: {
+  index: number;
+  frame: SharedValue<TabTransition>;
+  progress: SharedValue<number>;
+  children: ReactNode;
+}) {
+  const motion = useAnimatedStyle(() => getTabLayerStyle(index, frame.get(), progress.get(), PHONE_WIDTH));
+  return <Animated.View style={[StyleSheet.absoluteFill, styles.miniBody, motion]}>{children}</Animated.View>;
+}
+
 /**
  * 复刻 FlClash `ThemeLivePreview`：
  * 顶置迷你手机交互预览，实时反映明暗模式、主色、4 套 HCT 风格、
@@ -46,6 +61,7 @@ export function ThemeLivePreview() {
     floatingNavBar,
     tabAnimation,
     liquidGlassMode,
+    minimalMode,
   } = usePrismTheme();
   const backgroundTint = useSettings((s) => s.backgroundTint);
   const backgroundEffect = useSettings((s) => s.backgroundEffect);
@@ -56,21 +72,26 @@ export function ThemeLivePreview() {
   const [selected, setSelected] = useState(0);
   const [editOpen, setEditOpen] = useState(false);
   const editProgress = useSharedValue(0);
+  const editHeight = useSharedValue(0);
   useEffect(() => {
     const target = editOpen ? 1 : 0;
     editProgress.set(reducedMotion ? target : withTiming(target, {
-      duration: editOpen ? 220 : 170,
-      easing: Easing.out(Easing.cubic),
+      duration: editOpen ? SHEET_OPEN_DURATION : SHEET_CLOSE_DURATION,
+      easing: SHEET_EASING,
     }));
   }, [editOpen, editProgress, reducedMotion]);
-  const editMotion = useAnimatedStyle(() => ({
+  const editScrimStyle = useAnimatedStyle(() => ({
     opacity: editProgress.get(),
-    transform: [{ translateY: (1 - editProgress.get()) * 28 }],
   }));
-  const prevTabAnimRef = useRef(tabAnimation);
+  const [previewMode, setPreviewMode] = useState(tabAnimation);
+  if (previewMode !== tabAnimation) {
+    setPreviewMode(tabAnimation);
+    setEditOpen(false);
+    setSelected(selected === 0 ? 1 : 0);
+  }
 
   const pageColor = resolveSurfaceColor(colorScheme, "page");
-  const hasGlass = liquidGlassMode !== "none" && !reduceTransparency;
+  const hasGlass = (liquidGlassMode !== "none" || minimalMode) && !reduceTransparency;
   const { wallpaper, preset, gradientColors, showAurora, wallpaperDimColor } =
     resolveBackgroundLayers({
       mode: backgroundMode, tint: backgroundTint, effect: backgroundEffect,
@@ -83,42 +104,17 @@ export function ThemeLivePreview() {
     colorScheme,
     liquidGlassMode,
   );
-  const cardColor = hasGlass
-    ? (cardFallback.backgroundColor as string)
-    : resolveSurfaceColor(colorScheme, "card");
-  const blockColor = resolvePrismNestedFill(colorScheme, "block", liquidGlassMode);
-  const insetColor = resolvePrismNestedFill(colorScheme, "inset", liquidGlassMode);
+  const solidCardColor = resolveSurfaceColor(colorScheme, "card");
+  const cardColor = minimalMode
+    ? "transparent"
+    : hasGlass
+      ? (cardFallback.backgroundColor as string)
+      : solidCardColor;
+  const nestedMode = minimalMode && liquidGlassMode === "none" ? "standard" : liquidGlassMode;
+  const blockColor = resolvePrismNestedFill(colorScheme, "block", nestedMode);
+  const insetColor = resolvePrismNestedFill(colorScheme, "inset", nestedMode);
 
-  const contentProgress = useSharedValue(1);
-  const contentDirection = useSharedValue(1);
-
-  const playTabTransition = useCallback(
-    (direction: number) => {
-      cancelAnimation(contentProgress);
-      if (reducedMotion) {
-        contentProgress.set(1);
-        return;
-      }
-      contentDirection.set(direction);
-      contentProgress.set(0);
-      contentProgress.set(tabEnterTiming(tabAnimation));
-    },
-    [reducedMotion, tabAnimation, contentProgress, contentDirection],
-  );
-
-  // 当用户在下方切换「页面切换动画」选项时，立即播放一次预览动效
-  useEffect(() => {
-    if (prevTabAnimRef.current === tabAnimation) return;
-    prevTabAnimRef.current = tabAnimation;
-    playTabTransition(1);
-  }, [tabAnimation, playTabTransition]);
-
-  useEffect(
-    () => () => {
-      cancelAnimation(contentProgress);
-    },
-    [contentProgress],
-  );
+  const { frame, progress, from, to } = useTabTransition(selected, tabAnimation);
 
   const handleSelectTab = (index: number) => {
     if (index === 2) {
@@ -129,33 +125,51 @@ export function ThemeLivePreview() {
     setEditOpen(false);
     if (index === selected) return;
     tapHaptic();
-    const dir = index > selected ? 1 : -1;
     setSelected(index);
-    playTabTransition(dir);
   };
 
-  const contentAnimStyle = useAnimatedStyle(() =>
-    getTabEnterStyle(contentProgress.get(), tabAnimation, contentDirection.get()),
-  );
-
-  const activeTab = MINI_TABS[selected];
-  const barFill = hasGlass
-    ? isDark
-      ? rgba(colorScheme.darkGlassTint, liquidGlassMode === "ultra" ? 0.61 : 0.74)
-      : rgba(colorScheme.surfaceBright, 0.76)
-    : isDark
-      ? blockColor
-      : cardColor;
-  const barBorderColor = hasGlass
-    ? isDark
-      ? "rgba(255,255,255,0.16)"
-      : "rgba(255,255,255,0.78)"
-    : rgba(colorScheme.onSurface, 0.08);
+  const sheetFill = isDark
+    ? rgba(colorScheme.darkGlassTint, liquidGlassMode === "ultra" ? 0.61 : 0.74)
+    : rgba(colorScheme.surfaceBright, 0.86);
+  const sheetBorderColor = isDark
+    ? "rgba(255,255,255,0.16)"
+    : "rgba(255,255,255,0.78)";
+  const barFill = minimalMode
+    ? "transparent"
+    : hasGlass
+      ? isDark
+        ? rgba(colorScheme.darkGlassTint, liquidGlassMode === "ultra" ? 0.61 : 0.74)
+        : rgba(colorScheme.surfaceBright, 0.76)
+      : isDark
+        ? blockColor
+        : cardColor;
+  const barBorderColor = minimalMode
+    ? rgba(colorScheme.onSurface, isDark ? 0.12 : 0.07)
+    : hasGlass
+      ? sheetBorderColor
+      : rgba(colorScheme.onSurface, 0.08);
+  const pillFill = minimalMode ? "transparent" : barFill;
+  const surfaceRim = minimalMode ? "transparent" : barBorderColor;
   const lensFill = hasGlass
     ? isDark
       ? rgba(colorScheme.primary, 0.24)
       : rgba(colorScheme.primary, 0.14)
     : rgba(colorScheme.primary, isDark ? 0.2 : 0.12);
+  const miniPage = (index: number) => (
+    <MiniPage
+      page={MINI_TABS[index].key}
+      title={MINI_TABS[index].label}
+      card={cardColor}
+      pill={pillFill}
+      block={blockColor}
+      inset={insetColor}
+      accent={colorScheme.primary}
+      selectedFill={lensFill}
+      ink={colorScheme.onSurface}
+      muted={colorScheme.onSurfaceVariant}
+      rim={surfaceRim}
+    />
+  );
 
   return (
     <PrismCard
@@ -231,43 +245,41 @@ export function ThemeLivePreview() {
           />
         </View>
 
-        <Animated.View style={[styles.miniBody, contentAnimStyle]}>
-          <MiniPage
-            page={activeTab.key}
-            title={activeTab.label}
-            card={cardColor}
-            pill={barFill}
-            block={blockColor}
-            inset={insetColor}
-            accent={colorScheme.primary}
-            selectedFill={lensFill}
-            ink={colorScheme.onSurface}
-            muted={colorScheme.onSurfaceVariant}
-            rim={barBorderColor}
-          />
-        </Animated.View>
+        <View style={{ flex: 1, overflow: "hidden" }}>
+          {(from === null ? [to] : [from, to]).map(index => (
+            <MiniTabLayer key={index} index={index} frame={frame} progress={progress}>
+              {miniPage(index)}
+            </MiniTabLayer>
+          ))}
+        </View>
 
-        {editOpen ? (
+        <Animated.View
+          pointerEvents={editOpen ? "auto" : "none"}
+          style={[StyleSheet.absoluteFill, { backgroundColor: rgba(colorScheme.scrim, 0.21) }, editScrimStyle]}
+        >
           <Pressable
-            style={[StyleSheet.absoluteFill, { backgroundColor: rgba(colorScheme.scrim, 0.21) }]}
+            style={StyleSheet.absoluteFill}
             accessibilityRole="button"
             accessibilityLabel="关闭编辑预览"
             onPress={() => setEditOpen(false)}
           />
-        ) : null}
-        <Animated.View
+        </Animated.View>
+        <CollapseViewport height={editHeight} progress={editProgress} style={styles.editViewport}>
+        <View
           pointerEvents="none"
-          style={[styles.editPanel, editMotion, { borderColor: barBorderColor, backgroundColor: barFill }]}
+          onLayout={({ nativeEvent }) => editHeight.set(nativeEvent.layout.height)}
+          style={[styles.editPanel, { borderColor: sheetBorderColor, backgroundColor: sheetFill }]}
         >
           <View style={[styles.editHandle, { backgroundColor: rgba(colorScheme.onSurfaceVariant, 0.36) }]} />
           <Text style={[styles.miniTitle, { textAlign: "center", color: colorScheme.onSurface }]}>编辑与管理</Text>
           {(["添加课程", "导入课表 / 课程", "节假日调休"] as const).map((label, index) => (
-            <View key={label} style={[styles.previewRow, { backgroundColor: cardColor }]}>
+            <View key={label} style={[styles.previewRow, { backgroundColor: minimalMode ? solidCardColor : cardColor }]}>
               <Ionicons name={["add-circle", "sparkles", "swap-horizontal"][index] as MiniIcon} size={8} color={colorScheme.primary} />
               <Text style={{ fontSize: 7, color: colorScheme.onSurface }}>{label}</Text>
             </View>
           ))}
-        </Animated.View>
+        </View>
+        </CollapseViewport>
 
         {/* 迷你底部导航栏（实时预览悬浮胶囊 vs 贴底栏、液态玻璃、主色高亮） */}
         <View
@@ -511,7 +523,8 @@ const styles = StyleSheet.create({
   tiles: { flexDirection: "row", flexWrap: "wrap", gap: 5 },
   tile: { width: "48%", borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, padding: 6, gap: 8 },
   miniOrb: { width: 20, height: 20, borderRadius: 10, alignItems: "center", justifyContent: "center", alignSelf: "flex-end", marginTop: 14, borderWidth: StyleSheet.hairlineWidth },
-  editPanel: { position: "absolute", bottom: 0, left: 0, right: 0, padding: 8, paddingBottom: 46, borderTopLeftRadius: 17, borderTopRightRadius: 17, borderWidth: 1, gap: 5 },
+  editViewport: { position: "absolute", bottom: 0, left: 0, right: 0 },
+  editPanel: { position: "absolute", top: 0, left: 0, right: 0, padding: 8, paddingBottom: 46, borderTopLeftRadius: 17, borderTopRightRadius: 17, borderWidth: 1, gap: 5 },
   editHandle: { width: 20, height: 2, borderRadius: 1, alignSelf: "center" },
   miniDockWrap: {
     position: "absolute",

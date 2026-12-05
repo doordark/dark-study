@@ -1,6 +1,7 @@
+import { PageHeader } from "@/components/PageHeader";
 import { useSheetPresence } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useFocusEffect, useRouter } from "expo-router";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
 import React, { Suspense, useCallback, useMemo, useState } from "react";
 import {
   Pressable,
@@ -40,7 +41,8 @@ import {
   usePrismTheme,
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
-import { AppCorner, getListInsets } from "@/theme/prismTokens";
+import { AppCorner, getListInsets, PrismSpacing } from "@/theme/prismTokens";
+import { handoffOverlayToRoute } from "@/theme/navigationMotion";
 import type { Course } from "@/types";
 import { formatTaskCountdown, getUpcomingTasks } from "@/utils/courseTasks";
 import { selectHaptic } from "@/utils/haptics";
@@ -181,6 +183,13 @@ function ToolTileCard({
   );
 }
 
+let moreToolsPreloaded = false;
+
+function FocusedOnly({ children }: { children: React.ReactNode }) {
+  const isFocused = useIsFocused();
+  return isFocused ? <>{children}</> : null;
+}
+
 /**
  * 「更多」工具页：
  * 以自适应矩形小卡片承载从课表主页迁移出的待办/考试、专注/考勤、空课对比、搜索与统计、导出与分享。
@@ -194,7 +203,6 @@ export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {
   const { margin } = getListInsets(winW);
   const dockClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
 
-  const pageTitleSize = useScaledFont(30);
   const tileTitleSize = useScaledFont(15.5);
   const tileSubSize = useScaledFont(12);
 
@@ -206,21 +214,36 @@ export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {
   const focusLogs = useStudyProgress((s) => s.focusLogs);
   const peerCount = usePeerSchedules((s) => s.peers.length);
 
+  const [exportOpen, setExportOpen] = useState(false);
+  const exportOpenSheet = useSheetPresence(exportOpen);
+  const releaseExportSheet = exportOpenSheet.onExited;
+
   const now = useForegroundClock();
   useFocusEffect(useCallback(() => {
-    const tools = [LazyCourseTaskSheet, LazyCourseStudyModal, LazyPeerCompareModal,
-      LazyCourseSearchStatsModal, LazyScheduleExportModal];
-    let index = 0;
     let idle: number | undefined;
-    const preloadNext = () => {
-      const tool = tools[index++];
-      if (!tool) return;
-      void tool.preload().catch(() => {});
+    if (!moreToolsPreloaded) {
+      const tools = [LazyCourseTaskSheet, LazyCourseStudyModal, LazyPeerCompareModal,
+        LazyCourseSearchStatsModal, LazyScheduleExportModal];
+      let index = 0;
+      const preloadNext = () => {
+        const tool = tools[index++];
+        if (!tool) {
+          moreToolsPreloaded = true;
+          return;
+        }
+        void tool.preload().catch(() => {});
+        idle = requestIdleCallback(preloadNext);
+      };
       idle = requestIdleCallback(preloadNext);
+    }
+    return () => {
+      if (idle !== undefined) cancelIdleCallback(idle);
+      setExportOpen((open) => {
+        if (open) releaseExportSheet();
+        return open ? false : open;
+      });
     };
-    idle = requestIdleCallback(preloadNext);
-    return () => { if (idle !== undefined) cancelIdleCallback(idle); };
-  }, []));
+  }, [releaseExportSheet]));
   const nowMs = Math.floor(now.getTime() / 60_000) * 60_000;
   const semesterStatus = useMemo(
     () => getSemesterStatus(schedule, now),
@@ -237,8 +260,6 @@ export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {
   const peerCompareOpenSheet = useSheetPresence(peerCompareOpen);
   const [searchStatsOpen, setSearchStatsOpen] = useState(false);
   const searchStatsOpenSheet = useSheetPresence(searchStatsOpen);
-  const [exportOpen, setExportOpen] = useState(false);
-  const exportOpenSheet = useSheetPresence(exportOpen);
 
   const pendingTaskCount = useMemo(
     () => courseTasks.reduce((n, t) => n + (t.completedAt ? 0 : 1), 0),
@@ -269,7 +290,7 @@ export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {
 
   const contentWidth = winW - 2 * margin;
   const twoColumns = contentWidth >= 300 * Math.max(1, tileSubSize * fontScale / 12);
-  const cardWidth = Math.floor(twoColumns ? (contentWidth - 12) / 2 : contentWidth);
+  const cardWidth = Math.floor(twoColumns ? (contentWidth - PrismSpacing.mainTabSectionGap) / 2 : contentWidth);
 
   const tools = useMemo<ToolTileDef[]>(() => {
     const taskSubtitle = topTask
@@ -377,17 +398,20 @@ export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {
   ]);
 
   const handleSelectSearchCourse = (course: Course, targetWeek?: number) => {
-    setSearchStatsOpen(false);
     const week =
       targetWeek && targetWeek >= 1 && targetWeek <= totalWeeks
         ? targetWeek
         : course.weeks[0]
           ? Math.min(Math.max(course.weeks[0], 1), totalWeeks)
           : activeWeek;
-    router.navigate({
-      pathname: "/",
-      params: { courseId: course.id, week: String(week) },
-    });
+    handoffOverlayToRoute(
+      () => setSearchStatsOpen(false),
+      () =>
+        router.navigate({
+          pathname: "/",
+          params: { courseId: course.id, week: String(week) },
+        }),
+    );
   };
 
   const ScreenBackground = inTabBar ? View : Backdrop;
@@ -395,21 +419,12 @@ export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {
   return (
     <View style={styles.root}>
       <ScreenBackground style={styles.root}>
-        <TabEnterSection index={0} style={[styles.rootHeader, { paddingHorizontal: margin }]}>
-          <Text
-            accessibilityRole="header"
-            numberOfLines={1}
-            style={[styles.pageTitle, { fontSize: pageTitleSize, color: colorScheme.onSurface }]}
-          >
-            更多
-          </Text>
+        <TabEnterSection index={0}>
+          <PageHeader title="更多" large margin={margin} bottomGap={PrismSpacing.mainTabTitleGap} />
         </TabEnterSection>
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={[
-            styles.scrollContent,
-            { paddingHorizontal: margin, paddingBottom: dockClearance + 16 },
-          ]}
+          contentContainerStyle={{ paddingHorizontal: margin, paddingBottom: dockClearance + 16 }}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.grid}>
@@ -449,7 +464,12 @@ export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {
             schedule={schedule}
             isDark={isDark}
             initialTab="focus"
-            onVisitFarm={() => router.push("/farm")}
+            onVisitFarm={() =>
+              handoffOverlayToRoute(
+                () => setStudyModalOpen(false),
+                () => router.push("/farm"),
+              )
+            }
             onClose={() => setStudyModalOpen(false)}
           />
         </Suspense>
@@ -482,16 +502,18 @@ export function MoreToolsScreen({ inTabBar = false }: { inTabBar?: boolean } = {
       ) : null}
 
       {exportOpenSheet.present ? (
-        <Suspense fallback={null}>
-          <LazyScheduleExportModal
-            visible={exportOpen}
-            onExited={exportOpenSheet.onExited}
-            schedule={schedule}
-            currentWeek={activeWeek}
-            isDark={isDark}
-            onClose={() => setExportOpen(false)}
-          />
-        </Suspense>
+        <FocusedOnly>
+          <Suspense fallback={null}>
+            <LazyScheduleExportModal
+              visible={exportOpen}
+              onExited={exportOpenSheet.onExited}
+              schedule={schedule}
+              currentWeek={activeWeek}
+              isDark={isDark}
+              onClose={() => setExportOpen(false)}
+            />
+          </Suspense>
+        </FocusedOnly>
       ) : null}
     </View>
   );
@@ -504,21 +526,10 @@ const styles = StyleSheet.create({
   scroll: {
     flex: 1,
   },
-  rootHeader: {
-    paddingTop: 10,
-    paddingBottom: 8,
-  },
-  pageTitle: {
-    fontWeight: "800",
-    letterSpacing: -0.4,
-  },
-  scrollContent: {
-    paddingTop: 6,
-  },
   grid: {
     flexDirection: "row",
     flexWrap: "wrap",
-    gap: 12,
+    gap: PrismSpacing.mainTabSectionGap,
   },
   tileCardContent: {
     padding: 14,

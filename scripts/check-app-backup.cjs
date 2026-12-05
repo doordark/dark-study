@@ -1,17 +1,22 @@
 const assert = require('node:assert/strict');
 const disk = new Map();
 let fail = false;
-let failRemove = false;
+let failCommit = false;
 const storage = {
   getItem: async key => disk.get(key) ?? null,
   setItem: async (key, value) => { disk.set(key, value); },
-  removeItem: async key => { disk.delete(key); },
+  removeItem: async key => {
+    if (key === 'dark-study-restore-journal' && failCommit) {
+      failCommit = false;
+      throw new Error('commit interrupted');
+    }
+    disk.delete(key);
+  },
   multiGet: async keys => keys.map(key => [key, disk.get(key) ?? null]),
   multiSet: async rows => { for (const [key, value] of rows) { disk.set(key, value); if (fail) { fail = false; throw new Error('disk full'); } } },
   multiRemove: async keys => {
     for (const key of keys) {
       disk.delete(key);
-      if (failRemove) { failRemove = false; throw new Error('remove failed'); }
     }
   },
 };
@@ -22,6 +27,51 @@ const { DEFAULT_PERIODS, DEFAULT_GRADE_RULES, DEFAULT_GRADE_TYPES, DEFAULT_GRADE
 const course = { id: 'course1', name: '数据结构', teacher: '', classroom: '', weekday: 1, startPeriod: 1, endPeriod: 2, weeks: [1, 2], color: 'sky' };
 const main = { version: 6, state: { schedules: [{ ...SAMPLE_SCHEDULE, periods: DEFAULT_PERIODS, courses: [course] }], activeScheduleId: SAMPLE_SCHEDULE.id, grades: [], gradeYears: DEFAULT_GRADE_YEARS, activeGradeYearId: DEFAULT_GRADE_YEARS[0].id, gradeTypes: DEFAULT_GRADE_TYPES, gradeRules: DEFAULT_GRADE_RULES, activeGradeRuleId: DEFAULT_GRADE_RULES[0].id, activeGradeSemester: 'fall' } };
 async function run() {
+  const mainKey = 'dark-study-storage';
+  const remote = structuredClone(main);
+  remote.state.schedules[0].courses[0].classroom = '远端教室';
+  remote.state.schedules[0].courses.push({ ...course, id: 'remote-added' });
+  const local = structuredClone(main);
+  local.state.schedules[0].courses[0].teacher = '本机老师';
+  local.state.schedules[0].courses.push({ ...course, id: 'local-added' });
+  const conflicts = new Set();
+  const incoming = backup.createBackup([[mainKey, JSON.stringify(remote)]]);
+  const [mergedMain] = backup.buildRestorePlan(incoming, [[mainKey, JSON.stringify(local)]], 'merge', {
+    conflicts,
+  });
+  const courses = JSON.parse(mergedMain[1]).state.schedules[0].courses;
+  assert.equal(courses.length, 3);
+  assert.equal(courses[0].teacher, '本机老师');
+  assert.equal(courses[0].classroom, '');
+  assert(conflicts.size > 0, 'local merge reports differences and adds new courses');
+
+  const deleted = structuredClone(main);
+  deleted.state.schedules[0].courses = [];
+  const deleteBackup = backup.createBackup([[mainKey, JSON.stringify(deleted)]]);
+  const [mergedDelete] = backup.buildRestorePlan(deleteBackup, [[mainKey, JSON.stringify(main)]], 'merge', {
+    conflicts,
+  });
+  assert.deepEqual(JSON.parse(mergedDelete[1]).state.schedules[0].courses, [course]);
+
+  remote.state.schedules[0].courses[0].teacher = '远端老师';
+  const [mergedConflict] = backup.buildRestorePlan(
+    backup.createBackup([[mainKey, JSON.stringify(remote)]]),
+    [[mainKey, JSON.stringify(local)]], 'merge', { conflicts },
+  );
+  assert.equal(JSON.parse(mergedConflict[1]).state.schedules[0].courses[0].teacher, '本机老师');
+  assert([...conflicts].some(conflict => conflict.includes('教师')));
+  const old = structuredClone(main);
+  delete old.state.gradeRules;
+  assert.doesNotThrow(() => backup.buildRestorePlan(incoming, [[mainKey, JSON.stringify(old)]], 'merge'));
+
+  const memoryKey = 'dark-study-whale-memory';
+  const message = (id, timestamp) => ({ id, timestamp, role: 'user', content: 'sample' });
+  const memory = { version: 0, state: { messages: Array.from({ length: 200 }, (_, i) => message('local-' + i, i)), memory: [], petMessages: [], facts: [] } };
+  const remoteMemory = { version: 0, state: { ...memory.state, messages: [message('remote-newer', 1000)] } };
+  const [mergedMemory] = backup.buildRestorePlan(backup.createBackup([[memoryKey, JSON.stringify(remoteMemory)]]),
+    [[memoryKey, JSON.stringify(memory)]], 'merge');
+  assert.equal(JSON.parse(mergedMemory[1]).state.messages.at(-1).id, 'remote-newer');
+
   const widgetSettings = {
     version: 0,
     state: {
@@ -179,8 +229,11 @@ async function run() {
   assert.equal(realLoad('src/store/useDataSession.ts').useDataSession.getState().revision, 1);
   assert(!disk.has('dark-study-restore-journal'));
   assert.equal(backup.backupSummary(await service.collectBackup()).courses, 1);
+  assert.equal(useSettings.getState().minimalMode, false, 'minimalMode defaults to false');
   useSettings.getState().setRenderQuality('beautiful');
+  useSettings.getState().setMinimalMode(true);
   useSettings.getState().setBackgroundSolidColor('#fff');
+  assert.equal(useSettings.getState().minimalMode, true);
   assert.equal(useSettings.getState().backgroundImage, 'file:///existing-wallpaper.png');
   useSettings.getState().setCustomColors(Array.from({ length: 24 }, (_, index) => `#0100${index.toString(16).padStart(2, '0')}`));
   useSettings.getState().addCustomColor('#00c7be');
@@ -191,10 +244,48 @@ async function run() {
   realLoad('src/store/useWidgetSettings.ts').useWidgetSettings.getState().setMode('upcoming');
   const collected = await service.collectBackup();
   assert.equal(collected.data['dark-study-settings'].state.renderQuality, 'beautiful', 'export includes a preference changed immediately before exporting');
+  assert.equal(collected.data['dark-study-settings'].state.minimalMode, true, 'export includes minimalMode');
   assert.equal(collected.data['dark-study-settings'].state.backgroundMode, 'solid');
   assert.equal(collected.data['dark-study-settings'].state.backgroundSolidColor, '#FFFFFF');
   assert.equal(collected.data['dark-study-widget-settings'].state.style, 'prism', 'export includes widget style changed immediately before exporting');
   assert.equal(collected.data['dark-study-widget-settings'].state.mode, 'upcoming', 'export includes widget mode changed immediately before exporting');
+  const parsedMinimal = backup.parseBackup(JSON.stringify(collected));
+  assert.equal(parsedMinimal.data['dark-study-settings'].state.minimalMode, true);
+  const badMinimal = structuredClone(collected);
+  badMinimal.data['dark-study-settings'].state.minimalMode = 'yes';
+  assert.throws(() => backup.parseBackup(JSON.stringify(badMinimal)), /偏好设置无效/);
+  const legacyNoMinimal = structuredClone(collected);
+  delete legacyNoMinimal.data['dark-study-settings'].state.minimalMode;
+  assert.equal('minimalMode' in backup.parseBackup(JSON.stringify(legacyNoMinimal)).data['dark-study-settings'].state, false);
+
+  const emptyDisk = new Map();
+  const freshStorage = {
+    getItem: async key => emptyDisk.get(key) ?? null,
+    setItem: async (key, value) => { emptyDisk.set(key, value); },
+    removeItem: async key => {
+      if (key === 'dark-study-restore-journal' && failCommit) {
+        failCommit = false;
+        throw new Error('commit interrupted');
+      }
+      emptyDisk.delete(key);
+    },
+    multiGet: async keys => keys.map(key => [key, emptyDisk.get(key) ?? null]),
+    multiSet: async rows => rows.forEach(([key, value]) => emptyDisk.set(key, value)),
+    multiRemove: async keys => keys.forEach(key => emptyDisk.delete(key)),
+  };
+  const freshLoad = require('./load-project-ts.cjs')({
+    '@react-native-async-storage/async-storage': freshStorage,
+    'react-native': { Platform: { OS: 'android' } },
+  });
+  const freshStore = freshLoad('src/store/useStore.ts').useStore;
+  const freshService = freshLoad('src/services/backupStorage.ts');
+  await freshService.hydrateBackupStores();
+  const initialSchedules = freshStore.getState().schedules;
+  failCommit = true;
+  await assert.rejects(freshService.restoreBackup(imported, 'replace'), /commit interrupted/);
+  assert.equal(freshStore.getState().schedules, initialSchedules);
+  assert.equal(emptyDisk.has(mainKey), false);
+  assert.equal(emptyDisk.has('dark-study-restore-journal'), false);
 
   // --- Upgrade 3: NightSky + DesktopPet + Forward-Compatible Grade/Settings/Focus Fields ---
   const v2Main = structuredClone(main);
@@ -321,7 +412,7 @@ async function run() {
   assert.equal(JSON.parse(nightMergePlan.get('dark-study-night-favorites')).length, 2);
   assert.equal(JSON.parse(nightMergePlan.get('dark-study-night-wishes')).length, 2);
 
-  // Full integration restore via backupStorage: desktopPet rehydrates & night-sky keys restore/clear cleanly
+  // Full integration restore via backupStorage: desktop pet and night sky rehydrate.
   await service.restoreBackup(fullBackup, 'replace');
   assert.equal(realLoad('src/store/useDesktopPet.ts').useDesktopPet.getState().overlayMode, 'always');
   assert.equal(realLoad('src/store/useDesktopPet.ts').useDesktopPet.getState().petScale, 1.2);
@@ -331,18 +422,21 @@ async function run() {
 
   const beforeFailedReplace = new Map(disk);
   const sessionBefore = realLoad('src/store/useDataSession.ts').useDataSession.getState().revision;
-  failRemove = true;
-  await assert.rejects(service.restoreBackup(result, 'replace'), /remove failed/);
-  assert.deepEqual(disk, beforeFailedReplace, 'a failed deletion must roll back every restored key');
+  fail = true;
+  await assert.rejects(service.restoreBackup(result, 'replace'), /disk full/);
+  assert.deepEqual(disk, beforeFailedReplace, 'a failed write must roll back every restored key');
   assert.equal(realLoad('src/store/useDataSession.ts').useDataSession.getState().revision, sessionBefore);
 
-  // Restoring an older v1 backup (without night-sky keys) in replace mode clears stale night-sky keys smoothly
+  const nightKeys = backup.NIGHT_SKY_BACKUP_KEYS;
+  const nightBefore = [...nightKeys].map(key => disk.get(key));
   await service.restoreBackup(result, 'replace');
   assert.equal(realLoad('src/store/useSettings.ts').useSettings.getState().material, 'prism');
-  assert.equal(disk.has('dark-study-night-chronicle'), false);
-  assert.equal(disk.has('dark-study-night-favorites'), false);
-  assert.equal(disk.has('dark-study-night-visits'), false);
-  assert.equal(disk.has('dark-study-night-wishes'), false);
+  assert.deepEqual([...nightKeys].map(key => disk.get(key)), nightBefore, 'old backups keep omitted NightSky modules');
+  const chronicleOnly = backup.createBackup([['dark-study-night-chronicle', JSON.stringify({ ...nightChronicle, visits: 41 })]]);
+  await service.restoreBackup(chronicleOnly, 'replace');
+  assert.equal(disk.get('dark-study-night-visits'), '41');
+  assert.equal(disk.get('dark-study-night-favorites'), nightBefore[1]);
+  assert.equal(disk.get('dark-study-night-wishes'), nightBefore[3]);
 
   console.log('PASS: portable backup, NightSky + DesktopPet + forward-compatible Grade/Settings/Focus coverage, widget style/mode backup & restore, preview counts, key/usage exclusions, merge identity, replacement preferences, malformed/future data rejection, partial-write rollback and crash recovery');
 }

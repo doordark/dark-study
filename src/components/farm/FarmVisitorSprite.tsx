@@ -6,6 +6,18 @@ import { useSettings } from '@/store/useSettings';
 import type { FarmEmotionPose } from '@/utils/farmEmotion';
 import { renderQuality } from '@/utils/renderQuality';
 import { VISITORS, type VisitorId } from '@/utils/farmVisitors';
+import {
+  CHARACTER_IDLE_HOLDS,
+  CHARACTER_TALK_HOLDS,
+  EMOTION_ANGRY_HOLDS,
+  EMOTION_HAPPY_HOLDS,
+  EMOTION_SAD_HOLDS,
+  EMOTION_SHY_HOLDS,
+  EMOTION_SLEEPY_HOLDS,
+  farmWalkFrameDuration,
+} from './farmCharacterAnimation';
+import { farmPortraitAnchors, farmSpriteViewport } from './farmPortraitAnchors';
+import { farmWorldSpriteBounds, farmWorldSpriteGeometry } from './farmWorldSpriteGeometry';
 
 const VISITORS_WALK = require('../../../assets/images/farm-visitors-walk.png');
 const VISITORS_IDLE = require('../../../assets/images/farm-visitors-idle.png');
@@ -13,15 +25,7 @@ const VISITORS_TALK = require('../../../assets/images/farm-visitors-talk.png');
 const VISITORS_EMOTIONS_POS = require('../../../assets/images/farm-runtime/visitors-emotions-pos.png');
 const VISITORS_EMOTIONS_NEG = require('../../../assets/images/farm-runtime/visitors-emotions-neg.png');
 
-/** 与 FarmPersonSprite 完全一致的 8 帧停顿与帧率参数（8×8 图集：Row 0..4 常驻与彩蛋访客，Row 5..7 Claude/GPT/Gemini） */
-const VISITOR_IDLE_HOLDS = [1800, 300, 90, 100, 90, 500, 700, 400];
-const VISITOR_TALK_HOLDS = [280, 180, 230, 320, 220, 250, 300, 240];
 const HORROR_GAMING_HOLDS = [240, 160, 190, 220, 170, 200, 180, 210];
-const EMOTION_HAPPY_HOLDS = [210, 160, 175, 220];
-const EMOTION_SAD_HOLDS = [420, 320, 380, 340];
-const EMOTION_ANGRY_HOLDS = [180, 150, 160, 210];
-const EMOTION_SHY_HOLDS = [480, 360, 480, 360];
-const EMOTION_SLEEPY_HOLDS = [620, 420, 620, 420];
 
 export const FarmVisitorSprite = memo(function FarmVisitorSprite({
   who,
@@ -31,6 +35,7 @@ export const FarmVisitorSprite = memo(function FarmVisitorSprite({
   active = true,
   walkSpeed = 22,
   centered = false,
+  world = false,
 }: {
   who: VisitorId;
   activity?: 'idle' | 'walk' | 'talk';
@@ -39,6 +44,7 @@ export const FarmVisitorSprite = memo(function FarmVisitorSprite({
   active?: boolean;
   walkSpeed?: number;
   centered?: boolean;
+  world?: boolean;
 }) {
   const reducedMotion = useReducedMotion();
   const quality = useSettings(s => s.renderQuality);
@@ -48,6 +54,11 @@ export const FarmVisitorSprite = memo(function FarmVisitorSprite({
   const talking = activity === 'talk';
   const isHorror = who === 'dark_xushuiyin';
   const useEmotion = !walking && !talking && emotionPose !== 'neutral';
+  const cellHeight = size * 1.0014;
+  const portraitAnchor = centered ? farmPortraitAnchors.visitors[useEmotion ? emotionPose : activity][row] : undefined;
+  const viewport = farmSpriteViewport(size, cellHeight, portraitAnchor);
+  const bounds = farmWorldSpriteBounds.visitors[useEmotion ? emotionPose : activity][row];
+  const geometry = world ? farmWorldSpriteGeometry(size, cellHeight, bounds) : undefined;
 
   const emotionConfig = useMemo(() => {
     if (!useEmotion) return null;
@@ -84,42 +95,26 @@ export const FarmVisitorSprite = memo(function FarmVisitorSprite({
   const holds = walking
     ? undefined
     : talking
-      ? VISITOR_TALK_HOLDS
+      ? CHARACTER_TALK_HOLDS
       : isHorror
         ? HORROR_GAMING_HOLDS
-        : VISITOR_IDLE_HOLDS;
-
-  if (emotionConfig) {
-    return (
-      <View style={{ width: size, height: size * 1.25, paddingTop: size * (centered ? 0.125 : 0.24924) }}>
-        <AnimatedAtlas
-          source={emotionConfig.source}
-          columns={8}
-          rows={8}
-          frames={emotionConfig.frames}
-          holds={emotionConfig.holds}
-          frameDuration={200}
-          width={size}
-          height={size * 1.0014}
-          active={active && !reducedMotion}
-        />
-      </View>
-    );
-  }
+        : CHARACTER_IDLE_HOLDS;
 
   return (
-    <View style={{ width: size, height: size * 1.25, paddingTop: size * (centered ? 0.125 : 0.24924) }}>
-      <AnimatedAtlas
-        source={source}
-        columns={8}
-        rows={8}
-        frames={frames}
-        holds={holds}
-        frameDuration={walking ? Math.max(45, Math.min(130, 2080 / walkSpeed)) : 110}
-        width={size}
-        height={size * 1.0014}
-        active={active && !reduced}
-      />
+    <View style={viewport}>
+      <View style={geometry?.style}>
+        <AnimatedAtlas
+          source={emotionConfig?.source ?? source}
+          columns={8}
+          rows={8}
+          frames={emotionConfig?.frames ?? frames}
+          holds={emotionConfig?.holds ?? holds}
+          frameDuration={emotionConfig ? 200 : walking ? farmWalkFrameDuration(walkSpeed) : 110}
+          width={geometry?.width ?? size}
+          height={geometry?.height ?? cellHeight}
+          active={active && !reduced}
+        />
+      </View>
     </View>
   );
 });

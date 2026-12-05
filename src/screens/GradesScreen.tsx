@@ -1,6 +1,6 @@
 import { router } from "expo-router";
 import React, { Suspense, useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, Platform, View, type ListRenderItemInfo } from "react-native";
+import { ActivityIndicator, FlatList, View, useWindowDimensions, type ListRenderItemInfo } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Backdrop } from "@/components/Backdrop";
@@ -16,6 +16,7 @@ import {
   type SortKey,
 } from "@/components/grades/GradesHeaderSection";
 import { getDockBottomClearance, prismAlert, PrismCard } from "@/components/prism";
+import { useSheetPresence } from "@/components/prism/PrismSheet";
 import {
   runTextImportTask,
   startMediaImport,
@@ -23,8 +24,9 @@ import {
 } from "@/services/importRunner";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
+import { beginOverlayRouteHandoff } from "@/theme/navigationMotion";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
-import { AppCorner } from "@/theme/prismTokens";
+import { AppCorner, getListInsets, PrismSpacing } from "@/theme/prismTokens";
 import type {
   CustomGpaScaleConfig,
   GpaScaleId,
@@ -46,49 +48,15 @@ import {
 } from "@/utils/grades";
 import { selectHaptic } from "@/utils/haptics";
 
-const LazyGradeEditorPanel = React.lazy(() =>
-  import("@/components/GradeEditorPanel").then((m) => ({
-    default: m.GradeEditorPanel,
-  })),
-);
-const LazyGradeRuleEditor = React.lazy(() =>
-  import("@/components/GradeEditorPanel").then((m) => ({
-    default: m.GradeRuleEditor,
-  })),
-);
-const LazyGradeYearEditor = React.lazy(() =>
-  import("@/components/GradeEditorPanel").then((m) => ({
-    default: m.GradeYearEditor,
-  })),
-);
-const LazyGradeAnalyticsCard = React.lazy(() =>
-  import("@/components/GradeAnalyticsCard").then((m) => ({
-    default: m.GradeAnalyticsCard,
-  })),
-);
-const LazyGradeProjection = React.lazy(() =>
-  import("@/components/GradeProjection").then((m) => ({
-    default: m.GradeProjection,
-  })),
-);
-const LazyPasteImportModal = React.lazy(() =>
-  import("@/components/PasteImportModal").then((m) => ({
-    default: m.PasteImportModal,
-  })),
-);
-const LazyGraduationProgressCard = React.lazy(() =>
-  import("@/components/GraduationProgressCard").then((m) => ({
-    default: m.GraduationProgressCard,
-  })),
-);
-const LazyScheduleGradeImportModal = React.lazy(
-  () => import("@/components/grades/ScheduleGradeImportModal"),
-);
-const LazyGradeImportSheetModal = React.lazy(() =>
-  import("@/components/grades/GradePickersModal").then((m) => ({
-    default: m.GradeImportSheetModal,
-  })),
-);
+const LazyGradeEditorPanel = React.lazy(() => import("@/components/GradeEditorPanel").then((m) => ({ default: m.GradeEditorPanel })));
+const LazyGradeRuleEditor = React.lazy(() => import("@/components/GradeEditorPanel").then((m) => ({ default: m.GradeRuleEditor })));
+const LazyGradeYearEditor = React.lazy(() => import("@/components/GradeEditorPanel").then((m) => ({ default: m.GradeYearEditor })));
+const LazyGradeAnalyticsCard = React.lazy(() => import("@/components/GradeAnalyticsCard").then((m) => ({ default: m.GradeAnalyticsCard })));
+const LazyGradeProjection = React.lazy(() => import("@/components/GradeProjection").then((m) => ({ default: m.GradeProjection })));
+const LazyPasteImportModal = React.lazy(() => import("@/components/PasteImportModal").then((m) => ({ default: m.PasteImportModal })));
+const LazyGraduationProgressCard = React.lazy(() => import("@/components/GraduationProgressCard").then((m) => ({ default: m.GraduationProgressCard })));
+const LazyScheduleGradeImportModal = React.lazy(() => import("@/components/grades/ScheduleGradeImportModal"));
+const LazyGradeImportSheetModal = React.lazy(() => import("@/components/grades/GradePickersModal").then((m) => ({ default: m.GradeImportSheetModal })));
 
 function CardSuspenseFallback() {
   const { colorScheme } = usePrismTheme();
@@ -101,7 +69,10 @@ function CardSuspenseFallback() {
 
 export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) {
   const { floatingNavBar } = usePrismTheme();
-  const dockClearance = getDockBottomClearance(floatingNavBar, useSafeAreaInsets().bottom);
+  const { width } = useWindowDimensions();
+  const { margin } = getListInsets(width);
+  const { bottom } = useSafeAreaInsets();
+  const bottomClearance = inTabBar ? getDockBottomClearance(floatingNavBar, bottom) : bottom;
   const grades = useStore((s) => s.grades);
   const gradeYears = useStore((s) => s.gradeYears);
   const activeGradeYearId = useStore((s) => s.activeGradeYearId);
@@ -131,18 +102,28 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   const [yearScope, setYearScope] = useState<string>("all");
   const [semTab, setSemTab] = useState<SemTab>("all");
   const [editorVisible, setEditorVisible] = useState(false);
+  const editorVisibleSheet = useSheetPresence(editorVisible);
   const [editingGrade, setEditingGrade] = useState<GradeRecord | undefined>();
+  const [editorOpenToken, setEditorOpenToken] = useState(0);
   const [ruleVisible, setRuleVisible] = useState(false);
+  const ruleVisibleSheet = useSheetPresence(ruleVisible);
   const [editingRule, setEditingRule] = useState<GradeRule | undefined>();
+  const [ruleOpenToken, setRuleOpenToken] = useState(0);
   const [ruleDeleteMode, setRuleDeleteMode] = useState(false);
   const [yearVisible, setYearVisible] = useState(false);
+  const yearVisibleSheet = useSheetPresence(yearVisible);
   const [editingYear, setEditingYear] = useState<GradeYear | undefined>();
+  const [yearOpenToken, setYearOpenToken] = useState(0);
   const [importSheet, setImportSheet] = useState(false);
+  const importSheetSheet = useSheetPresence(importSheet);
   const [pasteOpen, setPasteOpen] = useState(false);
+  const pasteOpenSheet = useSheetPresence(pasteOpen);
   const [projectionOpen, setProjectionOpen] = useState(false);
+  const projectionOpenSheet = useSheetPresence(projectionOpen);
   const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [graduationOpen, setGraduationOpen] = useState(false);
   const [scheduleImportOpen, setScheduleImportOpen] = useState(false);
+  const scheduleImportOpenSheet = useSheetPresence(scheduleImportOpen);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<SortKey>("default");
@@ -198,6 +179,14 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     [activeRule, scopedGrades, gradeYears, gpaScale],
   );
 
+  const missingFilterEmpty =
+    (filterKey === "missingCredit" && stats.missingCredit === 0) ||
+    (filterKey === "missingGpa" && stats.missing === 0);
+  const effectiveFilterKey: FilterKey = missingFilterEmpty ? "all" : filterKey;
+  if (missingFilterEmpty) {
+    setFilterKey("all");
+  }
+
   const graduationSummary = useMemo(() => {
     if (graduationOpen) return null;
     const baseRule = activeRule
@@ -223,21 +212,21 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     const q = searchQuery.trim().toLowerCase();
     const filtered = scopedGrades.filter((g) => {
       if (q && !g.name.toLowerCase().includes(q)) return false;
-      if (filterKey === "all") return true;
-      if (filterKey === "missingCredit") {
+      if (effectiveFilterKey === "all") return true;
+      if (effectiveFilterKey === "missingCredit") {
         return g.credit == null || g.credit <= 0;
       }
-      if (filterKey === "missingGpa") {
+      if (effectiveFilterKey === "missingGpa") {
         const effGpa = resolveGradeGpa(g, resolvedScale.scale, resolvedScale.custom);
         return effGpa == null || !Number.isFinite(effGpa);
       }
-      if (filterKey === "excluded") {
+      if (effectiveFilterKey === "excluded") {
         return (
           (activeRule != null && !isGradeIncluded(activeRule, g)) ||
           effectiveScope.overriddenIds.has(g.id)
         );
       }
-      return g.type === filterKey;
+      return g.type === effectiveFilterKey;
     });
 
     if (sortBy === "default") return filtered;
@@ -260,7 +249,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   }, [
     scopedGrades,
     searchQuery,
-    filterKey,
+    effectiveFilterKey,
     sortBy,
     activeRule,
     effectiveScope,
@@ -309,27 +298,32 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   };
 
   const openScheduleImport = () => {
+    beginOverlayRouteHandoff();
     setImportSheet(false);
     setScheduleImportOpen(true);
   };
 
   const openCreate = () => {
     setEditingGrade(undefined);
+    setEditorOpenToken((n) => n + 1);
     setEditorVisible(true);
   };
 
   const openEdit = useCallback((grade: GradeRecord) => {
     setEditingGrade(grade);
+    setEditorOpenToken((n) => n + 1);
     setEditorVisible(true);
   }, []);
 
   const openYear = (year?: GradeYear) => {
     setEditingYear(year);
+    setYearOpenToken((n) => n + 1);
     setYearVisible(true);
   };
 
   const openRuleEditor = (rule?: GradeRule) => {
     setEditingRule(rule);
+    setRuleOpenToken((n) => n + 1);
     setRuleVisible(true);
   };
 
@@ -517,6 +511,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   };
 
   const startGradeImport = (from: ImportFrom) => {
+    beginOverlayRouteHandoff();
     setImportSheet(false);
     setActiveGradeYear(importYearId);
     setActiveGradeSemester(importSemester);
@@ -625,39 +620,33 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     ],
   );
 
-  const analyticsSlot = analyticsOpen && yearScope === "all" ? (
-    <View className="mt-3">
-      <Suspense fallback={<CardSuspenseFallback />}>
-        <LazyGradeAnalyticsCard
-          grades={grades}
-          gradeYears={gradeYears}
-          rule={activeRule}
-          scale={gpaScale}
-          onCollapse={() => setAnalyticsOpen(false)}
-        />
-      </Suspense>
-    </View>
-  ) : null;
+  const analyticsSlot = (
+    <Suspense fallback={<CardSuspenseFallback />}>
+      <LazyGradeAnalyticsCard
+        grades={grades}
+        gradeYears={gradeYears}
+        rule={activeRule}
+        scale={gpaScale}
+        onCollapse={() => setAnalyticsOpen(false)}
+      />
+    </Suspense>
+  );
 
-  const graduationSlot = (
-    <View className="mt-3">
-      {graduationOpen ? (
-        <Suspense fallback={<CardSuspenseFallback />}>
-          <LazyGraduationProgressCard
-            grades={grades}
-            gradeTypes={gradeTypes}
-            rule={activeRule}
-            gradeYears={gradeYears}
-            defaultExpanded
-          />
-        </Suspense>
-      ) : (
-        <GraduationCollapsedCard
-          summary={graduationSummary}
-          onExpand={() => setGraduationOpen(true)}
-        />
-      )}
-    </View>
+  const graduationSlot = graduationOpen ? (
+    <Suspense fallback={<CardSuspenseFallback />}>
+      <LazyGraduationProgressCard
+        grades={grades}
+        gradeTypes={gradeTypes}
+        rule={activeRule}
+        gradeYears={gradeYears}
+        defaultExpanded
+      />
+    </Suspense>
+  ) : (
+    <GraduationCollapsedCard
+      summary={graduationSummary}
+      onExpand={() => setGraduationOpen(true)}
+    />
   );
 
   const listHeader = (
@@ -705,7 +694,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
       onToggleSelectAll={toggleSelectAll}
       searchQuery={searchQuery}
       onChangeSearchQuery={setSearchQuery}
-      filterKey={filterKey}
+      filterKey={effectiveFilterKey}
       onChangeFilterKey={setFilterKey}
     />
   );
@@ -713,7 +702,7 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
   const listEmpty = (
     <GradeListEmptyCard
       hasScopedGrades={scopedGrades.length > 0}
-      hasActiveFilter={filterKey !== "all" || Boolean(searchQuery)}
+      hasActiveFilter={effectiveFilterKey !== "all" || Boolean(searchQuery)}
       onClearFilter={() => {
         setFilterKey("all");
         setSearchQuery("");
@@ -728,19 +717,23 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
     <View className="flex-1">
       <ScreenBackground style={{ flex: 1 }}>
         <FlatList
+          style={{ flex: 1 }}
           data={visibleGrades}
           keyExtractor={keyExtractor}
           renderItem={renderGradeItem}
           ListHeaderComponent={listHeader}
+          ListHeaderComponentStyle={{ marginBottom: PrismSpacing.mainTabSectionGap }}
           ListEmptyComponent={listEmpty}
           ListFooterComponent={listFooter}
           initialNumToRender={12}
           maxToRenderPerBatch={10}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === "android"}
+          // Android can drop rows when the tab or variable-height header is laid out again.
+          removeClippedSubviews={false}
+          overScrollMode="never"
           contentContainerStyle={{
-            paddingHorizontal: 16,
-            paddingBottom: dockClearance + (selectMode ? 88 : 20),
+            paddingHorizontal: margin,
+            paddingBottom: bottomClearance + (selectMode ? 88 : 20),
           }}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -759,25 +752,28 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
         ) : null}
       </ScreenBackground>
 
-      {editorVisible ? (
+      {editorVisibleSheet.present ? (
         <Suspense fallback={null}>
           <LazyGradeEditorPanel
-            visible
+            key={`${editingGrade?.id ?? "new"}-${editorOpenToken}`}
+            visible={editorVisible}
             grade={editingGrade}
             defaultYearId={defaultTargetYearId}
             defaultSemester={defaultSemester}
             activeRule={activeRule}
             onClose={() => setEditorVisible(false)}
+            onExited={editorVisibleSheet.onExited}
             onSave={submitGrade}
             onDelete={removeGrade}
           />
         </Suspense>
       ) : null}
 
-      {yearVisible ? (
+      {yearVisibleSheet.present ? (
         <Suspense fallback={null}>
           <LazyGradeYearEditor
-            visible
+            key={`${editingYear?.id ?? "new"}-${yearOpenToken}`}
+            visible={yearVisible}
             year={editingYear}
             canDelete={gradeYears.length > 1}
             gradeCount={
@@ -786,21 +782,23 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
                 : 0
             }
             onClose={() => setYearVisible(false)}
+            onExited={yearVisibleSheet.onExited}
             onSave={saveYear}
             onDelete={deleteYear}
           />
         </Suspense>
       ) : null}
 
-      {ruleVisible ? (
+      {ruleVisibleSheet.present ? (
         <Suspense fallback={null}>
           <LazyGradeRuleEditor
-            key={editingRule?.id ?? "new-rule"}
-            visible
+            key={`${editingRule?.id ?? "new-rule"}-${ruleOpenToken}`}
+            visible={ruleVisible}
             rule={editingRule}
             canDelete={gradeRules.length > 1}
             fallbackScale={gpaScale}
             onClose={() => setRuleVisible(false)}
+            onExited={ruleVisibleSheet.onExited}
             onSave={saveRule}
             onDelete={() => {
               if (editingRule) removeGradeRule(editingRule.id);
@@ -809,9 +807,10 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
         </Suspense>
       ) : null}
 
-      {importSheet ? (
+      {importSheetSheet.present ? (
         <Suspense fallback={null}>
           <LazyGradeImportSheetModal
+            visible={importSheet}
             gradeYears={gradeYears}
             importYearId={importYearId}
             importSemester={importSemester}
@@ -820,21 +819,24 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
             onStartImport={startGradeImport}
             onOpenScheduleImport={openScheduleImport}
             onOpenCreate={() => {
+              beginOverlayRouteHandoff();
               setImportSheet(false);
               openCreate();
             }}
             onClose={() => setImportSheet(false)}
+            onExited={importSheetSheet.onExited}
           />
         </Suspense>
       ) : null}
 
-      {pasteOpen ? (
+      {pasteOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyPasteImportModal
-            visible
+            visible={pasteOpen}
             kind="grades"
             subtitle={`将归入「${importYearName} · ${semesterLabel(importSemester)}」（若文本自带学期会优先使用）`}
             onClose={() => setPasteOpen(false)}
+            onExited={pasteOpenSheet.onExited}
             onSubmit={(text) =>
               void runTextImportTask("grades", text, {
                 sourceLabel: "粘贴文本",
@@ -847,24 +849,28 @@ export function GradesScreen({ inTabBar = false }: { inTabBar?: boolean } = {}) 
         </Suspense>
       ) : null}
 
-      {projectionOpen ? (
+      {projectionOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyGradeProjection
+            visible={projectionOpen}
             grades={scopedGrades}
             types={gradeTypes}
             rule={activeRule}
             scope={scopeLabel}
             onClose={() => setProjectionOpen(false)}
+            onExited={projectionOpenSheet.onExited}
           />
         </Suspense>
       ) : null}
 
-      {scheduleImportOpen ? (
+      {scheduleImportOpenSheet.present ? (
         <Suspense fallback={null}>
           <LazyScheduleGradeImportModal
+            visible={scheduleImportOpen}
             defaultYearId={defaultTargetYearId}
             defaultSemester={scheduleImportDefaultSemester}
             onClose={() => setScheduleImportOpen(false)}
+            onExited={scheduleImportOpenSheet.onExited}
           />
         </Suspense>
       ) : null}

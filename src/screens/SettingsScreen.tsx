@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
-import React, { Suspense, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -29,17 +29,47 @@ import {
   UpdateCard,
 } from "./settings/SettingsShared";
 
-const LazyScheduleSemesterSettings = React.lazy(
+function createCategoryLoader(
+  importer: () => Promise<{
+    default: React.ComponentType;
+    preloadDeps?: () => Promise<unknown>;
+  }>,
+) {
+  let resolved: React.ComponentType | null = null;
+  let inflight: Promise<{ default: React.ComponentType }> | null = null;
+  const preload = () => {
+    if (!inflight) {
+      inflight = importer()
+        .then(async (mod) => {
+          await mod.preloadDeps?.().catch(() => {});
+          resolved = mod.default;
+          return mod;
+        })
+        .catch((err) => {
+          inflight = null;
+          throw err;
+        });
+    }
+    return inflight;
+  };
+  const LazyContent = React.lazy(preload);
+  function CategoryContent() {
+    return resolved ? React.createElement(resolved) : <LazyContent />;
+  }
+  return { Content: CategoryContent, preload };
+}
+
+const scheduleCategory = createCategoryLoader(
   () => import("./settings/ScheduleSemesterSettings"),
 );
-const LazyReminderWidgetSettings = React.lazy(
+const remindersCategory = createCategoryLoader(
   () => import("./settings/ReminderWidgetSettings"),
 );
-const LazyAppearanceSettings = React.lazy(
+const appearanceCategory = createCategoryLoader(
   () => import("./settings/AppearanceSettings"),
 );
-const LazyAiPetSettings = React.lazy(() => import("./settings/AiPetSettings"));
-const LazyBackupSyncSettings = React.lazy(
+const aiCategory = createCategoryLoader(() => import("./settings/AiPetSettings"));
+const backupCategory = createCategoryLoader(
   () => import("./settings/BackupSyncSettings"),
 );
 const LazyAmbientCraftModal = React.lazy(() =>
@@ -54,31 +84,36 @@ const SETTINGS_GROUPS = [
     id: "schedule",
     title: "课表与学期",
     icon: "calendar-outline",
-    Content: LazyScheduleSemesterSettings,
+    Content: scheduleCategory.Content,
+    preload: scheduleCategory.preload,
   },
   {
     id: "reminders",
     title: "提醒与小组件",
     icon: "notifications-outline",
-    Content: LazyReminderWidgetSettings,
+    Content: remindersCategory.Content,
+    preload: remindersCategory.preload,
   },
   {
     id: "appearance",
     title: "外观与主题",
     icon: "color-palette-outline",
-    Content: LazyAppearanceSettings,
+    Content: appearanceCategory.Content,
+    preload: appearanceCategory.preload,
   },
   {
     id: "ai",
     title: "AI助手配置",
     icon: "sparkles-outline",
-    Content: LazyAiPetSettings,
+    Content: aiCategory.Content,
+    preload: aiCategory.preload,
   },
   {
     id: "backup",
     title: "备份与恢复",
     icon: "save-outline",
-    Content: LazyBackupSyncSettings,
+    Content: backupCategory.Content,
+    preload: backupCategory.preload,
   },
 ] as const;
 
@@ -86,7 +121,19 @@ export function SettingsScreen({ inTabBar = false }: { inTabBar?: boolean } = {}
   const { colorScheme } = usePrismTheme();
   const [ambientOpen, setAmbientOpen] = useState(false);
   const versionTapRef = useRef(INITIAL_TAP_SEQUENCE);
+  const navLockUntilRef = useRef(0);
   const appVersion = currentVersion();
+
+  useEffect(() => {
+    const timers = SETTINGS_GROUPS.map((group, idx) =>
+      setTimeout(() => {
+        void group.preload().catch(() => {});
+      }, 280 + idx * 80),
+    );
+    return () => {
+      timers.forEach(clearTimeout);
+    };
+  }, []);
   const insets = useSafeAreaInsets();
   const floatingNavBar = useSettings((s) => s.floatingNavBar);
   const bottomClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
@@ -143,12 +190,18 @@ export function SettingsScreen({ inTabBar = false }: { inTabBar?: boolean } = {}
                   />
                 </View>
               }
-              onPress={() =>
+              onPressIn={() => {
+                void group.preload().catch(() => {});
+              }}
+              onPress={() => {
+                const now = Date.now();
+                if (now < navLockUntilRef.current) return;
+                navLockUntilRef.current = now + 240;
                 router.push({
                   pathname: "/settings/[category]",
                   params: { category: group.id },
-                })
-              }
+                });
+              }}
             />
           ))}
         </PrismListGroup>

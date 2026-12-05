@@ -22,9 +22,12 @@ import {
 import {
   hasAgslLiquidGlass,
   NativeLiquidGlassView,
+  supportsNativeLiquidGlassPause,
 } from "@/components/LiquidGlassNative";
 import {
   GlassTargetProvider,
+  useGlassSamplingHidden,
+  useGlassSamplingPaused,
   useGlassTarget,
   useGlassTargetId,
   type GlassTargetRef,
@@ -33,6 +36,7 @@ import { PrismLiquidGlass } from "@/components/prism/PrismLiquidGlass";
 import type { PrismGlassPreset } from "@/components/prism/prismGlassStyles";
 import { useReducedTransparency } from "@/hooks/useReducedTransparency";
 import { useSettings, type CardMaterial } from "@/store/useSettings";
+import { rgba } from "@/theme/hct";
 import {
   usePrismTheme,
   useRaisedSurfaceLevel,
@@ -132,6 +136,8 @@ export interface GlassContainerProps extends ViewProps {
   material?: Exclude<CardMaterial, "prism"> | "clear";
   /** Explicit theme tint override (defaults to active backgroundTint). */
   themeTint?: BackgroundTint;
+  /** Optional course/card accent color to fuse pastel glow into frosted & bubble surfaces. */
+  accentColor?: string;
   /** Explicit refraction strength override for Android 13+ AGSL liquid glass. */
   refraction?: number;
   /** Optional FlClash prism_ui optical preset delegation. */
@@ -162,6 +168,7 @@ export function GlassContainer({
   variant = "surface",
   material,
   themeTint,
+  accentColor,
   refraction,
   prismPreset,
   glassMode,
@@ -191,6 +198,8 @@ export function GlassContainer({
   const clear = effectiveMaterial === "clear" && !reduceTransparency;
   const glassTarget = useGlassTarget();
   const glassTargetId = useGlassTargetId();
+  const samplingPaused = useGlassSamplingPaused();
+  const samplingHidden = useGlassSamplingHidden();
   const depth = GLASS_DEPTH[variant];
   const effectiveTint = themeTint ?? activeBgTint;
   const profile = useMemo(
@@ -342,13 +351,14 @@ export function GlassContainer({
       reflectionRgb={profile.reflectionRgb}
       refractionStrength={frosted ? 0 : (refraction ?? depth.refraction)}
       dispersion={frosted ? 0 : profile.dispersion}
-      qualityTier="ultra"
+      qualityTier={!supportsNativeLiquidGlassPause && samplingHidden ? "none" : "ultra"}
       saturation={profile.saturation}
       rimStrength={rimStrength}
       reflectionStrength={reflectionStrength}
       luminanceLift={profile.luminanceLift}
+      {...(supportsNativeLiquidGlassPause ? { paused: samplingPaused } : null)}
     />
-  ) : canBlur ? (
+  ) : canBlur && !samplingHidden ? (
     <BlurView
       style={StyleSheet.absoluteFill}
       blurMethod="dimezisBlurViewSdk31Plus"
@@ -368,8 +378,48 @@ export function GlassContainer({
   const showJsSpecular = (glass && !useAgsl) || frosted;
   const fallbackRimOpacity = frosted
     ? Math.min(0.98, Math.max(0.55, edge * 3.8))
-    : Math.min(0.95, edge * (darkGlass ? 3.8 : 4.8));
+    : Math.min(0.98, edge * (darkGlass ? 4.0 : 5.0));
   const innerRadius = Math.max(0, radius - 1);
+  const pastelTintColors = useMemo<readonly [string, string, string] | null>(() => {
+    if (!accentColor) return null;
+    if (frosted) {
+      return [
+        rgba(accentColor, darkGlass ? 0.24 : 0.15),
+        rgba(accentColor, darkGlass ? 0.11 : 0.06),
+        rgba(accentColor, darkGlass ? 0.17 : 0.1),
+      ];
+    }
+    if (glass) {
+      return [
+        rgba(accentColor, darkGlass ? 0.22 : 0.13),
+        rgba(accentColor, darkGlass ? 0.07 : 0.03),
+        rgba(accentColor, darkGlass ? 0.14 : 0.08),
+      ];
+    }
+    return null;
+  }, [accentColor, frosted, glass, darkGlass]);
+  const bubbleDomeColors = useMemo<readonly [string, string, string]>(
+    () =>
+      darkGlass
+        ? [
+            "rgba(255,255,255,0.28)",
+            "rgba(255,255,255,0.06)",
+            "rgba(255,255,255,0)",
+          ]
+        : [
+            "rgba(255,255,255,0.74)",
+            "rgba(255,255,255,0.18)",
+            "rgba(255,255,255,0)",
+          ],
+    [darkGlass],
+  );
+  const bubbleBounceColors = useMemo<readonly [string, string]>(
+    () =>
+      darkGlass
+        ? ["rgba(255,255,255,0)", "rgba(255,255,255,0.13)"]
+        : ["rgba(255,255,255,0)", "rgba(255,255,255,0.44)"],
+    [darkGlass],
+  );
 
   if (prismPreset || material === undefined) {
     const resolvedPreset: PrismGlassPreset =
@@ -450,6 +500,15 @@ export function GlassContainer({
           ]}
         >
           {backdropLayer}
+          {pastelTintColors ? (
+            <LinearGradient
+              colors={pastelTintColors}
+              locations={[0, 0.52, 1]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0.9 }}
+              style={StyleSheet.absoluteFill}
+            />
+          ) : null}
           {showJsSpecular ? (
             <LinearGradient
               colors={frosted ? frostedWashColors : profile.sheenColors}
@@ -458,6 +517,41 @@ export function GlassContainer({
               end={{ x: 0.9, y: 1 }}
               style={StyleSheet.absoluteFill}
             />
+          ) : null}
+          {glass ? (
+            <>
+              <LinearGradient
+                colors={bubbleDomeColors}
+                locations={[0, 0.45, 1]}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={{
+                  position: "absolute",
+                  top: 1,
+                  left: 3,
+                  right: 3,
+                  height: "46%",
+                  borderTopLeftRadius: Math.max(4, radius - 2),
+                  borderTopRightRadius: Math.max(4, radius - 2),
+                  borderBottomLeftRadius: Math.max(8, radius),
+                  borderBottomRightRadius: Math.max(8, radius),
+                }}
+              />
+              <LinearGradient
+                colors={bubbleBounceColors}
+                start={{ x: 0.5, y: 0 }}
+                end={{ x: 0.5, y: 1 }}
+                style={{
+                  position: "absolute",
+                  bottom: 1,
+                  left: 8,
+                  right: 8,
+                  height: "22%",
+                  borderBottomLeftRadius: Math.max(4, radius - 3),
+                  borderBottomRightRadius: Math.max(4, radius - 3),
+                }}
+              />
+            </>
           ) : null}
         </RNView>
       ) : clearGradientColors ? (
@@ -533,7 +627,7 @@ export function GlassContainer({
             )}
             fill="none"
             stroke={`url(#${rimId})`}
-            strokeWidth={frosted ? 2.0 : 1.5}
+            strokeWidth={frosted ? 2.0 : glass ? 1.85 : 1.5}
           />
         </Svg>
           ) : null}

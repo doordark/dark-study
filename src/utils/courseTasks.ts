@@ -28,6 +28,7 @@ export interface CourseTaskDraft {
 export interface CourseTask extends CourseTaskDraft {
   id: string;
   completedAt?: number;
+  farmRewardQueued?: true;
 }
 
 export interface TaskCountdownInfo {
@@ -119,7 +120,12 @@ export function normalizeCourseTasks(raw: unknown): CourseTask[] {
     if (!task || typeof row.id !== "string" || !row.id || row.id.length > 128 || seen.has(row.id)) continue;
     if (row.completedAt !== undefined && !validTime(row.completedAt)) continue;
     seen.add(row.id);
-    result.push({ ...task, id: row.id, ...(validTime(row.completedAt) ? { completedAt: row.completedAt } : {}) });
+    result.push({
+      ...task,
+      id: row.id,
+      ...(validTime(row.completedAt) ? { completedAt: row.completedAt } : {}),
+      ...(row.farmRewardQueued === true ? { farmRewardQueued: true as const } : {}),
+    });
   }
   return result;
 }

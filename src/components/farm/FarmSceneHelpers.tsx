@@ -1,3 +1,5 @@
+import { PAGE_HEADER_TOP, usePageHeaderHeight } from "@/components/PageHeader";
+import { Collapse } from "@/components/Collapse";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import {
@@ -22,13 +24,15 @@ import Animated, {
   FadeOut,
   cancelAnimation,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDelay,
   withRepeat,
   withTiming,
 } from "react-native-reanimated";
+import { tapHaptic } from "@/utils/haptics";
 
-import { FarmPropSprite, FarmUiIcon } from "@/components/farm/CropSprite";
+import { FarmBoardIcon, FarmPropSprite, FarmUiIcon } from "@/components/farm/CropSprite";
 import { FarmChatConversation } from "@/components/farm/FarmChatConversation";
 import { FarmEconomyPanel } from "@/components/farm/FarmEconomyPanel";
 import { FarmEmotionMeter } from "@/components/farm/FarmEmotionMeter";
@@ -45,6 +49,7 @@ import { FarmPersonSprite } from "@/components/farm/FarmPersonSprite";
 import {
   FarmButton,
   FarmPortraitFrame,
+  FarmPressable,
   FarmSettingsButtonFrame,
   FarmText as Text,
 } from "@/components/farm/FarmSkin";
@@ -61,6 +66,9 @@ import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { COOP_SUPPLIES, coopComfort, type CoopSupply } from "@/utils/farmCoop";
 import { FARM_DECORS, type DecorId } from "@/utils/farmDecor";
 import {
+  COMPOST_PACK_COST,
+  COMPOST_PACK_QTY,
+  CROP_KINDS,
   CROP_META,
   irrigationCost,
   stockCount,
@@ -86,10 +94,12 @@ import {
   offerRemaining,
   qualityOf,
   rareOffer,
+  toolRepairCost,
   type BagStack,
   type FarmGear,
   type Offer,
   type Vendor,
+  type VendorPriceBreakdown,
 } from "@/utils/farmMarket";
 import {
   CONTINUE_FARM_CHAT,
@@ -319,25 +329,27 @@ export function FarmHeaderBar({
   onToggleSfx: () => void;
   onOpenSettings: () => void;
 }) {
+  const pageHeaderHeight = usePageHeaderHeight();
   return (
     <View
       onLayout={({ nativeEvent }) => {
         onLayoutHeight(Math.round(nativeEvent.layout.height));
       }}
-      style={[st.headerContainer, { paddingTop: insetTop + 6 }]}
+      style={[st.headerContainer, { paddingTop: insetTop + PAGE_HEADER_TOP }]}
     >
-      <View style={st.headerRow}>
+      <View style={[st.headerRow, { alignItems: "flex-start" }]}>
         <FarmButton
+          accessibilityLabel="返回"
           onPress={onBack}
           tone="paper"
           variant="icon"
-          style={st.headerBackBtn}
+          style={[st.headerBackBtn, { marginTop: (pageHeaderHeight - 40) / 2 }]}
         >
           <Ionicons name="chevron-back" size={18} color="#76583B" />
         </FarmButton>
         <View style={st.headerTitleBlock}>
-          <View style={st.headerTitleRow}>
-            <Text variant="title" numberOfLines={1} style={st.headerTitleText}>
+          <View style={[st.headerTitleRow, { minHeight: pageHeaderHeight }]}>
+            <Text variant="title" numberOfLines={1} style={[st.headerTitleText, { includeFontPadding: false }]}>
               {shopOpen ? "dark 集市" : "doordoor 农场"}
             </Text>
             <View style={st.headerLevelBadge}>
@@ -353,27 +365,37 @@ export function FarmHeaderBar({
             {`第 ${day} 天 · ${seasonName} · ${clock} ${periodLabel}`}
           </Text>
         </View>
-        <View style={st.headerActions}>
+        <View style={[st.headerActions, { minHeight: pageHeaderHeight }]}>
           <View accessibilityLabel={"dark币 " + coins} style={st.coinPill}>
             <FarmUiIcon name="coin" size={15} />
             <Text style={st.coinText}>{coins}</Text>
           </View>
-          <Pressable
+          <FarmPressable
             accessibilityRole="button"
             accessibilityLabel={sfxOn ? "关闭互动音效" : "开启互动音效"}
-            onPress={onToggleSfx}
-            style={[st.sfxBtn, sfxOn ? st.sfxBtnOn : st.sfxBtnOff]}
+            onPress={() => {
+              tapHaptic();
+              onToggleSfx();
+            }}
+            style={[
+              st.sfxBtn,
+              sfxOn ? st.sfxBtnOn : st.sfxBtnOff,
+            ]}
+            pressedStyle={{ opacity: 0.72 }}
           >
             <Ionicons
               name={sfxOn ? "volume-high" : "volume-mute"}
               size={15}
               color={sfxOn ? "#7E561E" : "#9C8B71"}
             />
-          </Pressable>
+          </FarmPressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="农场设置与记录"
-            onPress={onOpenSettings}
+            onPress={() => {
+              tapHaptic();
+              onOpenSettings();
+            }}
             style={st.settingsBtnWrap}
           >
             {({ pressed }) => (
@@ -692,13 +714,14 @@ export function FarmMapOverlays({
   onTalkFollowed: (who: ResidentId) => void;
   onStopFollow: () => void;
 }) {
+  const reducedMotion = useReducedMotion();
   return (
     <>
       {toast ? (
         <Animated.View
           key={toast.id}
-          entering={FadeInDown.springify()}
-          exiting={FadeOut.duration(160)}
+          entering={reducedMotion ? undefined : FadeInDown.duration(180)}
+          exiting={reducedMotion ? undefined : FadeOut.duration(160)}
           pointerEvents="none"
           style={[
             st.toastWrap,
@@ -714,15 +737,19 @@ export function FarmMapOverlays({
       {showHorrorBanner ? (
         <>
           <View pointerEvents="none" style={st.horrorVignette} />
-          <Pressable
+          <FarmPressable
             accessibilityRole="button"
-            onPress={onOpenHorror}
+            onPress={() => {
+              tapHaptic();
+              onOpenHorror();
+            }}
             style={st.horrorBanner}
+            pressedStyle={{ opacity: 0.82 }}
           >
             <Text style={st.horrorBannerText}>
               ⚠ 恐怖徐睡阴正在院子疯狂打瓦吵全员睡觉！点此赶人 ›
             </Text>
-          </Pressable>
+          </FarmPressable>
         </>
       ) : null}
 
@@ -733,7 +760,7 @@ export function FarmMapOverlays({
           </FarmPortraitFrame>
           <View style={st.followInfo}>
             <View style={st.followTitleRow}>
-              <FarmUiIcon name="camera" size={14} />
+              <FarmBoardIcon name="followCam" size={14} />
               <Text style={st.followTitle}>
                 正在跟拍 {RESIDENTS[followedId].name}
               </Text>
@@ -750,20 +777,28 @@ export function FarmMapOverlays({
               }
             </Text>
           </View>
-          <Pressable
+          <FarmPressable
             accessibilityRole="button"
-            onPress={() => onTalkFollowed(followedId)}
+            onPress={() => {
+              tapHaptic();
+              onTalkFollowed(followedId);
+            }}
             style={st.followTalkBtn}
+            pressedStyle={{ opacity: 0.78 }}
           >
             <Text style={st.followTalkText}>聊聊</Text>
-          </Pressable>
-          <Pressable
+          </FarmPressable>
+          <FarmPressable
             accessibilityRole="button"
-            onPress={onStopFollow}
+            onPress={() => {
+              tapHaptic();
+              onStopFollow();
+            }}
             style={st.followExitBtn}
+            pressedStyle={{ opacity: 0.78 }}
           >
             <Text style={st.followExitText}>退出</Text>
-          </Pressable>
+          </FarmPressable>
         </View>
       ) : null}
     </>
@@ -790,6 +825,7 @@ export function FarmShopSectionContent({
   stacks,
   compost,
   vendorPrice,
+  vendorPriceDetail,
   onSmithService,
   onImproveIrrigation,
   onBuyCoopSupply,
@@ -802,6 +838,9 @@ export function FarmShopSectionContent({
   onMakeRecipe,
   onBuildKitchen,
   onRescueSeeds,
+  onPayMaintenance,
+  onHostFeast,
+  onBuyCompostPack,
 }: {
   vendor: Vendor;
   section: "trade" | "requests" | "sell" | "guide" | "craft";
@@ -818,6 +857,7 @@ export function FarmShopSectionContent({
   stacks: readonly BagStack[];
   compost: number;
   vendorPrice: (vendor: Vendor, price: number) => number;
+  vendorPriceDetail?: (vendor: Vendor, price: number) => VendorPriceBreakdown;
   onSmithService: (
     service: "bag" | "can" | "bagRepair" | "canRepair" | "hoe",
   ) => void;
@@ -827,7 +867,7 @@ export function FarmShopSectionContent({
   onResolveRequest: (params: {
     vendor: Vendor;
     date: string;
-    requestCrop: "radish" | "wheat" | "carrot";
+    requestCrop: CropKind;
     amount: number;
     reward: number;
     request: FarmGear["requests"][Vendor];
@@ -839,6 +879,9 @@ export function FarmShopSectionContent({
   onMakeRecipe: (recipe: Recipe) => void;
   onBuildKitchen: () => void;
   onRescueSeeds: () => void;
+  onPayMaintenance?: () => void;
+  onHostFeast?: () => void;
+  onBuyCompostPack?: () => void;
 }) {
   const goal: FarmActivity | null =
     vendor === "farmer"
@@ -850,13 +893,22 @@ export function FarmShopSectionContent({
           : null;
   const daily = restoreJournal(journal, now);
   const date = realDate(now);
-  const requestIndex =
-    (new Date(now).getDate() + VENDORS.indexOf(vendor)) % 3;
-  const requestCrop = (["radish", "wheat", "carrot"] as const)[requestIndex];
-  const amount = 2 + requestIndex;
+  const eligibleRequestCrops = CROP_KINDS.filter(
+    (k) => CROP_META[k].level <= level && qualityOf(k) <= 2,
+  );
+  const requestPool = eligibleRequestCrops.length
+    ? eligibleRequestCrops
+    : (["radish", "wheat"] as const);
+  const requestSeed = new Date(now).getDate() + VENDORS.indexOf(vendor);
+  const requestCrop = requestPool[requestSeed % requestPool.length]!;
+  const amount = 2 + (requestSeed % 2);
   const reward = Math.round(CROP_META[requestCrop].sell * amount * 1.65);
   const request =
     gear.requests[vendor]?.day === date ? gear.requests[vendor] : undefined;
+  const priceOf = (base: number) =>
+    vendorPriceDetail
+      ? vendorPriceDetail(vendor, base)
+      : { base, finalPrice: vendorPrice(vendor, base), autoPercent: 0, dealPercent: 0, totalDiscountPercent: 0, markupPercent: 0, attemptsUsed: 0, attemptsLeft: 3, dealUntil: 0 };
   const services = [
     {
       id: "bag",
@@ -868,9 +920,9 @@ export function FarmShopSectionContent({
       label: "升级水壶至" + (CAN_TIERS[canUpgrade + 1] ?? ""),
       price: UPGRADE_PRICES[canUpgrade],
     },
-    { id: "bagRepair", label: "维修背包", price: gear.bagWear },
-    { id: "canRepair", label: "水壶除锈", price: gear.rust },
-    { id: "hoe", label: "修理锄头", price: 40 - gear.hoe },
+    { id: "bagRepair", label: "维修背包", price: toolRepairCost("bagRepair", gear, canUpgrade) },
+    { id: "canRepair", label: "水壶除锈", price: toolRepairCost("canRepair", gear, canUpgrade) },
+    { id: "hoe", label: "修理锄头", price: toolRepairCost("hoe", gear, canUpgrade) },
   ] as const;
 
   return (
@@ -886,23 +938,36 @@ export function FarmShopSectionContent({
           </Text>
           {services
             .filter((item) => item.price)
-            .map((item) => (
-              <FarmButton
-                key={item.id}
-                label={
-                  item.label +
-                  " · " +
-                  vendorPrice(vendor, item.price) +
-                  " dark币"
-                }
-                disabled={coins < vendorPrice(vendor, item.price)}
-                onPress={() => onSmithService(item.id)}
-              />
-            ))}
+            .map((item) => {
+              const info = priceOf(item.price!);
+              return (
+                <View key={item.id} style={st.shopRow}>
+                  <View style={st.shopRowBody}>
+                    <Text>{item.label}</Text>
+                    {info.finalPrice !== info.base ? (
+                      <Text style={st.shopSubText}>
+                        原价{" "}
+                        <Text style={{ textDecorationLine: "line-through" }}>
+                          {info.base}
+                        </Text>{" "}
+                        → 现价 {info.finalPrice} dark币
+                      </Text>
+                    ) : null}
+                  </View>
+                  <FarmButton
+                    label={`${info.finalPrice} dark币`}
+                    disabled={coins < info.finalPrice}
+                    onPress={() => onSmithService(item.id)}
+                  />
+                </View>
+              );
+            })}
           {economy.irrigation < 3 ? (
             <FarmButton
-              label={
-                "保水改良 · " + irrigationCost(economy.irrigation) + " dark币"
+              label={`保水改良 · Lv.${economy.irrigation + 2} · ${irrigationCost(economy.irrigation)} dark币`}
+              disabled={
+                level < economy.irrigation + 2 ||
+                coins < irrigationCost(economy.irrigation)
               }
               onPress={() => onImproveIrrigation("smith")}
             />
@@ -914,28 +979,30 @@ export function FarmShopSectionContent({
           <Text variant="label">
             鸡窝用品 · 舒适度 {coopComfort(gear.coop)}/100
           </Text>
-          {(Object.keys(COOP_SUPPLIES) as CoopSupply[]).map((id) => (
-            <View key={id} style={st.shopRow}>
-              <View style={st.shopRowBody}>
-                <Text>{COOP_SUPPLIES[id].label}</Text>
-                <Text style={st.shopSubText}>
-                  舒适度 +{COOP_SUPPLIES[id].comfort}
-                </Text>
+          {(Object.keys(COOP_SUPPLIES) as CoopSupply[]).map((id) => {
+            const info = priceOf(COOP_SUPPLIES[id].price);
+            return (
+              <View key={id} style={st.shopRow}>
+                <View style={st.shopRowBody}>
+                  <Text>{COOP_SUPPLIES[id].label}</Text>
+                  <Text style={st.shopSubText}>
+                    舒适度 +{COOP_SUPPLIES[id].comfort}
+                    {!gear.coop[id] && info.finalPrice !== info.base ? " · 原价 " : ""}
+                    {!gear.coop[id] && info.finalPrice !== info.base ? (
+                      <Text style={{ textDecorationLine: "line-through" }}>
+                        {info.base}
+                      </Text>
+                    ) : null}
+                  </Text>
+                </View>
+                <FarmButton
+                  label={gear.coop[id] ? "已安装" : `${info.finalPrice} dark币`}
+                  disabled={Boolean(gear.coop[id]) || coins < info.finalPrice}
+                  onPress={() => onBuyCoopSupply(id)}
+                />
               </View>
-              <FarmButton
-                label={
-                  gear.coop[id]
-                    ? "已安装"
-                    : vendorPrice(vendor, COOP_SUPPLIES[id].price) + " dark币"
-                }
-                disabled={
-                  Boolean(gear.coop[id]) ||
-                  coins < vendorPrice(vendor, COOP_SUPPLIES[id].price)
-                }
-                onPress={() => onBuyCoopSupply(id)}
-              />
-            </View>
-          ))}
+            );
+          })}
         </View>
       ) : null}
       {vendor === "traveler" && section === "trade" ? (
@@ -947,7 +1014,8 @@ export function FarmShopSectionContent({
           const name = offer.crop
             ? CROP_ART[offer.crop].label + "种子"
             : EXTRA_NAMES[offer.extra!];
-          const price = vendorPrice(vendor, offer.price);
+          const info = priceOf(offer.price);
+          const price = info.finalPrice;
           const needsSlot = offer.crop
             ? seeds[offer.crop] % 64 === 0
             : gear.extras[offer.extra!] % 64 === 0;
@@ -967,15 +1035,19 @@ export function FarmShopSectionContent({
               <View style={st.shopRowBody}>
                 <Text>
                   {name} · 剩 {left}
+                  {info.finalPrice !== info.base ? " · 原价 " : ""}
+                  {info.finalPrice !== info.base ? (
+                    <Text style={{ textDecorationLine: "line-through" }}>
+                      {info.base}
+                    </Text>
+                  ) : null}
                 </Text>
                 {offer.crop ? (
                   <Text>
                     {QUALITY[qualityOf(offer.crop)].label} · Lv.
                     {CROP_META[offer.crop].level} 可播种
                     {rareOffer(offer)
-                      ? " · Lv." +
-                        offerLevel(offer) +
-                        " 可购买 · 稀有商品每日共限购1份"
+                      ? " · 稀有商品每日共限购1份"
                       : ""}
                   </Text>
                 ) : null}
@@ -1050,6 +1122,31 @@ export function FarmShopSectionContent({
           onPress={() => onSelectCompost(vendor)}
         />
       ) : null}
+      {vendor === "chemist" && section === "trade" && onBuyCompostPack ? (() => {
+        const packInfo = priceOf(COMPOST_PACK_COST);
+        return (
+          <View style={st.shopRow}>
+            <MarketIcon index={5} />
+            <View style={st.shopRowBody}>
+              <Text>
+                农协精制有机肥包 ×{COMPOST_PACK_QTY}
+                {packInfo.finalPrice !== packInfo.base ? " · 原价 " : ""}
+                {packInfo.finalPrice !== packInfo.base ? (
+                  <Text style={{ textDecorationLine: "line-through" }}>
+                    {packInfo.base}
+                  </Text>
+                ) : null}
+              </Text>
+              <Text style={st.shopSubText}>每份可使作物加速 25% 并稳定产出优质品</Text>
+            </View>
+            <FarmButton
+              label={`${packInfo.finalPrice} dark币 · 买 1`}
+              disabled={coins < packInfo.finalPrice}
+              onPress={onBuyCompostPack}
+            />
+          </View>
+        );
+      })() : null}
       {vendor === "farmer" && section !== "trade" ? (
         <FarmEconomyPanel
           mode={
@@ -1072,6 +1169,8 @@ export function FarmShopSectionContent({
           onKitchen={onBuildKitchen}
           onRescue={onRescueSeeds}
           onIrrigation={() => onImproveIrrigation(vendor)}
+          onPayMaintenance={onPayMaintenance}
+          onHostFeast={onHostFeast}
         />
       ) : null}
     </>
@@ -1083,6 +1182,7 @@ export function FarmShopSectionContent({
 /* -------------------------------------------------------------------------- */
 
 export function FarmPersonalChatSheet({
+  visible,
   speaker,
   speakerName,
   speakerMood,
@@ -1097,7 +1197,6 @@ export function FarmPersonalChatSheet({
   dailyWishes,
   chatBusy,
   canContinueChat,
-  chatMaxH,
   economy,
   coins,
   followUp,
@@ -1115,10 +1214,14 @@ export function FarmPersonalChatSheet({
   onDeleteEpisode,
   onGiveCrop,
   onGiveDish,
+  charmCount = 0,
+  onGiveCharm,
   onFulfillWish,
   onChangeDraft,
   onSendDraft,
+  onExited,
 }: {
+  visible?: boolean;
   speaker: Speaker | null;
   speakerName: string;
   speakerMood: string;
@@ -1133,7 +1236,6 @@ export function FarmPersonalChatSheet({
   dailyWishes: readonly ResidentWish[];
   chatBusy: boolean;
   canContinueChat: boolean;
-  chatMaxH: number;
   economy: Economy;
   coins: number;
   followUp: ResidentConversation | null;
@@ -1151,16 +1253,20 @@ export function FarmPersonalChatSheet({
   onDeleteEpisode: (who: Speaker, id: string) => void;
   onGiveCrop: (who: ResidentId, crop: CropKind) => void;
   onGiveDish: (who: ResidentId, recipe: Recipe) => void;
+  charmCount?: number;
+  onGiveCharm?: (who: ResidentId) => void;
   onFulfillWish: (wish: ResidentWish) => void;
   onChangeDraft: (text: string) => void;
   onSendDraft: () => void;
+  onExited?: () => void;
 }) {
   const memoryCount =
     (chatMemory.playerFacts?.length ?? 0) + (chatMemory.episodes?.length ?? 0);
 
   return (
-    <FarmNPCSheet visible={speaker !== null} onClose={onClose}>
+    <FarmNPCSheet compact visible={visible ?? speaker !== null} onClose={onClose} onExited={onExited}>
       <View style={st.personalChatSurface}>
+        <ScrollView style={{ flexGrow: 0, flexShrink: 1 }} keyboardShouldPersistTaps="handled">
         <FarmNPCHeader
           portrait={
             <FarmPersonSprite
@@ -1244,12 +1350,14 @@ export function FarmPersonalChatSheet({
           <View style={st.emotionMeterWrap}>
             <FarmEmotionMeter
               emotion={getResidentEmotion(chatMemory, speaker, now)}
+              compact
             />
           </View>
         ) : null}
 
         <ScrollView
           horizontal
+          style={{ flexGrow: 0 }}
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={st.topicStripContent}
@@ -1292,36 +1400,38 @@ export function FarmPersonalChatSheet({
           ))}
         </ScrollView>
 
+        {speaker && !memoryBookOpen ? (
+          <Collapse open={giftBarOpen}>
+            <FarmGiftBar
+              who={speaker}
+              economy={economy}
+              coins={coins}
+              charmCount={charmCount}
+              wish={dailyWishes.find((w) => w.resident === speaker && !w.fulfilled)}
+              onGiveCrop={(crop) => onGiveCrop(speaker, crop)}
+              onGiveDish={(recipe) => onGiveDish(speaker, recipe)}
+              onGiveCharm={onGiveCharm ? () => onGiveCharm(speaker) : undefined}
+              onFulfillWish={onFulfillWish}
+            />
+          </Collapse>
+        ) : null}
+        {followUp && !memoryBookOpen ? (
+          <Text style={st.followUpPrompt}>
+            接着问{RESIDENTS[followUp.participants[1]].name}：{followUp.discussion?.question}
+          </Text>
+        ) : null}
+        </ScrollView>
+
         {memoryBookOpen ? (
           <FarmMemoryBook
             who={speaker ?? "gu"}
             memory={chatMemory}
-            maxHeight={Math.max(200, chatMaxH + 46)}
             onDeleteFact={(key) => onDeleteFact(speaker ?? "gu", key)}
             onDeleteEpisode={(id) => onDeleteEpisode(speaker ?? "gu", id)}
           />
         ) : (
-          <>
-            {giftBarOpen && speaker ? (
-              <FarmGiftBar
-                who={speaker}
-                economy={economy}
-                coins={coins}
-                wish={dailyWishes.find(
-                  (w) => w.resident === speaker && !w.fulfilled,
-                )}
-                onGiveCrop={(crop) => onGiveCrop(speaker, crop)}
-                onGiveDish={(recipe) => onGiveDish(speaker, recipe)}
-                onFulfillWish={onFulfillWish}
-              />
-            ) : null}
-            {followUp ? (
-              <Text style={st.followUpPrompt}>
-                接着问{RESIDENTS[followUp.participants[1]].name}：
-                {followUp.discussion?.question}
-              </Text>
-            ) : null}
             <FarmChatConversation
+              key={speaker}
               messages={messages}
               busy={chatBusy}
               value={draft}
@@ -1338,11 +1448,9 @@ export function FarmPersonalChatSheet({
                     ? "补充线索或输入新的追问…"
                     : `和${speakerName}聊天，或请他打水、浇地、带话…`
               }
-              maxHeight={chatMaxH}
               inputRef={chatInputRef}
               hint={chatHint || (chatOffline ? "本轮使用本地对白" : undefined)}
             />
-          </>
         )}
       </View>
     </FarmNPCSheet>

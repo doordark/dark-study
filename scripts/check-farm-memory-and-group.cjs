@@ -279,6 +279,22 @@ for (const viewportWidth of [320, 393, 520]) {
   assert(placed[0].top >= 10 && placed[0].tail !== 'bottom', `top-edge bubble flips below/side at width ${viewportWidth}`);
 }
 
+{
+  const bubble = { id: 'weigang', left: 100, top: 370, width: 180, height: 60, tail: 'bottom', tailOffset: 90 };
+  const bounds = { width: 360, top: 120, bottom: 640 };
+  const initial = space.followFarmSpeechBubble(bubble, bounds, 54, { x: 190, headY: 440, footY: 485 }, { x: 0, y: 0 }, 48);
+  const moving = space.followFarmSpeechBubble(bubble, bounds, 54, { x: 212, headY: 455, footY: 500 }, { x: 22, y: 15 }, 48);
+  assert(initial.attached && moving.attached);
+  assert.equal(moving.left - initial.left, 22, 'speech follows the rendered actor between engine ticks');
+  assert.equal(moving.top - initial.top, 15);
+  assert.equal(moving.left + moving.tailOffset, 212);
+  const nearEdge = space.followFarmSpeechBubble(bubble, bounds, 54, { x: 345, headY: 455, footY: 500 }, { x: 155, y: 15 }, 48);
+  assert.equal(nearEdge.left + bubble.width, 354);
+  assert(nearEdge.attached, 'viewport clamping keeps the tail near the speaker');
+  const stray = space.followFarmSpeechBubble({ ...bubble, top: 120, tail: 'left' }, bounds, 54, { x: 70, headY: 440, footY: 485 }, { x: 0, y: 0 }, 48);
+  assert(!stray.attached, 'a corner card far from a speaker by the pond is never shown');
+}
+
 // 5. Memory Book Deletion, Group Chat Persistence, Group Action Extraction & Targeted Resident Interact
 const trimmedFacts = persona.removePlayerFact(yujieMem, '音乐偏好');
 assert.equal(trimmedFacts.playerFacts.length, 1, 'removePlayerFact deletes selected fact cleanly');

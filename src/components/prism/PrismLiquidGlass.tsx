@@ -16,9 +16,12 @@ import Animated, {
 
 import {
   NativeLiquidGlassView,
+  supportsNativeLiquidGlassPause,
   type NativeLiquidGlassViewProps,
 } from "@/components/LiquidGlassNative";
 import {
+  useGlassSamplingHidden,
+  useGlassSamplingPaused,
   useGlassTarget,
   useGlassTargetId,
 } from "@/components/prism/GlassTargetContext";
@@ -119,8 +122,13 @@ export function resolvePrismSurfaceFill(
 }
 
 export function usePrismSurfaceFill(level: SurfaceLevel) {
-  const { colorScheme } = usePrismTheme();
-  return resolvePrismSurfaceFill(colorScheme, level, usePrismGlassMode());
+  const { colorScheme, minimalMode } = usePrismTheme();
+  const mode = usePrismGlassMode();
+  return resolvePrismSurfaceFill(
+    colorScheme,
+    level,
+    minimalMode && mode === "none" ? "standard" : mode,
+  );
 }
 
 export function resolvePrismNestedFill(
@@ -138,10 +146,15 @@ export function resolvePrismNestedFill(
 }
 
 export function usePrismNestedFill(level: SurfaceLevel) {
-  const { colorScheme } = usePrismTheme();
+  const { colorScheme, minimalMode } = usePrismTheme();
   const mode = usePrismGlassMode();
   const inSheet = useIsInSheet();
-  return resolvePrismNestedFill(colorScheme, level, mode, { inSheet });
+  return resolvePrismNestedFill(
+    colorScheme,
+    level,
+    minimalMode && !inSheet && mode === "none" ? "standard" : mode,
+    { inSheet },
+  );
 }
 
 export function resolvePrismCardFallbackStyle(
@@ -176,22 +189,25 @@ export function resolvePrismCardFallbackStyle(
 }
 
 export function usePrismCardSurface(glass = true) {
-  const { colorScheme } = usePrismTheme();
+  const { colorScheme, minimalMode } = usePrismTheme();
   const inSheet = useIsInSheet();
   const mode = usePrismGlassMode();
   const target = useGlassTarget();
   const surfaceLevel = useSurfaceLevel();
   const topLevel = surfaceLevel === "page";
   const level = nextSurfaceLevel(surfaceLevel);
-  const useGlass = glass && topLevel && !inSheet && mode === "ultra" &&
+  const minimal = Boolean(minimalMode) && glass && topLevel && !inSheet;
+  const useGlass = !minimal && glass && topLevel && !inSheet && mode === "ultra" &&
     (Platform.OS === "ios" || (androidVersion >= 31 && !!target));
-  const fallbackStyle = !glass || mode === "none"
-    ? resolvePrismCardFallbackStyle(colorScheme, "none", { level })
-    : topLevel
-      ? resolvePrismCardFallbackStyle(colorScheme, mode, { inSheet, level })
-      : { backgroundColor: resolvePrismNestedFill(colorScheme, level, mode, { inSheet }) };
+  const fallbackStyle: ViewStyle = minimal
+    ? { backgroundColor: "transparent" }
+    : !glass || mode === "none"
+      ? resolvePrismCardFallbackStyle(colorScheme, "none", { level })
+      : topLevel
+        ? resolvePrismCardFallbackStyle(colorScheme, mode, { inSheet, level })
+        : { backgroundColor: resolvePrismNestedFill(colorScheme, level, mode, { inSheet }) };
 
-  return { useGlass, level, fallbackStyle };
+  return { useGlass, minimal, level, fallbackStyle };
 }
 
 export function resolvePrismSheetFill(scheme: PrismColorScheme) {
@@ -243,6 +259,8 @@ export function PrismLiquidGlass({
   const { brightness, isDark, colorScheme } = usePrismTheme();
   const glassTarget = useGlassTarget();
   const glassTargetId = useGlassTargetId();
+  const samplingPaused = useGlassSamplingPaused();
+  const samplingHidden = useGlassSamplingHidden();
 
   const effectiveMode = usePrismGlassMode(mode);
 
@@ -327,7 +345,10 @@ export function PrismLiquidGlass({
         allowTargetLookup: !isLens && !!glassTarget,
         preset,
         refreshToken,
-        qualityTier: resolved.qualityTier,
+        qualityTier:
+          !supportsNativeLiquidGlassPause && samplingHidden
+            ? "none"
+            : resolved.qualityTier,
         blurRadius: resolved.blur,
         cornerRadius: radius,
         isDark,
@@ -361,6 +382,7 @@ export function PrismLiquidGlass({
         glowReach: effectiveGlow?.reach ?? 1,
         glowWash: effectiveGlow?.wash ?? 0,
         lensZoom: resolved.lensZoom,
+        ...(supportsNativeLiquidGlassPause ? { paused: samplingPaused } : null),
       };
       return (
         <>
@@ -379,7 +401,7 @@ export function PrismLiquidGlass({
       );
     }
 
-    if (canUseFallbackBlur && iosBlurIntensity > 0) {
+    if (canUseFallbackBlur && !samplingHidden && iosBlurIntensity > 0) {
       return (
         <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <BlurView

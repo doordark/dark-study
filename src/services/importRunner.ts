@@ -1,13 +1,15 @@
+import { fetch as fetchStream } from "expo/fetch";
 import * as Linking from "expo-linking";
 import * as Network from "expo-network";
 
 import { prismAlert } from "@/components/prism/PrismAlertHost";
+import { isAiConfigured } from "@/constants/aiProviders";
 
 import {
   recognizeGrades,
   recognizePeriods,
   recognizeScheduleFromText,
-} from "@/services/ai";
+} from "@/services/aiImport";
 import {
   PermissionDeniedError,
   pickImageFromCamera,
@@ -19,19 +21,23 @@ import { runImageImportTask } from "@/services/imageImportTask";
 import {
   recognizeGradesFromTextOffline,
   recognizePeriodsFromTextOffline,
+  recognizeScheduleFromEduPage,
   recognizeScheduleFromTextOffline,
 } from "@/services/offlineImport";
 import { useImportTask, type TaskKind } from "@/store/useImportTask";
 import { useSettings } from "@/store/useSettings";
 import { useStore } from "@/store/useStore";
 import type { GradeDraft, Period, Schedule, SemesterKind } from "@/types";
+import { readBoundedResponseText, withRequestDeadline } from "@/utils/boundedResponse";
+import type { EduPageTable } from "@/utils/eduPage";
 import { toIsoDate } from "@/utils/time";
 
 export type ImportFrom = "image" | "camera" | "text" | "paste";
 
-const HTTP_URL_RE = /https?:\/\/[^\s"'<>]+/i;
+const DIRECT_LINK_RE = /(?:https?|webcal):\/\/[^\s"'<>]+/i;
 const LOGIN_PAGE_RE = /统一身份认证|cas\/login|sso\/login|<input[^>]+type=["']?password|登录.*密码/i;
 const DIRECT_LINK_TIMEOUT_MS = 18_000;
+const DIRECT_LINK_BYTE_LIMIT = 5_000_000;
 
 /** 统一检测网络可用性：连不上或不可达都按离线处理 */
 export async function isDeviceOnline(): Promise<boolean> {
@@ -119,9 +125,10 @@ export async function runTextImportTask(
     return s.seq === seq && s.status === "analyzing" && !signal.aborted;
   };
 
-  const { apiKey, gpaScale } = useSettings.getState();
+  const settings = useSettings.getState();
+  const { apiKey, gpaScale } = settings;
   const online = await isDeviceOnline();
-  const wantAI = online && !!apiKey;
+  const wantAI = online && isAiConfigured(settings);
 
   try {
     if (kind === "schedule") {
@@ -304,7 +311,19 @@ export async function runTextImportTask(
   }
 }
 
-/** 教务直接导入：支持 .ics 订阅直链、公开教务课表链接或直接粘贴 WakeUp/教务导出文本 */
+export function previewSchoolSchedule(tables: EduPageTable[]) {
+  const task = useImportTask.getState();
+  if (task.status === "analyzing") {
+    task.setExpanded(true);
+    return;
+  }
+  const { context } = activeScheduleContext();
+  const schedule = recognizeScheduleFromEduPage(tables, context);
+  task.open("schedule", "学校教务课表");
+  task.complete({ type: "schedule", schedule }, `已读取 ${schedule.courses.length} 条上课记录，请核对后导入`);
+}
+
+/** 公开课表、.ics 订阅直链或分享数据导入。 */
 export async function runDirectLinkImportTask(rawInput: string): Promise<void> {
   const trimmed = rawInput.trim();
   if (!trimmed) {
@@ -315,32 +334,27 @@ export async function runDirectLinkImportTask(rawInput: string): Promise<void> {
     return;
   }
 
-  const urlMatch = trimmed.match(HTTP_URL_RE);
+  const urlMatch = /^(?:<|\{|\[)/.test(trimmed) ? null : trimmed.match(DIRECT_LINK_RE);
   if (!urlMatch) {
     await runTextImportTask("schedule", trimmed, {
-      sourceLabel: "教务直接导入",
+      sourceLabel: "链接或分享数据",
     });
     return;
   }
 
-  const targetUrl = urlMatch[0];
+  const targetUrl = urlMatch[0].replace(/^webcal:/i, "https:");
   const task = useImportTask.getState();
   if (task.status === "analyzing") {
     task.setExpanded(true);
     return;
   }
 
-  const signal = task.open("schedule", "教务直接导入");
+  const signal = task.open("schedule", "课表链接");
   const seq = useImportTask.getState().seq;
   const stillActive = () => {
     const s = useImportTask.getState();
     return s.seq === seq && s.status === "analyzing" && !signal.aborted;
   };
-
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
-  const controller = new AbortController();
-  const onParentAbort = () => controller.abort();
-  signal.addEventListener("abort", onParentAbort, { once: true });
 
   try {
     const online = await isDeviceOnline();
@@ -351,26 +365,17 @@ export async function runDirectLinkImportTask(rawInput: string): Promise<void> {
     if (!stillActive()) return;
 
     task.setPhase("正在从链接获取课表数据…", 28);
-    timeoutId = setTimeout(() => controller.abort(), DIRECT_LINK_TIMEOUT_MS);
-
-    const res = await fetch(targetUrl, {
-      signal: controller.signal,
-      headers: {
-        Accept: "text/calendar,application/json,text/html,text/plain,*/*",
-      },
+    const bodyText = await withRequestDeadline(DIRECT_LINK_TIMEOUT_MS, signal, async requestSignal => {
+      const response = await fetchStream(targetUrl, {
+        signal: requestSignal,
+        headers: { Accept: "text/calendar,application/json,text/html,text/plain,*/*" },
+      });
+      if (!response.ok) {
+        throw new Error("链接请求失败（HTTP " + response.status + "），请确认链接无需登录且可公开访问");
+      }
+      return (await readBoundedResponseText(response, DIRECT_LINK_BYTE_LIMIT, "链接返回内容超过 5 MB，请缩小导入范围")).trim();
     });
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-      timeoutId = null;
-    }
-
     if (!stillActive()) return;
-    if (!res.ok) {
-      task.fail(`链接请求失败（HTTP ${res.status}），请确认链接无需登录且可公开访问`);
-      return;
-    }
-
-    const bodyText = (await res.text()).trim();
     if (!bodyText) {
       task.fail("链接返回内容为空，请检查导入链接是否正确");
       return;
@@ -392,15 +397,15 @@ export async function runDirectLinkImportTask(rawInput: string): Promise<void> {
       } catch {
         if (LOGIN_PAGE_RE.test(bodyText)) {
           task.fail(
-            "该链接需要登录认证，无法直接拉取。请点右上角「?」查看指南，使用只读脚本或导出文件导入",
+            "这个链接需要登录。请返回课表导入页，使用「打开学校教务」登录后读取个人课表。",
           );
           return;
         }
-        const { apiKey } = useSettings.getState();
-        if (apiKey) {
+        const settings = useSettings.getState();
+        if (isAiConfigured(settings)) {
           schedule = await recognizeScheduleFromText(
             bodyText,
-            apiKey,
+            settings.apiKey,
             context,
             signal,
           );
@@ -414,7 +419,7 @@ export async function runDirectLinkImportTask(rawInput: string): Promise<void> {
     if (!schedule.courses.length) {
       task.fail(
         LOGIN_PAGE_RE.test(bodyText)
-          ? "该链接需要登录认证，无法直接拉取。请点右上角「?」查看指南"
+          ? "这个链接需要登录。请返回课表导入页，使用「打开学校教务」。"
           : "未在链接内容中识别到课程，请核对链接或改用文件/粘贴导入",
       );
       return;
@@ -437,9 +442,6 @@ export async function runDirectLinkImportTask(rawInput: string): Promise<void> {
         ? error.message
         : "链接拉取或解析失败，请确认链接可直接访问",
     );
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
-    signal.removeEventListener("abort", onParentAbort);
   }
 }
 
@@ -490,7 +492,8 @@ export async function startMediaImport(
       uri: i.uri,
     }));
 
-    const { apiKey, gpaScale } = useSettings.getState();
+    const settings = useSettings.getState();
+    const { apiKey, gpaScale } = settings;
     const store = useStore.getState();
     const sourceLabel =
       batchImages.length > 1 ? `${batchImages.length} 张照片` : "照片";
@@ -503,6 +506,7 @@ export async function startMediaImport(
         type: "schedule",
         images: batchImages,
         apiKey,
+        aiSettings: settings,
         isOnline: isDeviceOnline,
         context,
       });
@@ -515,6 +519,7 @@ export async function startMediaImport(
         type: "periods",
         images: batchImages,
         apiKey,
+        aiSettings: settings,
         isOnline: isDeviceOnline,
         scheduleId,
         periodScope: opts?.periodScope,
@@ -533,6 +538,7 @@ export async function startMediaImport(
       type: "grades",
       images: batchImages,
       apiKey,
+      aiSettings: settings,
       isOnline: isDeviceOnline,
       semester,
       yearId,

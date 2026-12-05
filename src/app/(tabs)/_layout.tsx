@@ -1,9 +1,10 @@
-import Animated, { cancelAnimation, useAnimatedStyle, useReducedMotion, useSharedValue } from "react-native-reanimated";
+import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
+import { Freeze } from "react-freeze";
+import { useIsFocused } from "expo-router";
 import { useSettings } from "@/store/useSettings";
 import { TabList, Tabs, TabSlot, TabTrigger, useTabTrigger } from "expo-router/ui";
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { Keyboard, Platform, StyleSheet } from "react-native";
-import { Screen } from "react-native-screens";
+import React, { startTransition, Suspense, useCallback, useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import { Keyboard, Platform, StyleSheet, View, useWindowDimensions } from "react-native";
 
 import { Backdrop } from "@/components/Backdrop";
 import {
@@ -11,10 +12,13 @@ import {
   PrismNavigationDock,
   type PrismDockDestination,
 } from "@/components/prism";
+import { GlassSamplingScope } from "@/components/prism/GlassTargetContext";
 import { AssistantFloatingOrb } from "@/components/assistant/AssistantFloatingOrb";
+import { LazyNightSky } from "@/components/schedule/lazyScheduleModals";
 import { ScheduleEditSheet } from "@/components/schedule/ScheduleEditSheet";
-import { useMainTabChromeVisible } from "@/hooks/useMainTabChrome";
-import { getTabEnterStyle, tabEnterTiming } from "@/hooks/useTabEnterMotion";
+import { useInlineTabChromeVisible } from "@/hooks/useMainTabChrome";
+import { useNightSkyHost } from "@/hooks/useNightSkyHost";
+import { getTabLayerStyle, useTabTransition, type TabTransition } from "@/hooks/useTabEnterMotion";
 
 type RealTabName = "index" | "grades" | "more" | "settings";
 
@@ -79,26 +83,61 @@ const DOCK_ITEMS: readonly DockSlotMeta[] = [
   },
 ] as const;
 
-const renderTab: NonNullable<ComponentProps<typeof TabSlot>["renderFn"]> = (
-  descriptor, { isFocused, loaded, detachInactiveScreens },
-) => {
-  const { lazy = true, unmountOnBlur } = descriptor.options;
-  if (!isFocused && (unmountOnBlur || (lazy && !loaded))) return null;
+function TabFreeze({ freeze, children }: { freeze: boolean; children: ReactNode }) {
+  const [frozen, setFrozen] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setFrozen(freeze), 0);
+    return () => clearTimeout(timer);
+  }, [freeze]);
+  return <Freeze freeze={freeze && frozen}>{children}</Freeze>;
+}
+
+function TabPage({ index, frame, width, progress, active, transitioning, ready, samplingPaused, focused, onReady, children }: {
+  index: number;
+  frame: SharedValue<TabTransition>;
+  width: number;
+  progress: SharedValue<number>;
+  active: boolean;
+  transitioning: boolean;
+  ready: boolean;
+  samplingPaused: boolean;
+  focused: boolean;
+  onReady: (index: number) => void;
+  children: ReactNode;
+}) {
+  const motion = useAnimatedStyle(() => getTabLayerStyle(index, frame.get(), progress.get(), width));
   return (
-    <Screen
-      enabled={detachInactiveScreens}
-      activityState={isFocused ? 2 : 0}
-      freezeOnBlur={detachInactiveScreens}
-      style={[styles.tabScreen, isFocused ? styles.focusedTab : styles.inactiveTab]}
+    <Animated.View
+      onLayout={({ nativeEvent: { layout } }) => {
+        if (layout.width > 0 && layout.height > 0) onReady(index);
+      }}
+      needsOffscreenAlphaCompositing={transitioning && active}
+      pointerEvents={focused ? "auto" : "none"}
+      accessibilityElementsHidden={!focused}
+      importantForAccessibility={focused ? "auto" : "no-hide-descendants"}
+      style={[StyleSheet.absoluteFill, motion]}
     >
-      {descriptor.render()}
-    </Screen>
+      <GlassSamplingScope paused={samplingPaused} hidden={!active}>
+        <TabFreeze freeze={!active && ready}>{children}</TabFreeze>
+      </GlassSamplingScope>
+    </Animated.View>
   );
-};
+}
+
+function NightSkyOverlayHost() {
+  const props = useNightSkyHost((s) => s.props);
+  if (!props) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyNightSky {...props} />
+    </Suspense>
+  );
+}
 
 function TabsGlassChrome() {
   const { switchTab, getTrigger } = useTabTrigger({ name: "index" });
-  const showChrome = useMainTabChromeVisible();
+  const tabsFocused = useIsFocused();
+  const inlineChromeVisible = useInlineTabChromeVisible();
 
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [editSheetOpen, setEditSheetOpen] = useState(false);
@@ -143,33 +182,107 @@ function TabsGlassChrome() {
   );
 
   const tabAnimation = useSettings((s) => s.tabAnimation);
-  const reducedMotion = useReducedMotion();
-  const progress = useSharedValue(1);
-  const direction = useSharedValue(1);
-  const previousIndex = useRef(selectedIndex);
-  const prepared = useRef<number | null>(null);
-  const slotMotion = useAnimatedStyle(() =>
-    getTabEnterStyle(progress.get(), tabAnimation, direction.get()),
-  );
+  const minimalMode = useSettings((s) => s.minimalMode);
+  const { width } = useWindowDimensions();
+  const [readyTabs, setReadyTabs] = useState<ReadonlySet<number>>(() => new Set());
+  const [prewarmedTabs, setPrewarmedTabs] = useState<ReadonlySet<number>>(() => new Set());
+  const markTabReady = useCallback((index: number) => {
+    setReadyTabs(previous => previous.has(index) ? previous : new Set([...previous, index]));
+  }, []);
+  const { frame, from, to, progress } = useTabTransition(selectedIndex, tabAnimation, readyTabs.has(selectedIndex));
+  const [minimalModePendingWake, setMinimalModePendingWake] = useState(false);
+  const [prevMinimalMode, setPrevMinimalMode] = useState(minimalMode);
+  const [prevFromTab, setPrevFromTab] = useState<number | null>(from);
+  const [dockRefreshToken, setDockRefreshToken] = useState(0);
 
-  useLayoutEffect(() => {
-    const previous = previousIndex.current;
-    previousIndex.current = selectedIndex;
-    if (reducedMotion) {
-      prepared.current = null;
-      progress.set(1);
-      return;
+  if (prevMinimalMode !== minimalMode) {
+    setPrevMinimalMode(minimalMode);
+    if (prevMinimalMode && !minimalMode) {
+      if (tabsFocused) {
+        setMinimalModePendingWake(false);
+        setDockRefreshToken((token) => token + 1);
+      } else {
+        setMinimalModePendingWake(true);
+      }
+    } else if (minimalMode) {
+      setMinimalModePendingWake(false);
     }
-    if (previous === selectedIndex) return;
-    if (prepared.current !== selectedIndex) {
-      direction.set(selectedIndex > previous ? 1 : -1);
-      progress.set(0);
-    }
-    prepared.current = null;
-    progress.set(tabEnterTiming(tabAnimation));
-  }, [direction, progress, reducedMotion, selectedIndex, tabAnimation]);
+  }
 
-  useEffect(() => () => cancelAnimation(progress), [progress]);
+  if (tabsFocused && minimalModePendingWake) {
+    setMinimalModePendingWake(false);
+    if (!minimalMode) {
+      setDockRefreshToken((token) => token + 1);
+    }
+  }
+
+  if (prevFromTab !== from) {
+    setPrevFromTab(from);
+    if (prevFromTab !== null && from === null && tabsFocused && !minimalMode) {
+      setDockRefreshToken((token) => token + 1);
+    }
+  }
+
+  // Staggered silent idle pre-mount of remaining main tabs after initial screen settles.
+  useEffect(() => {
+    if (!tabsFocused || from !== null || !readyTabs.has(selectedIndex)) return;
+    const pendingMount = REAL_TAB_ROUTES.find(
+      (route) =>
+        route.dockIndex !== selectedIndex &&
+        prewarmedTabs.has(route.dockIndex) &&
+        !readyTabs.has(route.dockIndex),
+    );
+    if (pendingMount) return;
+    const nextRoute = REAL_TAB_ROUTES.find(
+      (route) =>
+        route.dockIndex !== selectedIndex &&
+        !readyTabs.has(route.dockIndex) &&
+        !prewarmedTabs.has(route.dockIndex),
+    );
+    if (!nextRoute) return;
+    const delayMs = prewarmedTabs.size === 0 ? 420 : 160;
+    let rafId: number | null = null;
+    const timer = setTimeout(() => {
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        startTransition(() => {
+          setPrewarmedTabs((prev) =>
+            prev.has(nextRoute.dockIndex) ? prev : new Set([...prev, nextRoute.dockIndex]),
+          );
+        });
+      });
+    }, delayMs);
+    return () => {
+      clearTimeout(timer);
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [from, prewarmedTabs, readyTabs, selectedIndex, tabsFocused]);
+
+  const renderTab: NonNullable<ComponentProps<typeof TabSlot>["renderFn"]> = (descriptor, options) => {
+    const { isFocused, loaded } = options;
+    const { lazy = true, unmountOnBlur } = descriptor.options;
+    const dockIndex = REAL_TAB_ROUTES.find(route => route.name === descriptor.route.name)?.dockIndex;
+    if (dockIndex === undefined) return null;
+    const visible = isFocused || dockIndex === from || dockIndex === to;
+    const prewarmed = prewarmedTabs.has(dockIndex);
+    if (!visible && !prewarmed && (unmountOnBlur || (lazy && !loaded))) return null;
+    return (
+      <TabPage
+        index={dockIndex}
+        frame={frame}
+        width={width}
+        progress={progress}
+        active={visible}
+        transitioning={from !== null}
+        ready={readyTabs.has(dockIndex)}
+        samplingPaused={!isFocused || !tabsFocused}
+        focused={tabsFocused && isFocused && dockIndex === to}
+        onReady={markTabReady}
+      >
+        {descriptor.render()}
+      </TabPage>
+    );
+  };
 
   const handleSelect = useCallback(
     (index: number) => {
@@ -180,42 +293,42 @@ function TabsGlassChrome() {
         return;
       }
       if (target.tabName && index !== selectedIndex) {
-        if (!reducedMotion) {
-          prepared.current = index;
-          direction.set(index > selectedIndex ? 1 : -1);
-          progress.set(0);
-        }
         switchTab(target.tabName, {});
       }
     },
-    [direction, progress, reducedMotion, selectedIndex, switchTab],
+    [selectedIndex, switchTab],
   );
 
   return (
     <PrismGlassHost
       transparentBackground
       overlay={
-        <>
-          {showChrome && !editSheetOpen ? (
-            <PrismNavigationDock
-              destinations={destinations}
-              selectedIndex={selectedIndex}
-              onSelect={handleSelect}
-              hidden={keyboardVisible}
-            />
-          ) : null}
-          {!editSheetOpen ? <AssistantFloatingOrb /> : null}
+        <View
+          pointerEvents={tabsFocused ? "box-none" : "none"}
+          style={StyleSheet.absoluteFill}
+        >
+          <PrismNavigationDock
+            destinations={destinations}
+            selectedIndex={selectedIndex}
+            onSelect={handleSelect}
+            hidden={keyboardVisible || editSheetOpen || !inlineChromeVisible}
+            refreshToken={dockRefreshToken}
+          />
+          <AssistantFloatingOrb
+            hidden={editSheetOpen}
+            onHomeTab={selectedIndex === 0}
+          />
           <ScheduleEditSheet visible={editSheetOpen} onClose={closeEditSheet} />
-        </>
+        </View>
       }
     >
-      <Backdrop>
-        <Animated.View
+      <Backdrop overlay={<NightSkyOverlayHost />}>
+        <View
           importantForAccessibility={editSheetOpen ? "no-hide-descendants" : "auto"}
-          style={[styles.slotWrap, slotMotion]}
+          style={styles.slotViewport}
         >
-          <TabSlot detachInactiveScreens={Platform.OS !== "web"} renderFn={renderTab} />
-        </Animated.View>
+          <TabSlot detachInactiveScreens={false} renderFn={renderTab} />
+        </View>
       </Backdrop>
     </PrismGlassHost>
   );
@@ -239,12 +352,7 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  slotWrap: {
-    flex: 1,
-  },
-  tabScreen: { flex: 1, position: "relative", height: "100%" },
-  focusedTab: { zIndex: 1, display: "flex", flexShrink: 0, flexGrow: 1 },
-  inactiveTab: { zIndex: -1, display: "none", flexShrink: 1, flexGrow: 0 },
+  slotViewport: { flex: 1, overflow: "hidden" },
   hiddenTabList: {
     display: "none",
   },

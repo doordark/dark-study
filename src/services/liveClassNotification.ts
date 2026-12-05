@@ -1,5 +1,5 @@
 import * as Notifications from "expo-notifications";
-import { Platform } from "react-native";
+import { NativeModules, Platform } from "react-native";
 
 import type { Schedule } from "@/types";
 import { addDays, getDateInfo, mondayOf, parseIsoDate, toIsoDate } from "@/utils/time";
@@ -214,6 +214,45 @@ export function syncLiveClassNotification(
     .catch(() => {})
     .then(async () => {
       if (current !== liveGeneration) return;
+      const nativeSync =
+        Platform.OS === "android"
+          ? (NativeModules?.CourseWidget?.syncLiveNotification as
+              | ((payload: string) => Promise<void>)
+              | undefined)
+          : undefined;
+
+      if (typeof nativeSync === "function") {
+        if (!enabled) {
+          await nativeSync(
+            JSON.stringify({ enabled: false, preMinutes, schedule: null }),
+          );
+          await dismissLiveNotification();
+          return;
+        }
+        const perm =
+          typeof Notifications.getPermissionsAsync === "function"
+            ? await Notifications.getPermissionsAsync()
+            : { granted: true };
+        if (current !== liveGeneration) return;
+        if (!perm?.granted) {
+          await nativeSync(
+            JSON.stringify({ enabled: false, preMinutes, schedule: null }),
+          );
+          await dismissLiveNotification();
+          return;
+        }
+        await prepareLiveClassChannel();
+        if (current !== liveGeneration) return;
+        await nativeSync(
+          JSON.stringify({
+            enabled: true,
+            preMinutes,
+            schedule: schedule ?? null,
+          }),
+        );
+        return;
+      }
+
       const banner = enabled
         ? buildLiveClassBanner(schedule, now, preMinutes)
         : idleBanner();

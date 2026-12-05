@@ -50,6 +50,16 @@ import {
   type WhaleQuickItem,
 } from "./assistantStyles";
 
+function openSafeExternalUrl(rawUrl: string) {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
+    void Linking.openURL(parsed.toString()).catch(() => {});
+  } catch {
+    // 忽略畸形或非 http/https 协议链接
+  }
+}
+
 export interface TactilePressableProps
   extends Omit<PressableProps, "style" | "children"> {
   style?: StyleProp<ViewStyle>;
@@ -374,7 +384,7 @@ export const WhaleChatBubble = memo(function WhaleChatBubble({
               {m.sources.map((s) => (
                 <TactilePressable
                   key={s.url}
-                  onPress={() => Linking.openURL(s.url).catch(() => {})}
+                  onPress={() => openSafeExternalUrl(s.url)}
                   pressedOpacity={0.75}
                   style={{
                     flexDirection: "row",
@@ -528,7 +538,7 @@ export function WhaleTypingBubble({
 
   return (
     <Animated.View
-      entering={FadeInDown.duration(180)}
+      entering={reducedMotion ? undefined : FadeInDown.duration(180)}
       style={{ flexDirection: "row", alignItems: "flex-end", marginBottom: 4 }}
     >
       {whale ? (
@@ -676,9 +686,13 @@ export function NoticeBanner({
   style?: StyleProp<ViewStyle>;
 }) {
   const { colorScheme } = usePrismTheme();
+  const reducedMotion = useReducedMotion();
   const palette = getNoticePalette(notice.type, isDark, colorScheme);
   return (
-    <Animated.View entering={FadeInDown.duration(180)} style={style}>
+    <Animated.View
+      entering={reducedMotion ? undefined : FadeInDown.duration(180)}
+      style={style}
+    >
       <View
         style={[
           styles.noticeBox,
@@ -710,8 +724,12 @@ export function SelectModeBar({
   onCancel: () => void;
 }) {
   const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const reducedMotion = useReducedMotion();
   return (
-    <Animated.View entering={FadeInDown.duration(180)} style={styles.selectBarWrap}>
+    <Animated.View
+      entering={reducedMotion ? undefined : FadeInDown.duration(180)}
+      style={styles.selectBarWrap}
+    >
       <GlassContainer
         radius={AppCorner.md}
         variant="floating"
@@ -770,7 +788,7 @@ export function SelectModeBar({
 /** 鲸鱼模式空态欢迎卡 + 2x2 玻璃态开场快捷卡片 */
 export function WhaleEmptyCard({
   isDark,
-  reducedMotion,
+  reducedMotion: _reducedMotion,
   persona,
   emotionLabel,
   emotionColor,
@@ -795,9 +813,7 @@ export function WhaleEmptyCard({
   const blockSurface = usePrismNestedFill("block");
 
   return (
-    <Animated.View
-      entering={reducedMotion ? undefined : FadeInDown.springify().damping(20)}
-    >
+    <View>
       <PrismCard radius={AppCorner.xl}>
         <View style={{ alignItems: "center", paddingHorizontal: 18, paddingTop: 22, paddingBottom: 20 }}>
           <View
@@ -975,6 +991,6 @@ export function WhaleEmptyCard({
           </View>
         </View>
       </PrismCard>
-    </Animated.View>
+    </View>
   );
 }

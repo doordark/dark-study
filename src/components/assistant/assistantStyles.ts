@@ -81,8 +81,8 @@ export const AVATAR_TAPS = [
 export const SUMMON_ALIASES = ["召唤大肥鱼", "大肥鱼出来", "肥鱼出来", "whaletest"] as const;
 export const DISMISS_ALIASES = ["大爹走了", "退下吧", "变回课表助手"] as const;
 
-export const POPOVER_SPRING = { damping: 18, stiffness: 270, mass: 0.78 };
-export const PRESS_SPRING = { damping: 20, stiffness: 320, mass: 0.72 };
+export const POPOVER_SPRING = { damping: 28, stiffness: 320, mass: 0.8 };
+export const PRESS_SPRING = { damping: 24, stiffness: 320, mass: 0.72 };
 
 export const messageKey = (message: ChatMessage) => message.id;
 

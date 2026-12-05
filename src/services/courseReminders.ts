@@ -223,6 +223,30 @@ export async function scheduleFocusCompletionNotification(
     }
     if (!perm.granted) return null;
     await prepareReminderChannel();
+    let canExact = false;
+    if (
+      Platform.OS === "android" &&
+      typeof Notifications.getExactAlarmPermissionsAsync === "function"
+    ) {
+      try {
+        canExact = Boolean((await Notifications.getExactAlarmPermissionsAsync()).granted);
+      } catch {
+        canExact = false;
+      }
+    }
+    const trigger: Notifications.DateTriggerInput =
+      Platform.OS === "android" && canExact
+        ? {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: new Date(Math.floor(endAtMs)),
+            channelId: CHANNEL,
+            delivery: "alarmClock",
+          }
+        : {
+            type: Notifications.SchedulableTriggerInputTypes.DATE,
+            date: new Date(Math.floor(endAtMs)),
+            channelId: CHANNEL,
+          };
     const id = await Notifications.scheduleNotificationAsync({
       content: {
         title: title.trim() || "专注完成",
@@ -230,11 +254,7 @@ export async function scheduleFocusCompletionNotification(
         sound: "default",
         data: { kind: FOCUS_MARKER },
       },
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.DATE,
-        date: new Date(Math.floor(endAtMs)),
-        channelId: CHANNEL,
-      },
+      trigger,
     });
     return id || null;
   } catch {
@@ -273,10 +293,23 @@ export function syncCourseReminders(
 ) {
   if (Platform.OS === "web") return;
   const current = ++generation;
-  queue = queue.catch(() => {}).then(async () => {
+  const reconcile = async () => {
     if (current !== generation) return;
     const existing = await Notifications.getAllScheduledNotificationsAsync();
     const allowed = (await Notifications.getPermissionsAsync()).granted;
+    let canExact = false;
+    if (
+      Platform.OS === "android" &&
+      typeof Notifications.getExactAlarmPermissionsAsync === "function"
+    ) {
+      try {
+        canExact = Boolean((await Notifications.getExactAlarmPermissionsAsync()).granted);
+      } catch {
+        canExact = false;
+      }
+    }
+    const deliveryMode =
+      Platform.OS === "android" ? (canExact ? "alarmClock" : "bestEffort") : "default";
     const limit = Platform.OS === "ios" ? 60 : 450;
     const coursePlan = allowed && enabled && schedule ? planCourseReminders(schedule, minutes, count, new Date(), limit) : null;
     const taskReminders = allowed && tasks.length ? buildCourseTaskReminders(tasks) : [];
@@ -314,7 +347,8 @@ export function syncCourseReminders(
       if (data?.kind !== MARKER && data?.kind !== TASK_MARKER) continue;
       const key = typeof data.key === "string" ? data.key : null;
       const target = key ? desired.get(key) : undefined;
-      if (key && target && target.kind === data.kind) {
+      const deliveryMatches = !canExact || data.deliveryMode === deliveryMode;
+      if (key && target && target.kind === data.kind && deliveryMatches) {
         desired.delete(key);
         continue;
       }
@@ -323,10 +357,36 @@ export function syncCourseReminders(
     if (desired.size) await prepareReminderChannel();
     for (const [key, item] of desired) {
       if (current !== generation) return;
+      const trigger: Notifications.DateTriggerInput =
+        Platform.OS === "android" && canExact
+          ? {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: item.date,
+              channelId: CHANNEL,
+              delivery: "alarmClock",
+            }
+          : {
+              type: Notifications.SchedulableTriggerInputTypes.DATE,
+              date: item.date,
+              channelId: CHANNEL,
+            };
       await Notifications.scheduleNotificationAsync({
-        content: { title: item.title, body: item.body, sound: "default", data: { kind: item.kind, key } },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: item.date, channelId: CHANNEL },
+        content: {
+          title: item.title,
+          body: item.body,
+          sound: "default",
+          data: { kind: item.kind, key, deliveryMode },
+        },
+        trigger,
       });
+    }
+  };
+  queue = queue.catch(() => {}).then(async () => {
+    try {
+      await reconcile();
+    } catch {
+      // Re-read the actual scheduled notifications after a partial failure.
+      await reconcile();
     }
   }).catch((error) => { console.warn("课程提醒安排失败", error); });
   return queue;

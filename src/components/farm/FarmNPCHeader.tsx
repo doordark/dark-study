@@ -1,25 +1,24 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState, type ReactNode } from 'react';
-import { Pressable, ScrollView, View } from 'react-native';
-import { FarmPortraitFrame, FarmText } from './FarmSkin';
+import { type ReactNode } from 'react';
+import { ScrollView, View } from 'react-native';
+import { selectHaptic, tapHaptic } from '@/utils/haptics';
+import { FARM_PALETTE as C, FarmCloseButton, FarmPortraitFrame, FarmPressable, FarmText } from './FarmSkin';
 
-/** 居民 / 商贩对话面板共用的底色、描边与文字色 */
-export const FARM_NPC_SURFACE = '#FFF7ED';
-const LINE = '#E6D7BD';
-const INK = '#59432E';
-const SUB = '#8A785E';
+/** 居民 / 商贩 / 访客对话面板共用的底色（与所有二级弹层统一） */
+export const FARM_NPC_SURFACE = C.surface;
 
-export type FarmNPCBadgeTone = 'rain' | 'rainbow' | 'online' | 'muted';
+export type FarmNPCBadgeTone = 'rain' | 'rainbow' | 'online' | 'muted' | 'sync' | 'alert';
 export interface FarmNPCBadge {
   label: string;
   tone: FarmNPCBadgeTone;
 }
 
 const BADGE_COLORS: Record<FarmNPCBadgeTone, { bg: string; fg: string }> = {
-  rain: { bg: '#E1EEF9', fg: '#2F638C' },
-  rainbow: { bg: '#FDF0D1', fg: '#9C6219' },
-  online: { bg: 'rgba(143,209,79,0.18)', fg: '#5F7749' },
-  muted: { bg: '#F1E5CC', fg: SUB },
+  rain: { bg: '#E3EDF3', fg: '#3F6A86' },
+  rainbow: { bg: '#F8ECD2', fg: '#94641F' },
+  online: { bg: C.accentBg, fg: C.accentInk },
+  muted: { bg: C.chip, fg: C.inkSoft },
+  sync: { bg: '#E3EDF3', fg: '#3F6A86' },
+  alert: { bg: 'rgba(196,61,105,0.28)', fg: '#FF90B3' },
 };
 
 /** 统一的人物面板头部：头像框 + 名字 + 心情/好感 + 状态徽章 + 右侧操作 + 关闭 */
@@ -30,54 +29,41 @@ export function FarmNPCHeader({
   badges = [],
   actions,
   onClose,
+  dark = false,
+  portraitTone,
 }: {
   portrait: ReactNode;
   name: string;
-  meta: string;
+  meta?: string;
   badges?: readonly FarmNPCBadge[];
   actions?: ReactNode;
   onClose: () => void;
+  dark?: boolean;
+  portraitTone?: 'warm' | 'horror';
 }) {
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingTop: 10, paddingBottom: 10, gap: 12 }}>
-      <FarmPortraitFrame size={64}>
+      <FarmPortraitFrame size={64} tone={portraitTone}>
         {portrait}
       </FarmPortraitFrame>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <FarmText variant="title" numberOfLines={1} style={{ color: INK, fontSize: 15, fontWeight: '800', letterSpacing: 0.5 }}>
+        <FarmText variant="title" numberOfLines={1} style={{ color: dark ? '#FFB7CE' : C.ink, fontSize: 17, fontWeight: '800' }}>
           {name}
         </FarmText>
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 5, marginTop: 3 }}>
-          <FarmText style={{ fontSize: 10.5, color: SUB }}>{meta}</FarmText>
+          {meta ? <FarmText style={{ fontSize: 11, color: dark ? '#BFA9CF' : C.inkMuted }}>{meta}</FarmText> : null}
           {badges.map(badge => (
             <View
               key={badge.label}
-              style={{ paddingHorizontal: 6, paddingVertical: 1.5, borderRadius: 99, backgroundColor: BADGE_COLORS[badge.tone].bg }}
+              style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 99, backgroundColor: BADGE_COLORS[badge.tone].bg }}
             >
-              <FarmText style={{ color: BADGE_COLORS[badge.tone].fg, fontSize: 9, fontWeight: '700' }}>{badge.label}</FarmText>
+              <FarmText style={{ color: BADGE_COLORS[badge.tone].fg, fontSize: 9.5, fontWeight: '700' }}>{badge.label}</FarmText>
             </View>
           ))}
         </View>
       </View>
       {actions ? <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>{actions}</View> : null}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="关闭人物面板"
-        onPress={onClose}
-        hitSlop={8}
-        style={({ pressed }) => ({
-          width: 30,
-          height: 30,
-          borderRadius: 15,
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: pressed ? '#EADCC2' : '#F3E8D3',
-          borderWidth: 1,
-          borderColor: LINE,
-        })}
-      >
-        <Ionicons name="close" size={16} color={SUB} />
-      </Pressable>
+      <FarmCloseButton onPress={onClose} label="关闭人物面板" dark={dark} />
     </View>
   );
 }
@@ -87,43 +73,46 @@ export function FarmHeaderAction({
   icon,
   label,
   active = false,
-  tone = 'amber',
   accessibilityLabel,
   onPress,
 }: {
-  icon: ReactNode;
+  icon?: ReactNode;
   label: string;
   active?: boolean;
+  /** @deprecated 统一为鼠尾草绿强调色，保留参数仅为兼容 */
   tone?: 'amber' | 'sage';
   accessibilityLabel: string;
   onPress: () => void;
 }) {
-  const on = tone === 'amber' ? { bg: '#F8E6CC', border: '#D59D53', fg: '#7D5224' } : { bg: '#DFE7CE', border: '#A7AF89', fg: '#55683E' };
   return (
-    <Pressable
+    <FarmPressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      onPress={onPress}
-      style={({ pressed }) => ({
+      accessibilityState={{ selected: active }}
+      onPress={() => {
+        tapHaptic();
+        onPress();
+      }}
+      style={{
         height: 30,
-        paddingHorizontal: 9,
+        paddingHorizontal: 10,
         borderRadius: 15,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 4,
-        backgroundColor: active ? on.bg : '#F5ECD8',
+        backgroundColor: active ? C.accentBg : C.chip,
         borderWidth: 1,
-        borderColor: active ? on.border : LINE,
-        opacity: pressed ? 0.8 : 1,
-      })}
+        borderColor: active ? C.accentLine : C.chipLine,
+      }}
+      pressedStyle={{ opacity: 0.8 }}
     >
       {icon}
-      <FarmText style={{ color: on.fg, fontSize: 10.5, fontWeight: '700' }}>{label}</FarmText>
-    </Pressable>
+      <FarmText style={{ color: active ? C.accentInk : C.inkSoft, fontSize: 11, fontWeight: '700' }}>{label}</FarmText>
+    </FarmPressable>
   );
 }
 
-/** 与居民对话一致的胶囊分段标签（商贩：购买 / 委托 / 出售 / 工坊 / 图鉴 / 对话） */
+/** 胶囊分段标签（商贩：购买 / 委托 / 出售 / 工坊 / 图鉴 / 对话） */
 export function FarmSegmentTabs<T extends string>({
   items,
   value,
@@ -144,19 +133,22 @@ export function FarmSegmentTabs<T extends string>({
         gap: 3,
         borderRadius: 16,
         borderCurve: 'continuous',
-        backgroundColor: '#F1E6D2',
+        backgroundColor: C.chip,
         borderWidth: 1,
-        borderColor: LINE,
+        borderColor: C.line,
       }}
     >
       {items.map(([id, label]) => {
         const selected = id === value;
         return (
-          <Pressable
+          <FarmPressable
             key={id}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            onPress={() => onChange(id)}
+            onPress={() => {
+              selectHaptic();
+              onChange(id);
+            }}
             style={{
               flex: 1,
               height: 32,
@@ -166,17 +158,15 @@ export function FarmSegmentTabs<T extends string>({
               justifyContent: 'center',
               backgroundColor: selected ? '#FFFCF5' : 'transparent',
               borderWidth: selected ? 1 : 0,
-              borderColor: '#E2CFAE',
-              boxShadow: selected ? [{ offsetX: 0, offsetY: 1, blurRadius: 4, color: 'rgba(89,67,46,0.14)' }] : undefined,
+              borderColor: C.chipLine,
+              boxShadow: selected ? [{ offsetX: 0, offsetY: 1, blurRadius: 4, color: 'rgba(79,58,38,0.14)' }] : undefined,
             }}
+            pressedStyle={{ opacity: 0.78 }}
           >
-            <FarmText
-              numberOfLines={1}
-              style={{ fontSize: 12, fontWeight: selected ? '800' : '600', color: selected ? INK : SUB }}
-            >
+            <FarmText numberOfLines={1} style={{ fontSize: 12, fontWeight: selected ? '800' : '600', color: selected ? C.ink : C.inkMuted }}>
               {label}
             </FarmText>
-          </Pressable>
+          </FarmPressable>
         );
       })}
     </View>
@@ -193,7 +183,6 @@ export function FarmTopicChips({
   disabled?: boolean;
   onPick: (topic: string) => void;
 }) {
-  const [pressedTopic, setPressedTopic] = useState<string | null>(null);
   return (
     <ScrollView
       horizontal
@@ -203,24 +192,26 @@ export function FarmTopicChips({
       contentContainerStyle={{ gap: 7, paddingHorizontal: 14, paddingVertical: 9 }}
     >
       {topics.map(topic => (
-        <Pressable
+        <FarmPressable
           key={topic}
           disabled={disabled}
-          onPress={() => onPick(topic)}
-          onPressIn={() => setPressedTopic(topic)}
-          onPressOut={() => setPressedTopic(null)}
+          onPress={() => {
+            selectHaptic();
+            onPick(topic);
+          }}
           style={{
             paddingHorizontal: 11,
             paddingVertical: 6,
             borderRadius: 99,
             borderWidth: 1,
-            borderColor: '#D7C6A6',
-            backgroundColor: pressedTopic === topic ? '#EDE1C9' : '#F5ECD8',
+            borderColor: C.chipLine,
+            backgroundColor: C.chip,
             opacity: disabled ? 0.45 : 1,
           }}
+          pressedStyle={{ backgroundColor: '#EDE1C9', opacity: 0.85 }}
         >
-          <FarmText style={{ color: '#6B573E', fontSize: 10.5 }}>{topic}</FarmText>
-        </Pressable>
+          <FarmText style={{ color: C.inkSoft, fontSize: 11 }}>{topic}</FarmText>
+        </FarmPressable>
       ))}
     </ScrollView>
   );

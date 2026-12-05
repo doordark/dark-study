@@ -23,6 +23,7 @@ import {
 } from '@/utils/farmVisitors';
 import { FarmText } from './FarmSkin';
 import { FarmVisitorSprite } from './FarmVisitorSprite';
+import { FARM_ACTOR_HEIGHT, FARM_ACTOR_WIDTH } from './farmWorldSpriteGeometry';
 
 const WALK_SPEED = 22;
 
@@ -181,12 +182,12 @@ export const FarmVisitorActor = memo(function FarmVisitorActor({
     },
   );
 
-  const spriteSize = (isHorror ? 25 : 22) * scale;
+  const spriteSize = FARM_ACTOR_WIDTH * scale;
   const positionStyle = useAnimatedStyle(() => ({
     zIndex: Math.round(y.get()) + (isHorror ? 3 : 0),
     transform: [
-      { translateX: (x.get() - (isHorror ? 12.5 : 11)) * scale },
-      { translateY: (y.get() - (isHorror ? 30 : 27.5)) * scale },
+      { translateX: (x.get() - FARM_ACTOR_WIDTH / 2) * scale },
+      { translateY: (y.get() - FARM_ACTOR_HEIGHT) * scale },
     ],
   }));
 
@@ -199,6 +200,11 @@ export const FarmVisitorActor = memo(function FarmVisitorActor({
   }));
 
   const bubbleMaxW = Math.min(182, Math.max(126, SCENE_SIZE.width * scale * 0.46));
+  const bubbleStyle = useAnimatedStyle(() => {
+    const center = x.get() * scale;
+    const left = Math.max(6, Math.min(SCENE_SIZE.width * scale - bubbleMaxW - 6, center - bubbleMaxW / 2));
+    return { left: left - center + spriteSize / 2 };
+  });
   const resolvedPose: FarmEmotionPose =
     activity !== 'idle'
       ? 'neutral'
@@ -220,12 +226,10 @@ export const FarmVisitorActor = memo(function FarmVisitorActor({
       ]}
     >
       {bubbleText ? (
+        <Animated.View style={[{ position: 'absolute', bottom: spriteSize * 1.25 + 23, zIndex: 400 }, bubbleStyle]}>
         <Pressable
           onPress={() => onPress(who, { x: x.get(), y: y.get() })}
           style={{
-            position: 'absolute',
-            bottom: spriteSize * 1.12,
-            left: -(bubbleMaxW - spriteSize) / 2,
             width: bubbleMaxW,
             paddingHorizontal: 9,
             paddingVertical: 6,
@@ -239,7 +243,6 @@ export const FarmVisitorActor = memo(function FarmVisitorActor({
             shadowRadius: 6,
             shadowOffset: { width: 0, height: 2 },
             elevation: 6,
-            zIndex: 400,
           }}
         >
           <FarmText
@@ -263,13 +266,14 @@ export const FarmVisitorActor = memo(function FarmVisitorActor({
             {bubbleText}
           </FarmText>
         </Pressable>
+        </Animated.View>
       ) : null}
 
       <View
         pointerEvents="none"
         style={{
           position: 'absolute',
-          top: Math.max(-9, spriteSize * 0.24924 - 16),
+          bottom: spriteSize * 1.25 + 1,
           left: -56,
           right: -56,
           alignItems: 'center',
@@ -329,6 +333,7 @@ export const FarmVisitorActor = memo(function FarmVisitorActor({
             activity={activity}
             emotionPose={resolvedPose}
             size={spriteSize}
+            world
             active={active && !reducedMotion}
             walkSpeed={WALK_SPEED}
           />

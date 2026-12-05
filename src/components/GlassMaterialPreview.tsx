@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { BlurTargetView } from "expo-blur";
 import { LinearGradient as ExpoLinearGradient } from "expo-linear-gradient";
-import { useCallback, useId, useRef, useState, type ComponentRef } from "react";
+import { startTransition, useCallback, useEffect, useId, useRef, useState, type ComponentRef } from "react";
 import { findNodeHandle, Platform, StyleSheet, Text, View } from "react-native";
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from "react-native-svg";
 
@@ -26,14 +26,25 @@ export function GlassMaterialPreview({ material }: { material: CardMaterial }) {
   const bindTarget = useCallback((node: ComponentRef<typeof View> | null) => {
     target.current = node;
     const nextId = node ? (findNodeHandle(node) ?? undefined) : undefined;
-    setTargetId((prev) => (prev === nextId ? prev : nextId));
+    startTransition(() => {
+      setTargetId((prev) => (prev === nextId ? prev : nextId));
+    });
   }, []);
+  const [captureReady, setCaptureReady] = useState(Platform.OS !== "android");
+  useEffect(() => {
+    if (captureReady) return;
+    const timer = setTimeout(() => {
+      startTransition(() => setCaptureReady(true));
+    }, 220);
+    return () => clearTimeout(timer);
+  }, [captureReady]);
   const { colorScheme, isDark, liquidGlassMode } = usePrismTheme();
   const prismMode = usePrismGlassMode(liquidGlassMode === "ultra" ? "ultra" : "standard");
   const prismGlass = material === "prism" && prismMode !== "none";
   const ultraPrism = prismGlass && prismMode === "ultra";
   // 纯色背景下也保留彩色样品底图，便于比较不同材质的折射。
   const backgroundTint = useSettings((s) => s.backgroundTint);
+  const showCourseAccentBar = useSettings((s) => s.showCourseAccentBar);
   const preset = BACKGROUND_PRESETS[resolveTint(backgroundTint)];
   const reduceTransparency = useReducedTransparency();
   const translucent =
@@ -41,6 +52,7 @@ export function GlassMaterialPreview({ material }: { material: CardMaterial }) {
     (!reduceTransparency &&
       (material === "frosted" || (material === "glass" && appRenderQuality(liquidGlassMode).blur)));
   const capture =
+    captureReady &&
     !reduceTransparency &&
     (ultraPrism || (appRenderQuality(liquidGlassMode).blur && (material === "glass" || material === "frosted"))) &&
     Platform.OS === "android" &&
@@ -69,15 +81,22 @@ export function GlassMaterialPreview({ material }: { material: CardMaterial }) {
         />
       ) : null}
 
-      <View
-        pointerEvents="none"
-        style={[
-          styles.accentBar,
-          { backgroundColor: accentColor },
-        ]}
-      />
+      {showCourseAccentBar ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.accentBar,
+            { backgroundColor: accentColor },
+          ]}
+        />
+      ) : null}
 
-      <View style={styles.cardBody}>
+      <View
+        style={[
+          styles.cardBody,
+          !showCourseAccentBar ? styles.cardBodyNoBar : undefined,
+        ]}
+      >
         <Text
           allowFontScaling={false}
           numberOfLines={1}
@@ -216,6 +235,7 @@ export function GlassMaterialPreview({ material }: { material: CardMaterial }) {
         ) : (
           <GlassContainer
             material={material}
+            accentColor={accentColor}
             tint={isDark ? "dark" : "light"}
             radius={PREVIEW_CARD_RADIUS}
             borderOpacity={material === "frosted" ? 0.24 : 0.2}
@@ -259,6 +279,9 @@ const styles = StyleSheet.create({
     paddingLeft: 13,
     paddingRight: 9,
     paddingVertical: 8,
+  },
+  cardBodyNoBar: {
+    paddingLeft: 9,
   },
   courseTitle: {
     fontSize: 11.5,

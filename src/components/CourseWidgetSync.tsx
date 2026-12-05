@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { AppState } from "react-native";
+import { AppState, DeviceEventEmitter } from "react-native";
 import { syncCourseWidgets } from "@/services/courseWidget";
+import { useDataSession } from "@/store/useDataSession";
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { useWidgetSettings } from "@/store/useWidgetSettings";
@@ -24,6 +25,8 @@ export function CourseWidgetSync() {
   );
 
   const [ready, setReady] = useState(false);
+  const restoring = useDataSession(s => s.restoring);
+  const revision = useDataSession(s => s.revision);
   const [resume, setResume] = useState(0);
   useEffect(() => {
     const check = () =>
@@ -34,15 +37,19 @@ export function CourseWidgetSync() {
     const listener = AppState.addEventListener("change", (state) => {
       if (state === "active") setResume((v) => v + 1);
     });
+    const timeSub = DeviceEventEmitter?.addListener?.("CourseSystemTimeChanged", () => {
+      setResume((v) => v + 1);
+    });
     return () => {
       a();
       b();
       listener.remove();
+      timeSub?.remove();
     };
   }, []);
 
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || restoring) return;
     // Debounce edits; the native module serially persists the latest full schedule.
     const timer = setTimeout(() => {
       void syncCourseWidgets(schedule, count, theme, accent, {
@@ -52,6 +59,6 @@ export function CourseWidgetSync() {
       }).catch((error) => console.warn("桌面课表同步失败", error));
     }, 250);
     return () => clearTimeout(timer);
-  }, [ready, schedule, count, theme, accent, style, mode, themeColors, resume]);
+  }, [ready, restoring, revision, schedule, count, theme, accent, style, mode, themeColors, resume]);
   return null;
 }

@@ -252,6 +252,9 @@ export function decideAutonomousBehavior(params: {
 
   // 2. 生理与情绪需求优先
   if (care.fullness < 25 && roll < 0.55) {
+    if (roll < 0.22) {
+      return { kind: "action", action: "pout", bubble: pickPersonaLine("hungry", persona, emotion) };
+    }
     return { kind: "bubble", bubble: pickPersonaLine("hungry", persona, emotion) };
   }
   if (care.mood < 32 && roll < 0.5) {
@@ -276,11 +279,13 @@ export function decideAutonomousBehavior(params: {
   if (roll < 0.28 + playFactor * 0.16) {
     return { kind: "walk" };
   }
-  if (roll < 0.52 + playFactor * 0.18) {
+  if (roll < 0.54 + playFactor * 0.18) {
     const actions: PetActionKind[] =
       hour >= 8 && hour <= 22
-        ? ["jump", "wave", "spin", "dance", "study"]
-        : ["wave", "study", "sleep"];
+        ? care.bond >= 65
+          ? ["jump", "wave", "spin", "dance", "study", "drink", "heart", "play_tail", "stretch"]
+          : ["jump", "wave", "spin", "dance", "study", "drink", "play_tail", "stretch"]
+        : ["wave", "study", "sleep", "stretch"];
     return { kind: "action", action: pick(actions) };
   }
   if (roll < 0.78) {

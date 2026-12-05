@@ -34,6 +34,16 @@ render([...messages, { id: '200', role: 'assistant', text: 'new reply' }]);
 node.props.onContentSizeChange(); assert.equal(scrolls, before, 'incoming replies must not pull a history reader to the bottom');
 render([...messages, { id: '201', role: 'user', text: 'my next question' }]);
 assert(scrolls > before, 'sending a user message returns to the newest message');
+node.props.onScroll({ nativeEvent: { contentOffset: { y: 400 } } });
+const beforeLocalReply = scrolls;
+render([
+  ...messages,
+  { id: '202', role: 'user', text: 'my next question' },
+  { id: '203', role: 'assistant', text: 'an immediate local reply' },
+], { fill: true, maxHeight: undefined });
+assert(scrolls > beforeLocalReply, 'sending follows the newest user message even when the local reply renders in the same update');
+assert.equal(node.props.style[0].flexGrow, 1, 'the half-sheet chat history occupies the available space');
+assert.equal(node.props.style[0].flexBasis, 0);
 const item = node.props.renderItem({ item: messages[0] });
 assert.equal(item.props.children.props.id, '0', 'visible rows receive the correct message');
 assert.equal(item.props.style.marginBottom, 8, 'default item gap stays 8px');

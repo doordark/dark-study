@@ -2,36 +2,58 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { router, usePathname } from "expo-router";
 import React from "react";
 import {
+  BackHandler,
+  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   View,
   useWindowDimensions,
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
+  Easing,
   FadeIn,
   FadeInDown,
-  runOnJS,
+  cancelAnimation,
   useAnimatedProps,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import Svg, { Circle, Defs, LinearGradient, Stop } from "react-native-svg";
 
-import { GlassContainer } from "@/components/GlassContainer";
-import { ImportRowEditor } from "@/components/ImportRowEditor";
-import { prismAlert } from "@/components/prism";
+import { ImportRowEditor, type ImportRowEditorProps } from "@/components/ImportRowEditor";
+import {
+  PrismButton,
+  PrismChip,
+  PrismLiquidGlass,
+  prismAlert,
+  usePrismNestedFill,
+} from "@/components/prism";
+import { useSheetPresence } from "@/components/prism/PrismSheet";
 import { useImportTask, type TaskStatus } from "@/store/useImportTask";
 import { extendPeriodsToCount, useStore } from "@/store/useStore";
+import { rgba, shiftColorTone, type PrismColorScheme } from "@/theme/hct";
+import { beginOverlayRouteHandoff } from "@/theme/navigationMotion";
+import {
+  ElevatedSurfaceTheme,
+  SheetScope,
+  usePrismTheme,
+  useScaledFont,
+} from "@/theme/PrismThemeProvider";
+import { AppCorner } from "@/theme/prismTokens";
 import type { MergeReport, Period, Schedule } from "@/types";
 import {
   formatCourseGpa,
   gradeDuplicateKey,
   semesterLabel,
 } from "@/utils/grades";
+import { tapHaptic } from "@/utils/haptics";
 
 const BALL_SIZE = 52;
 const EDGE_PAD = 10;
@@ -66,24 +88,42 @@ function weeksLabel(weeks: number[]): string {
   return parts.join(",");
 }
 
-const STATUS_META: Record<
-  Exclude<TaskStatus, "idle">,
-  {
-    icon: "sparkles" | "checkmark" | "alert";
-    tint: string;
-    tint2: string;
-    label: string;
+function resolveStatusMeta(
+  status: Exclude<TaskStatus, "idle">,
+  colorScheme: PrismColorScheme,
+  isDark: boolean,
+): {
+  icon: "sparkles" | "checkmark" | "alert";
+  tint: string;
+  tint2: string;
+  label: string;
+} {
+  const toneShift = isDark ? -8 : 8;
+  switch (status) {
+    case "done":
+      return {
+        icon: "checkmark",
+        tint: colorScheme.success,
+        tint2: shiftColorTone(colorScheme.success, toneShift),
+        label: "完成",
+      };
+    case "error":
+      return {
+        icon: "alert",
+        tint: colorScheme.error,
+        tint2: shiftColorTone(colorScheme.error, toneShift),
+        label: "失败",
+      };
+    case "analyzing":
+    default:
+      return {
+        icon: "sparkles",
+        tint: colorScheme.primary,
+        tint2: shiftColorTone(colorScheme.primary, toneShift),
+        label: "分析中",
+      };
   }
-> = {
-  analyzing: {
-    icon: "sparkles",
-    tint: "#38BDF8",
-    tint2: "#2DD4BF",
-    label: "分析中",
-  },
-  done: { icon: "checkmark", tint: "#34D399", tint2: "#2DD4BF", label: "完成" },
-  error: { icon: "alert", tint: "#F87171", tint2: "#FB7185", label: "失败" },
-};
+}
 
 /**
  * 全局导入任务悬浮层：
@@ -99,17 +139,7 @@ export function ImportTaskOverlayBody() {
   if (status === "idle") return null;
 
   return (
-    <View
-      pointerEvents="box-none"
-      style={{
-        position: "absolute",
-        left: 0,
-        right: 0,
-        top: 0,
-        bottom: 0,
-        zIndex: 999,
-      }}
-    >
+    <View pointerEvents="box-none" style={styles.rootHost}>
       {expanded ? <TaskDialog key={seq} /> : <ProgressBall />}
     </View>
   );
@@ -120,6 +150,31 @@ export function ImportTaskOverlayBody() {
 /* -------------------------------------------------------------------------- */
 
 function TaskDialog() {
+  return (
+    <ElevatedSurfaceTheme>
+      <SheetScope inSheet>
+        <TaskDialogContent />
+      </SheetScope>
+    </ElevatedSurfaceTheme>
+  );
+}
+
+interface RetainedEditorState {
+  target: NonNullable<ImportRowEditorProps["target"]>;
+  pages?: number[];
+}
+
+function TaskDialogContent() {
+  const { colorScheme, isDark } = usePrismTheme();
+  const blockFill = usePrismNestedFill("block");
+  const reducedMotion = useReducedMotion();
+
+  const titleSize = useScaledFont(15);
+  const subtitleSize = useScaledFont(11);
+  const bodySize = useScaledFont(11.5);
+  const rowTextSize = useScaledFont(11);
+  const captionSize = useScaledFont(10);
+
   const status = useImportTask((s) => s.status);
   const label = useImportTask((s) => s.label);
   const sourceLabel = useImportTask((s) => s.sourceLabel);
@@ -157,9 +212,19 @@ function TaskDialog() {
   const [pick, setPick] = React.useState<
     "none" | "choose" | "mergeConfirm" | "replaceConfirm" | "gradeDupConfirm"
   >("none");
-  const [mergePreview, setMergePreview] = React.useState<MergeReport | null>(
-    null,
-  );
+
+  React.useEffect(() => {
+    if (Platform.OS !== "android" || editing !== null) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (status === "analyzing" || result) {
+        setExpanded(false);
+      } else {
+        clear();
+      }
+      return true;
+    });
+    return () => sub.remove();
+  }, [clear, editing, result, setExpanded, status]);
 
   /* ---------------- 课表适用周数：默认沿用识别出的每门课周次 ---------------- */
   const scheduleResult =
@@ -187,10 +252,13 @@ function TaskDialog() {
     [totalWeeks],
   );
   const applyWeeks = weekSel?.length ? weekSel : allWeeks;
-  const withWeeks = (s: Schedule): Schedule =>
-    weekSel?.length
-      ? { ...s, courses: s.courses.map((c) => ({ ...c, weeks: weekSel })) }
-      : s;
+  const withWeeks = React.useCallback(
+    (s: Schedule): Schedule =>
+      weekSel?.length
+        ? { ...s, courses: s.courses.map((c) => ({ ...c, weeks: weekSel })) }
+        : s,
+    [weekSel],
+  );
 
   /**
    * 修复反选 Bug：未手动覆盖（null）时点选某周 w，直接开始选中 [w]；
@@ -207,10 +275,9 @@ function TaskDialog() {
 
   /** 融合：先 dryRun 预检冲突，有冲突则先进确认页 */
   const applyMerge = () => {
-    if (!result || result.type !== "schedule") return;
+    if (!result || result.type !== "schedule" || !result.schedule.courses.length) return;
     const preview = mergeIncoming(withWeeks(result.schedule), { dryRun: true });
     if (preview.conflicts.length) {
-      setMergePreview(preview);
       setPick("mergeConfirm");
       return;
     }
@@ -218,7 +285,7 @@ function TaskDialog() {
   };
 
   const doMerge = () => {
-    if (!result || result.type !== "schedule") return;
+    if (!result || result.type !== "schedule" || !result.schedule.courses.length) return;
     const r = mergeIncoming(withWeeks(result.schedule));
     ack(
       `已融合 ${r.added} 门课程到当前课表${
@@ -228,7 +295,7 @@ function TaskDialog() {
   };
 
   const applyNew = () => {
-    if (!result || result.type !== "schedule") return;
+    if (!result || result.type !== "schedule" || !result.schedule.courses.length) return;
     addScheduleWithData(withWeeks(result.schedule));
     ack(
       `已新建课表「${result.schedule.name?.trim() || "导入课表"}」，导入 ${result.schedule.courses.length} 门课程`,
@@ -236,7 +303,7 @@ function TaskDialog() {
   };
 
   const applyReplace = () => {
-    if (!result || result.type !== "schedule") return;
+    if (!result || result.type !== "schedule" || !result.schedule.courses.length) return;
     importSchedule(withWeeks(result.schedule));
     ack(
       `已覆盖当前课表，导入 ${result.schedule.courses.length} 门课程（已保留当前作息设置）`,
@@ -269,6 +336,37 @@ function TaskDialog() {
       ),
     ).length;
   }, [result, existingGradeKeys, gradeTargetYearId]);
+
+  const scheduleCourseCount =
+    result?.type === "schedule" ? result.schedule.courses.length : 0;
+  const gradeCount = result?.type === "grades" ? result.grades.length : 0;
+
+  // 在确认态中若用户删空课程/成绩或消除了全部重复项，立即退出确认态，避免用空列表误覆盖现有数据
+  const effectivePick =
+    result?.type === "schedule" && scheduleCourseCount === 0
+      ? "none"
+      : result?.type === "grades" &&
+          pick === "gradeDupConfirm" &&
+          (gradeCount === 0 || duplicateGradeCount === 0)
+        ? "none"
+        : pick;
+
+  if (effectivePick !== pick) {
+    setPick("none");
+  }
+
+  // 确认融合时实时根据当前课程列表、周次覆盖与当前课表重算冲突，避免删改行后预览陈旧
+  const mergePreview = React.useMemo<MergeReport | null>(() => {
+    if (
+      effectivePick !== "mergeConfirm" ||
+      result?.type !== "schedule" ||
+      !result.schedule.courses.length ||
+      !activeSchedule
+    ) {
+      return null;
+    }
+    return mergeIncoming(withWeeks(result.schedule), { dryRun: true });
+  }, [effectivePick, result, activeSchedule, mergeIncoming, withWeeks]);
 
   const commitGrades = (
     mode: "skipDuplicates" | "overwriteDuplicates" | "append",
@@ -377,12 +475,20 @@ function TaskDialog() {
   const typeName = (id: string) =>
     gradeTypes.find((t) => t.id === id)?.name ?? "未分类";
 
-  const meta = STATUS_META[status === "idle" ? "analyzing" : status];
+  const meta = resolveStatusMeta(
+    status === "idle" ? "analyzing" : status,
+    colorScheme,
+    isDark,
+  );
   const titleLabel = label || "AI 智能导入";
 
   const goto = (path: "/import" | "/grades") => {
+    beginOverlayRouteHandoff();
     clear();
-    if (pathname !== path) router.push(path);
+    if (pathname !== path) {
+      if (path === "/grades") router.navigate(path);
+      else router.push(path);
+    }
   };
 
   // 给课表行编辑器提供安全的作息与总周数上下文
@@ -400,824 +506,1270 @@ function TaskDialog() {
     };
   }, [result, activeSchedule, totalWeeks]);
 
+  const currentEditingState = React.useMemo<RetainedEditorState | null>(() => {
+    if (editing == null) return null;
+    if (
+      result?.type === "schedule" &&
+      editorSchedule &&
+      result.schedule.courses[editing]
+    ) {
+      return {
+        pages: result.sources?.[editing]?.pages,
+        target: {
+          type: "course",
+          schedule: editorSchedule,
+          course: result.schedule.courses[editing],
+          save: (course) =>
+            useImportTask.getState().editCourse(result, editing, course),
+        },
+      };
+    }
+    if (result?.type === "grades" && result.grades[editing]) {
+      return {
+        pages: result.sources?.[editing]?.pages,
+        target: {
+          type: "grade",
+          grade: result.grades[editing],
+          save: (grade) =>
+            useImportTask.getState().editGrade(result, editing, grade),
+        },
+      };
+    }
+    if (result?.type === "periods" && result.periods[editing]) {
+      return {
+        target: {
+          type: "period",
+          period: result.periods[editing],
+          save: (period) =>
+            useImportTask.getState().editPeriod(result, editing, period),
+        },
+      };
+    }
+    return null;
+  }, [editing, editorSchedule, result]);
+
+  const editingVisible = Boolean(currentEditingState);
+  const editingPresence = useSheetPresence(editingVisible);
+  const [retainedEditor, setRetainedEditor] =
+    React.useState<RetainedEditorState | null>(currentEditingState);
+  if (currentEditingState && currentEditingState !== retainedEditor) {
+    setRetainedEditor(currentEditingState);
+  }
+  const activeEditor = currentEditingState ?? retainedEditor;
+
   return (
-    <View className="flex-1 items-center justify-center px-6">
+    <View style={styles.dialogBackdropHost}>
       <Pressable
-        style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0 }}
-        className="bg-black/35"
+        style={[
+          StyleSheet.absoluteFill,
+          { backgroundColor: colorScheme.modalScrim },
+        ]}
         onPress={() => {
           if (status === "analyzing") return;
           if (result) setExpanded(false);
           else clear();
         }}
       />
+
       <Animated.View
-        entering={FadeInDown.springify()}
-        style={{ width: "100%", maxWidth: 390 }}
+        entering={
+          reducedMotion
+            ? undefined
+            : FadeInDown.duration(200).easing(Easing.out(Easing.cubic))
+        }
+        style={styles.dialogWrap}
       >
-        <GlassContainer radius={28} borderOpacity={0.22}>
-          <View className="px-5 py-5">
-            {/* 头部 */}
-            <View className="flex-row items-center">
-              <View
-                className="h-11 w-11 items-center justify-center rounded-[16px]"
-                style={{ backgroundColor: `${meta.tint}25` }}
-              >
-                <Ionicons name={meta.icon} size={20} color={meta.tint} />
-              </View>
-              <View className="ml-3 flex-1">
-                <Text className="text-[15px] font-bold text-slate-800 dark:text-white">
-                  {status === "analyzing"
-                    ? `${sourceLabel}已导入 · 正在分析`
-                    : status === "done"
-                      ? `${titleLabel}完成`
-                      : `${titleLabel}失败`}
-                </Text>
-                <Text className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                  {titleLabel}
-                </Text>
-              </View>
-              {status === "analyzing" ? (
-                <Pressable
-                  accessibilityLabel="收起为悬浮球"
-                  onPress={() => setExpanded(false)}
-                  className="h-8 w-8 items-center justify-center rounded-full bg-white/20 dark:bg-white/[0.07]"
-                >
-                  <Ionicons name="remove" size={16} color="#94A3B8" />
-                </Pressable>
-              ) : (
-                <Pressable
-                  accessibilityLabel="关闭弹窗"
-                  onPress={clear}
-                  className="h-8 w-8 items-center justify-center rounded-full bg-white/20 dark:bg-white/[0.07]"
-                >
-                  <Ionicons name="close" size={16} color="#94A3B8" />
-                </Pressable>
-              )}
+        <PrismLiquidGlass
+          preset="alert"
+          radius={AppCorner.alert}
+          shadow="menu"
+          contentStyle={styles.dialogInner}
+        >
+          {/* 头部 */}
+          <View style={styles.headerRow}>
+            <View
+              style={[
+                styles.headerIconBox,
+                { backgroundColor: rgba(meta.tint, isDark ? 0.22 : 0.14) },
+              ]}
+            >
+              <Ionicons name={meta.icon} size={20} color={meta.tint} />
             </View>
+            <View style={styles.headerTextCol}>
+              <Text
+                style={{
+                  fontSize: titleSize,
+                  fontWeight: "700",
+                  color: colorScheme.onSurface,
+                }}
+              >
+                {status === "analyzing"
+                  ? `${sourceLabel}已导入 · 正在分析`
+                  : status === "done"
+                    ? `${titleLabel}完成`
+                    : `${titleLabel}失败`}
+              </Text>
+              <Text
+                style={{
+                  marginTop: 2,
+                  fontSize: subtitleSize,
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                {titleLabel}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                status === "analyzing" ? "收起为悬浮球" : "关闭弹窗"
+              }
+              hitSlop={8}
+              onPress={() => {
+                tapHaptic();
+                if (status === "analyzing") setExpanded(false);
+                else clear();
+              }}
+              style={({ pressed }) => [
+                styles.topIconBtn,
+                {
+                  backgroundColor: blockFill,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              <Ionicons
+                name={status === "analyzing" ? "remove" : "close"}
+                size={16}
+                color={colorScheme.onSurfaceVariant}
+              />
+            </Pressable>
+          </View>
 
-            {/* 进度区（仅分析中） */}
-            {status === "analyzing" ? (
-              <View className="mt-4">
-                <View className="h-1.5 overflow-hidden rounded-full bg-white/25 dark:bg-white/[0.08]">
-                  <Animated.View
-                    style={{
+          {/* 进度区（仅分析中） */}
+          {status === "analyzing" ? (
+            <View style={styles.progressWrap}>
+              <View
+                style={[
+                  styles.progressTrack,
+                  { backgroundColor: rgba(colorScheme.onSurface, 0.12) },
+                ]}
+              >
+                <Animated.View
+                  style={[
+                    styles.progressFill,
+                    {
                       width: `${progress}%`,
-                      height: "100%",
-                      borderRadius: 999,
                       backgroundColor: meta.tint,
-                    }}
-                  />
-                </View>
-                <View className="mt-2 flex-row items-center justify-between">
-                  <Text className="flex-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    {phase}
-                  </Text>
-                  <Text
-                    className="ml-2 text-[11px] font-bold"
-                    style={{ color: meta.tint }}
-                  >
-                    {Math.round(progress)}%
-                  </Text>
-                </View>
+                    },
+                  ]}
+                />
               </View>
-            ) : (
-              <View className="mt-3.5 rounded-2xl bg-white/20 px-3.5 py-2.5 dark:bg-white/[0.05]">
-                <Text className="text-[11.5px] leading-4 text-slate-600 dark:text-slate-300">
-                  {message}
-                </Text>
-              </View>
-            )}
-
-            {/* 失败页重试条 */}
-            {retry ? (
-              <View className="mt-2.5 gap-2 rounded-2xl bg-amber-500/10 px-3.5 py-2.5">
-                <Text className="text-[11.5px] text-amber-800 dark:text-amber-200">
-                  原批次第 {retry.pages.join("、")} 张未识别成功。
-                  {result ? "已识别的结果会保留。" : ""}
-                </Text>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => void retry.run()}
-                  className="self-start rounded-xl bg-sky-600 px-3 py-2"
+              <View style={styles.progressMetaRow}>
+                <Text
+                  style={[
+                    styles.progressPhaseText,
+                    { fontSize: subtitleSize, color: colorScheme.onSurfaceVariant },
+                  ]}
                 >
-                  <Text className="text-xs font-bold text-white">
-                    只重试失败图片
-                  </Text>
-                </Pressable>
+                  {phase}
+                </Text>
+                <Text
+                  style={[
+                    styles.progressPctText,
+                    { fontSize: subtitleSize, color: meta.tint },
+                  ]}
+                >
+                  {Math.round(progress)}%
+                </Text>
               </View>
-            ) : null}
+            </View>
+          ) : (
+            <View style={[styles.blockBox, { backgroundColor: blockFill }]}>
+              <Text
+                style={{
+                  fontSize: bodySize,
+                  lineHeight: Math.round(bodySize * 1.42),
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                {message}
+              </Text>
+            </View>
+          )}
 
-            {/* 课表预览 */}
-            {result?.type === "schedule" ? (
-              <View className="mt-2.5 rounded-2xl bg-white/20 px-3.5 py-2.5 dark:bg-white/[0.05]">
-                <View className="flex-row items-center justify-between">
-                  <Text className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                    课表适用周数
-                  </Text>
-                  <View className="flex-row items-center gap-2">
-                    <Pressable
-                      hitSlop={4}
-                      onPress={() => setWeekSel(allWeeks)}
+          {/* 失败页重试条 */}
+          {retry ? (
+            <View
+              style={[
+                styles.retryBox,
+                { backgroundColor: colorScheme.warningContainer },
+              ]}
+            >
+              <Text
+                style={{
+                  fontSize: bodySize,
+                  lineHeight: Math.round(bodySize * 1.4),
+                  color: colorScheme.onWarningContainer,
+                }}
+              >
+                原批次第 {retry.pages.join("、")} 张未识别成功。
+                {result ? "已识别的结果会保留。" : ""}
+              </Text>
+              <PrismButton
+                label="只重试失败图片"
+                variant="filled"
+                size="compact"
+                onPress={() => void retry.run()}
+              />
+            </View>
+          ) : null}
+
+          {/* 课表预览 */}
+          {result?.type === "schedule" ? (
+            <View style={[styles.sectionBox, { backgroundColor: blockFill }]}>
+              <View style={styles.sectionHeaderRow}>
+                <Text
+                  style={{
+                    fontSize: subtitleSize,
+                    fontWeight: "600",
+                    color: colorScheme.onSurface,
+                  }}
+                >
+                  课表适用周数
+                </Text>
+                <View style={styles.weekQuickActions}>
+                  <Pressable hitSlop={4} onPress={() => setWeekSel(allWeeks)}>
+                    <Text
+                      style={{
+                        fontSize: captionSize,
+                        fontWeight: "600",
+                        color: colorScheme.onSurfaceVariant,
+                      }}
                     >
-                      <Text className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                        全选
+                      全选
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    hitSlop={4}
+                    onPress={() =>
+                      setWeekSel(allWeeks.filter((w) => w % 2 === 1))
+                    }
+                  >
+                    <Text
+                      style={{
+                        fontSize: captionSize,
+                        fontWeight: "600",
+                        color: colorScheme.onSurfaceVariant,
+                      }}
+                    >
+                      单周
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    hitSlop={4}
+                    onPress={() =>
+                      setWeekSel(allWeeks.filter((w) => w % 2 === 0))
+                    }
+                  >
+                    <Text
+                      style={{
+                        fontSize: captionSize,
+                        fontWeight: "600",
+                        color: colorScheme.onSurfaceVariant,
+                      }}
+                    >
+                      双周
+                    </Text>
+                  </Pressable>
+                  <Pressable hitSlop={4} onPress={() => setWeekSel(null)}>
+                    <Text
+                      style={{
+                        fontSize: captionSize,
+                        fontWeight: "600",
+                        color: colorScheme.primary,
+                      }}
+                    >
+                      沿用识别
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                style={styles.weekScroll}
+                contentContainerStyle={styles.weekScrollContent}
+              >
+                {allWeeks.map((w) => (
+                  <PrismChip
+                    key={w}
+                    label={String(w)}
+                    size="sm"
+                    selected={weekSel?.includes(w) ?? false}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={`第 ${w} 周`}
+                    onPress={() => toggleWeek(w)}
+                    style={styles.weekChip}
+                  />
+                ))}
+              </ScrollView>
+
+              <Text
+                style={{
+                  marginTop: 4,
+                  fontSize: captionSize,
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                {weekSel == null
+                  ? "默认保留每门课识别出的周次；点选上方周次可统一覆盖全部课程"
+                  : `已选 ${applyWeeks.length} 周（第 ${weeksLabel(applyWeeks)} 周），将统一覆盖全部课程`}
+              </Text>
+
+              <ScrollView
+                style={styles.previewListTall}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}
+              >
+                {result.schedule.courses.map((c, i) => (
+                  <View
+                    key={`${c.id || c.name}-${i}`}
+                    style={[
+                      styles.previewRow,
+                      { borderBottomColor: colorScheme.divider },
+                    ]}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`修正课程 ${c.name}`}
+                      onPress={() => setEditing(i)}
+                      style={({ pressed }) => [
+                        styles.previewRowMain,
+                        { opacity: pressed ? 0.72 : 1 },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.previewRowText,
+                          {
+                            fontSize: rowTextSize,
+                            lineHeight: Math.round(rowTextSize * 1.45),
+                            color: colorScheme.onSurface,
+                          },
+                        ]}
+                      >
+                        {c.name}
+                        {c.teacher ? `（${c.teacher}）` : ""} · 周{c.weekday}{" "}
+                        第{c.startPeriod}–{c.endPeriod}节 · 第
+                        {weeksLabel(c.weeks)}周
+                        {result.sources?.[i]?.pages.length
+                          ? ` · 图 ${result.sources[i].pages.join("、")}`
+                          : ""}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: rowTextSize,
+                          fontWeight: "600",
+                          color: colorScheme.primary,
+                        }}
+                      >
+                        修正
                       </Text>
                     </Pressable>
                     <Pressable
-                      hitSlop={4}
+                      accessibilityRole="button"
+                      accessibilityLabel={`移除识别课程 ${c.name}`}
+                      hitSlop={6}
                       onPress={() =>
-                        setWeekSel(allWeeks.filter((w) => w % 2 === 1))
+                        useImportTask.getState().removeCourse(result, i)
                       }
+                      style={({ pressed }) => [
+                        styles.rowDeleteBtn,
+                        {
+                          backgroundColor: rgba(colorScheme.error, 0.12),
+                          opacity: pressed ? 0.7 : 1,
+                        },
+                      ]}
                     >
-                      <Text className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                        单周
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      hitSlop={4}
-                      onPress={() =>
-                        setWeekSel(allWeeks.filter((w) => w % 2 === 0))
-                      }
-                    >
-                      <Text className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                        双周
-                      </Text>
-                    </Pressable>
-                    <Pressable hitSlop={4} onPress={() => setWeekSel(null)}>
-                      <Text className="text-[10px] font-semibold text-sky-500 dark:text-sky-300">
-                        沿用识别
-                      </Text>
+                      <Ionicons
+                        name="trash-outline"
+                        size={13}
+                        color={colorScheme.error}
+                      />
                     </Pressable>
                   </View>
-                </View>
+                ))}
+                {!result.schedule.courses.length ? (
+                  <Text
+                    style={[
+                      styles.emptyHint,
+                      {
+                        fontSize: rowTextSize,
+                        color: colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    已移除全部识别课程，可点击下方放弃并重新识别
+                  </Text>
+                ) : null}
+              </ScrollView>
+              <Text
+                style={{
+                  marginTop: 4,
+                  fontSize: captionSize,
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                共 {result.schedule.courses.length} 条上课记录
+              </Text>
+            </View>
+          ) : null}
+
+          {/* 作息表预览（支持逐行修正与删除误识别行） */}
+          {result?.type === "periods" ? (
+            <View style={[styles.sectionBox, { backgroundColor: blockFill }]}>
+              <ScrollView
+                style={styles.previewList}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}
+              >
+                {result.periods.map((p, i) => (
+                  <View
+                    key={`${p.index}-${p.startTime}-${i}`}
+                    style={[
+                      styles.previewRow,
+                      { borderBottomColor: colorScheme.divider },
+                    ]}
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`修正第 ${p.index} 节`}
+                      onPress={() => setEditing(i)}
+                      style={({ pressed }) => [
+                        styles.previewRowMainBetween,
+                        { opacity: pressed ? 0.72 : 1 },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: rowTextSize,
+                          color: colorScheme.onSurface,
+                        }}
+                      >
+                        {p.index}. {p.label} · {p.startTime}–{p.endTime}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: rowTextSize,
+                          fontWeight: "600",
+                          color: colorScheme.primary,
+                        }}
+                      >
+                        修正
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`移除第 ${p.index} 节`}
+                      hitSlop={6}
+                      onPress={() =>
+                        useImportTask.getState().removePeriod(result, i)
+                      }
+                      style={({ pressed }) => [
+                        styles.rowDeleteBtn,
+                        {
+                          backgroundColor: rgba(colorScheme.error, 0.12),
+                          opacity: pressed ? 0.7 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons
+                        name="trash-outline"
+                        size={13}
+                        color={colorScheme.error}
+                      />
+                    </Pressable>
+                  </View>
+                ))}
+                {!result.periods.length ? (
+                  <Text
+                    style={[
+                      styles.emptyHint,
+                      {
+                        fontSize: rowTextSize,
+                        color: colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    已移除全部节次，请放弃后重新识别
+                  </Text>
+                ) : null}
+              </ScrollView>
+              <Text
+                style={{
+                  marginTop: 4,
+                  fontSize: captionSize,
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                共 {result.periods.length} 节 · 点击行可修正时间，右侧可删多余行
+              </Text>
+            </View>
+          ) : null}
+
+          {/* 成绩预览（支持切换归属学年、逐行改学期/类型、单条删除与重复提醒） */}
+          {result?.type === "grades" ? (
+            <View style={[styles.sectionBox, { backgroundColor: blockFill }]}>
+              {/* 归属学年快速切换 */}
+              <View style={styles.yearRow}>
+                <Text
+                  style={{
+                    marginRight: 8,
+                    fontSize: captionSize,
+                    fontWeight: "600",
+                    color: colorScheme.onSurfaceVariant,
+                  }}
+                >
+                  归入学年
+                </Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  className="mt-1.5"
-                  contentContainerStyle={{ gap: 5, paddingRight: 6 }}
+                  contentContainerStyle={styles.yearChipsContent}
+                  style={styles.yearScroll}
                 >
-                  {allWeeks.map((w) => {
-                    const on = weekSel?.includes(w) ?? false;
-                    return (
-                      <Pressable
-                        key={w}
-                        onPress={() => toggleWeek(w)}
-                        className={`h-[26px] min-w-[28px] items-center justify-center rounded-full border px-1.5 ${
-                          on
-                            ? "border-sky-400/70 bg-sky-400/85"
-                            : "border-white/15 bg-white/15 dark:border-white/[0.06] dark:bg-white/[0.05]"
-                        }`}
-                      >
-                        <Text
-                          className={`text-[10.5px] font-bold ${
-                            on
-                              ? "text-white"
-                              : "text-slate-500 dark:text-slate-400"
-                          }`}
-                        >
-                          {w}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-                <Text className="mt-1 text-[9.5px] text-slate-400 dark:text-slate-500">
-                  {weekSel == null
-                    ? "默认保留每门课识别出的周次；点选上方周次可统一覆盖全部课程"
-                    : `已选 ${applyWeeks.length} 周（第 ${weeksLabel(applyWeeks)} 周），将统一覆盖全部课程`}
-                </Text>
-
-                <ScrollView className="mt-2 max-h-[240px]" nestedScrollEnabled>
-                  {result.schedule.courses.map((c, i) => (
-                    <View
-                      key={`${c.id || c.name}-${i}`}
-                      className="min-h-10 flex-row items-center gap-2 border-b border-white/10 py-1 dark:border-white/[0.05]"
-                    >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`修正课程 ${c.name}`}
-                        onPress={() => setEditing(i)}
-                        className="flex-1 flex-row items-center gap-2 py-0.5"
-                      >
-                        <Text className="flex-1 text-[11px] leading-4 text-slate-600 dark:text-slate-300">
-                          {c.name}
-                          {c.teacher ? `（${c.teacher}）` : ""} · 周{c.weekday}{" "}
-                          第{c.startPeriod}–{c.endPeriod}节 · 第
-                          {weeksLabel(c.weeks)}周
-                          {result.sources?.[i]?.pages.length
-                            ? ` · 图 ${result.sources[i].pages.join("、")}`
-                            : ""}
-                        </Text>
-                        <Text className="text-[11px] font-semibold text-sky-600 dark:text-sky-300">
-                          修正
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`移除识别课程 ${c.name}`}
-                        hitSlop={6}
-                        onPress={() =>
-                          useImportTask.getState().removeCourse(result, i)
-                        }
-                        className="h-7 w-7 items-center justify-center rounded-full bg-rose-500/10"
-                      >
-                        <Ionicons
-                          name="trash-outline"
-                          size={13}
-                          color="#F43F5E"
-                        />
-                      </Pressable>
-                    </View>
+                  {gradeYears.map((y) => (
+                    <PrismChip
+                      key={y.id}
+                      label={y.name}
+                      size="sm"
+                      selected={y.id === gradeTargetYearId}
+                      accessibilityRole="radio"
+                      onPress={() =>
+                        useImportTask
+                          .getState()
+                          .setGradeTargetYear(result, y.id)
+                      }
+                    />
                   ))}
-                  {!result.schedule.courses.length ? (
-                    <Text className="py-3 text-center text-[11px] text-slate-400">
-                      已移除全部识别课程，可点击下方放弃并重新识别
-                    </Text>
-                  ) : null}
                 </ScrollView>
-                <Text className="mt-1 text-[10px] text-slate-400">
-                  共 {result.schedule.courses.length} 条上课记录
-                </Text>
               </View>
-            ) : null}
 
-            {/* 作息表预览（支持逐行修正与删除误识别行） */}
-            {result?.type === "periods" ? (
-              <View className="mt-2.5 rounded-2xl bg-white/20 px-3.5 py-2.5 dark:bg-white/[0.05]">
-                <ScrollView className="max-h-[220px]" nestedScrollEnabled>
-                  {result.periods.map((p, i) => (
-                    <View
-                      key={`${p.index}-${p.startTime}-${i}`}
-                      className="min-h-9 flex-row items-center gap-2 border-b border-white/10 py-1 dark:border-white/[0.05]"
-                    >
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`修正第 ${p.index} 节`}
-                        onPress={() => setEditing(i)}
-                        className="flex-1 flex-row items-center justify-between py-0.5"
-                      >
-                        <Text className="text-[11px] text-slate-600 dark:text-slate-300">
-                          {p.index}. {p.label} · {p.startTime}–{p.endTime}
-                        </Text>
-                        <Text className="text-[11px] font-semibold text-sky-600 dark:text-sky-300">
-                          修正
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={`移除第 ${p.index} 节`}
-                        hitSlop={6}
-                        onPress={() =>
-                          useImportTask.getState().removePeriod(result, i)
-                        }
-                        className="h-7 w-7 items-center justify-center rounded-full bg-rose-500/10"
-                      >
-                        <Ionicons
-                          name="trash-outline"
-                          size={13}
-                          color="#F43F5E"
-                        />
-                      </Pressable>
-                    </View>
-                  ))}
-                  {!result.periods.length ? (
-                    <Text className="py-3 text-center text-[11px] text-slate-400">
-                      已移除全部节次，请放弃后重新识别
-                    </Text>
-                  ) : null}
-                </ScrollView>
-                <Text className="mt-1 text-[10px] text-slate-400">
-                  共 {result.periods.length} 节 · 点击行可修正时间，右侧可删多余行
-                </Text>
-              </View>
-            ) : null}
-
-            {/* 成绩预览（支持切换归属学年、逐行改学期/类型、单条删除与重复提醒） */}
-            {result?.type === "grades" ? (
-              <View className="mt-2.5 rounded-2xl bg-white/20 px-3.5 py-2.5 dark:bg-white/[0.05]">
-                {/* 归属学年快速切换 */}
-                <View className="mb-2 flex-row items-center">
-                  <Text className="mr-2 text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                    归入学年
-                  </Text>
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={{ gap: 6 }}
-                    className="flex-1"
+              {duplicateGradeCount > 0 ? (
+                <View
+                  style={[
+                    styles.dupBanner,
+                    { backgroundColor: colorScheme.warningContainer },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: captionSize,
+                      fontWeight: "600",
+                      color: colorScheme.onWarningContainer,
+                    }}
                   >
-                    {gradeYears.map((y) => {
-                      const on = y.id === gradeTargetYearId;
-                      return (
-                        <Pressable
-                          key={y.id}
-                          onPress={() =>
-                            useImportTask
-                              .getState()
-                              .setGradeTargetYear(result, y.id)
-                          }
-                          className={`rounded-full px-2.5 py-1 ${
-                            on
-                              ? "bg-sky-500/85"
-                              : "bg-white/25 dark:bg-white/[0.08]"
-                          }`}
-                        >
+                    检测到 {duplicateGradeCount} 条与该学年已有成绩同名，点导入时可选择跳过或覆盖
+                  </Text>
+                </View>
+              ) : null}
+
+              <View style={styles.gradeHeaderRow}>
+                <Text
+                  style={[
+                    styles.gradeColCourse,
+                    {
+                      fontSize: captionSize,
+                      color: colorScheme.onSurfaceVariant,
+                    },
+                  ]}
+                >
+                  课程
+                </Text>
+                <Text
+                  style={[
+                    styles.gradeColCredit,
+                    {
+                      fontSize: captionSize,
+                      color: colorScheme.onSurfaceVariant,
+                    },
+                  ]}
+                >
+                  学分
+                </Text>
+                <Text
+                  style={[
+                    styles.gradeColScore,
+                    {
+                      fontSize: captionSize,
+                      color: colorScheme.onSurfaceVariant,
+                    },
+                  ]}
+                >
+                  分数
+                </Text>
+                <Text
+                  style={[
+                    styles.gradeColGpa,
+                    {
+                      fontSize: captionSize,
+                      color: colorScheme.onSurfaceVariant,
+                    },
+                  ]}
+                >
+                  绩点
+                </Text>
+                <View style={styles.gradeColActionSpacer} />
+              </View>
+
+              <ScrollView
+                style={styles.previewList}
+                nestedScrollEnabled
+                showsVerticalScrollIndicator={false}
+              >
+                {result.grades.map((g, i) => {
+                  const isDup = existingGradeKeys.has(
+                    gradeDuplicateKey(gradeTargetYearId, g.semester, g.name),
+                  );
+                  return (
+                    <View
+                      key={`${g.name}-${i}`}
+                      style={[
+                        styles.previewRow,
+                        { borderBottomColor: colorScheme.divider },
+                      ]}
+                    >
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`修正成绩 ${g.name}`}
+                        onPress={() => setEditing(i)}
+                        style={({ pressed }) => [
+                          styles.gradeRowBtn,
+                          { opacity: pressed ? 0.72 : 1 },
+                        ]}
+                      >
+                        <View style={styles.gradeColCourse}>
                           <Text
-                            className={`text-[10px] font-semibold ${
-                              on
-                                ? "text-white"
-                                : "text-slate-600 dark:text-slate-300"
-                            }`}
+                            numberOfLines={1}
+                            style={{
+                              fontSize: rowTextSize,
+                              fontWeight: "600",
+                              color: colorScheme.onSurface,
+                            }}
                           >
-                            {y.name}
+                            {g.name}
+                            {isDup ? " [已存在]" : ""}
                           </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </ScrollView>
-                </View>
-
-                {duplicateGradeCount > 0 ? (
-                  <View className="mb-2 rounded-xl bg-amber-500/15 px-2.5 py-1.5">
-                    <Text className="text-[10px] font-semibold text-amber-700 dark:text-amber-200">
-                      检测到 {duplicateGradeCount} 条与该学年已有成绩同名，点导入时可选择跳过或覆盖
-                    </Text>
-                  </View>
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              fontSize: captionSize,
+                              color: colorScheme.onSurfaceVariant,
+                            }}
+                          >
+                            {semesterLabel(g.semester)} · {typeName(g.type)}
+                            {result.sources?.[i]?.pages.length
+                              ? ` · 图 ${result.sources[i].pages.join("、")}`
+                              : ""}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[
+                            styles.gradeColCredit,
+                            {
+                              fontSize: rowTextSize,
+                              color: colorScheme.onSurfaceVariant,
+                            },
+                          ]}
+                        >
+                          {g.credit != null ? g.credit : "待补"}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.gradeColScore,
+                            {
+                              fontSize: rowTextSize,
+                              color: colorScheme.onSurfaceVariant,
+                            },
+                          ]}
+                        >
+                          {g.score || "--"}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.gradeColGpa,
+                            {
+                              fontSize: rowTextSize,
+                              fontWeight: "600",
+                              color: colorScheme.primary,
+                            },
+                          ]}
+                        >
+                          {formatCourseGpa(g.gpa)}
+                        </Text>
+                        <Text
+                          style={{
+                            marginLeft: 6,
+                            fontSize: rowTextSize,
+                            fontWeight: "600",
+                            color: colorScheme.primary,
+                          }}
+                        >
+                          改
+                        </Text>
+                      </Pressable>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`移除识别成绩 ${g.name}`}
+                        hitSlop={6}
+                        onPress={() =>
+                          useImportTask.getState().removeGrade(result, i)
+                        }
+                        style={({ pressed }) => [
+                          styles.gradeDeleteBtn,
+                          {
+                            backgroundColor: rgba(colorScheme.error, 0.12),
+                            opacity: pressed ? 0.7 : 1,
+                          },
+                        ]}
+                      >
+                        <Ionicons
+                          name="trash-outline"
+                          size={12}
+                          color={colorScheme.error}
+                        />
+                      </Pressable>
+                    </View>
+                  );
+                })}
+                {!result.grades.length ? (
+                  <Text
+                    style={[
+                      styles.emptyHint,
+                      {
+                        fontSize: rowTextSize,
+                        color: colorScheme.onSurfaceVariant,
+                      },
+                    ]}
+                  >
+                    已移除全部识别成绩，可点击下方放弃
+                  </Text>
                 ) : null}
+              </ScrollView>
+              <Text
+                style={{
+                  marginTop: 4,
+                  fontSize: captionSize,
+                  color: colorScheme.onSurfaceVariant,
+                }}
+              >
+                共 {result.grades.length} 条成绩 · 点行可改分数、学期与类型
+              </Text>
+            </View>
+          ) : null}
 
-                <View className="flex-row items-center pb-1">
-                  <Text className="flex-1 text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-                    课程
-                  </Text>
-                  <Text className="w-10 text-right text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-                    学分
-                  </Text>
-                  <Text className="w-11 text-right text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-                    分数
-                  </Text>
-                  <Text className="w-11 text-right text-[10px] font-semibold text-slate-400 dark:text-slate-500">
-                    绩点
-                  </Text>
-                  <View className="w-14" />
+          {/* 底部操作 */}
+          <View style={styles.footerRow}>
+            {status === "analyzing" ? (
+              <>
+                <PrismButton
+                  label="取消识别"
+                  variant="destructive"
+                  size="section"
+                  onPress={cancel}
+                />
+                <PrismButton
+                  label="收起，后台分析"
+                  variant="tonal"
+                  size="section"
+                  style={styles.flexOne}
+                  onPress={() => setExpanded(false)}
+                />
+              </>
+            ) : result?.type === "schedule" ? (
+              effectivePick === "choose" ? (
+                <View style={styles.colStack}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      tapHaptic();
+                      applyMerge();
+                    }}
+                    style={({ pressed }) => [
+                      styles.choiceCard,
+                      {
+                        backgroundColor: blockFill,
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="git-merge-outline"
+                      size={16}
+                      color={colorScheme.primary}
+                    />
+                    <View style={styles.choiceTextCol}>
+                      <Text
+                        style={{
+                          fontSize: bodySize,
+                          fontWeight: "600",
+                          color: colorScheme.onSurface,
+                        }}
+                      >
+                        融合到当前课表
+                      </Text>
+                      <Text
+                        style={{
+                          marginTop: 2,
+                          fontSize: captionSize,
+                          color: colorScheme.onSurfaceVariant,
+                        }}
+                      >
+                        时间、周数自动对齐，保留现有课程与作息
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      tapHaptic();
+                      applyNew();
+                    }}
+                    style={({ pressed }) => [
+                      styles.choiceCard,
+                      {
+                        backgroundColor: blockFill,
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="duplicate-outline"
+                      size={16}
+                      color={colorScheme.success}
+                    />
+                    <View style={styles.choiceTextCol}>
+                      <Text
+                        style={{
+                          fontSize: bodySize,
+                          fontWeight: "600",
+                          color: colorScheme.onSurface,
+                        }}
+                      >
+                        新建课表
+                      </Text>
+                      <Text
+                        style={{
+                          marginTop: 2,
+                          fontSize: captionSize,
+                          color: colorScheme.onSurfaceVariant,
+                        }}
+                      >
+                        存为独立课表并切换，当前课表不变
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      tapHaptic();
+                      setPick("replaceConfirm");
+                    }}
+                    style={({ pressed }) => [
+                      styles.choiceCard,
+                      {
+                        backgroundColor: blockFill,
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name="refresh-outline"
+                      size={16}
+                      color={colorScheme.error}
+                    />
+                    <View style={styles.choiceTextCol}>
+                      <Text
+                        style={{
+                          fontSize: bodySize,
+                          fontWeight: "600",
+                          color: colorScheme.onSurface,
+                        }}
+                      >
+                        覆盖当前课表
+                      </Text>
+                      <Text
+                        style={{
+                          marginTop: 2,
+                          fontSize: captionSize,
+                          color: colorScheme.onSurfaceVariant,
+                        }}
+                      >
+                        清空现有课程后导入（保留自定义作息）
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <PrismButton
+                    label="取消"
+                    variant="text"
+                    size="compact"
+                    fullWidth
+                    tintColor={colorScheme.onSurfaceVariant}
+                    onPress={() => setPick("none")}
+                  />
                 </View>
-
-                <ScrollView className="max-h-[220px]" nestedScrollEnabled>
-                  {result.grades.map((g, i) => {
-                    const isDup = existingGradeKeys.has(
-                      gradeDuplicateKey(gradeTargetYearId, g.semester, g.name),
-                    );
-                    return (
-                      <View
-                        key={`${g.name}-${i}`}
-                        className="min-h-10 flex-row items-center border-b border-white/10 py-1 dark:border-white/[0.05]"
-                      >
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`修正成绩 ${g.name}`}
-                          onPress={() => setEditing(i)}
-                          className="flex-1 flex-row items-center"
-                        >
-                          <View className="flex-1 pr-1">
-                            <Text
-                              numberOfLines={1}
-                              className="text-[10.5px] font-semibold text-slate-700 dark:text-slate-200"
-                            >
-                              {g.name}
-                              {isDup ? " [已存在]" : ""}
-                            </Text>
-                            <Text
-                              numberOfLines={1}
-                              className="text-[9px] text-slate-400 dark:text-slate-500"
-                            >
-                              {semesterLabel(g.semester)} · {typeName(g.type)}
-                              {result.sources?.[i]?.pages.length
-                                ? ` · 图 ${result.sources[i].pages.join("、")}`
-                                : ""}
-                            </Text>
-                          </View>
-                          <Text className="w-10 text-right text-[10.5px] text-slate-500 dark:text-slate-400">
-                            {g.credit != null ? g.credit : "待补"}
-                          </Text>
-                          <Text className="w-11 text-right text-[10.5px] text-slate-500 dark:text-slate-400">
-                            {g.score || "--"}
-                          </Text>
-                          <Text className="w-11 text-right text-[10.5px] font-semibold text-sky-500 dark:text-sky-300">
-                            {formatCourseGpa(g.gpa)}
-                          </Text>
-                          <Text className="ml-1.5 text-[10.5px] font-semibold text-sky-600 dark:text-sky-300">
-                            改
-                          </Text>
-                        </Pressable>
-                        <Pressable
-                          accessibilityRole="button"
-                          accessibilityLabel={`移除识别成绩 ${g.name}`}
-                          hitSlop={6}
-                          onPress={() =>
-                            useImportTask.getState().removeGrade(result, i)
-                          }
-                          className="ml-1.5 h-6 w-6 items-center justify-center rounded-full bg-rose-500/10"
-                        >
-                          <Ionicons
-                            name="trash-outline"
-                            size={12}
-                            color="#F43F5E"
-                          />
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-                  {!result.grades.length ? (
-                    <Text className="py-3 text-center text-[11px] text-slate-400">
-                      已移除全部识别成绩，可点击下方放弃
-                    </Text>
-                  ) : null}
-                </ScrollView>
-                <Text className="mt-1 text-[10px] text-slate-400">
-                  共 {result.grades.length} 条成绩 · 点行可改分数、学期与类型
-                </Text>
-              </View>
-            ) : null}
-
-            {/* 底部操作 */}
-            <View className="mt-4 flex-row gap-x-2.5">
-              {status === "analyzing" ? (
-                <>
-                  <Pressable
-                    onPress={cancel}
-                    className="items-center rounded-2xl border border-rose-400/35 bg-rose-500/10 px-4 py-2.5"
+              ) : effectivePick === "replaceConfirm" ? (
+                <View style={styles.colStack}>
+                  <View
+                    style={[
+                      styles.confirmBox,
+                      {
+                        backgroundColor: colorScheme.errorContainer,
+                        borderColor: rgba(colorScheme.error, 0.35),
+                      },
+                    ]}
                   >
-                    <Text className="text-[12px] font-semibold text-rose-600 dark:text-rose-300">
-                      取消识别
+                    <Text
+                      style={{
+                        fontSize: bodySize,
+                        fontWeight: "700",
+                        color: colorScheme.onErrorContainer,
+                      }}
+                    >
+                      确认覆盖当前课表？
                     </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => setExpanded(false)}
-                    className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                  >
-                    <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                      收起，后台分析
+                    <Text
+                      style={{
+                        marginTop: 4,
+                        fontSize: rowTextSize,
+                        lineHeight: Math.round(rowTextSize * 1.45),
+                        color: colorScheme.onErrorContainer,
+                      }}
+                    >
+                      将清空当前课表现有的 {currentCourseCount}{" "}
+                      条课程记录（含手动调课记录），并用本次识别的{" "}
+                      {result.schedule.courses.length}{" "}
+                      条记录替换。当前作息时间表会保留。
                     </Text>
-                  </Pressable>
-                </>
-              ) : result?.type === "schedule" ? (
-                pick === "choose" ? (
-                  <View className="flex-1 gap-y-2">
-                    <Pressable
-                      onPress={applyMerge}
-                      className="flex-row items-center rounded-2xl border border-white/20 bg-white/15 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                    >
-                      <Ionicons
-                        name="git-merge-outline"
-                        size={16}
-                        color="#38BDF8"
-                      />
-                      <View className="ml-2.5 flex-1">
-                        <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-                          融合到当前课表
-                        </Text>
-                        <Text className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
-                          时间、周数自动对齐，保留现有课程与作息
-                        </Text>
-                      </View>
-                    </Pressable>
-                    <Pressable
-                      onPress={applyNew}
-                      className="flex-row items-center rounded-2xl border border-white/20 bg-white/15 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                    >
-                      <Ionicons
-                        name="duplicate-outline"
-                        size={16}
-                        color="#34D399"
-                      />
-                      <View className="ml-2.5 flex-1">
-                        <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-                          新建课表
-                        </Text>
-                        <Text className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
-                          存为独立课表并切换，当前课表不变
-                        </Text>
-                      </View>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => setPick("replaceConfirm")}
-                      className="flex-row items-center rounded-2xl border border-white/20 bg-white/15 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                    >
-                      <Ionicons
-                        name="refresh-outline"
-                        size={16}
-                        color="#FB7185"
-                      />
-                      <View className="ml-2.5 flex-1">
-                        <Text className="text-[12px] font-semibold text-slate-700 dark:text-slate-200">
-                          覆盖当前课表
-                        </Text>
-                        <Text className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
-                          清空现有课程后导入（保留自定义作息）
-                        </Text>
-                      </View>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => setPick("none")}
-                      className="items-center rounded-2xl py-1.5"
-                    >
-                      <Text className="text-[11px] text-slate-400 dark:text-slate-500">
-                        取消
-                      </Text>
-                    </Pressable>
                   </View>
-                ) : pick === "replaceConfirm" ? (
-                  <View className="flex-1 gap-y-2.5">
-                    <View className="rounded-2xl border border-rose-500/40 bg-rose-500/12 px-3.5 py-2.5">
-                      <Text className="text-[11.5px] font-bold text-rose-600 dark:text-rose-300">
-                        确认覆盖当前课表？
-                      </Text>
-                      <Text className="mt-1 text-[10.5px] leading-4 text-rose-700/90 dark:text-rose-200/90">
-                        将清空当前课表现有的 {currentCourseCount}{" "}
-                        条课程记录（含手动调课记录），并用本次识别的{" "}
-                        {result.schedule.courses.length}{" "}
-                        条记录替换。当前作息时间表会保留。
-                      </Text>
-                    </View>
-                    <View className="flex-row gap-x-2.5">
-                      <Pressable
-                        onPress={() => setPick("choose")}
-                        className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                      >
-                        <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                          返回
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={applyReplace}
-                        className="flex-1 items-center rounded-2xl bg-rose-600 py-2.5"
-                      >
-                        <Text className="text-[12px] font-bold text-white">
-                          确认覆盖
-                        </Text>
-                      </Pressable>
-                    </View>
+                  <View style={styles.rowActions}>
+                    <PrismButton
+                      label="返回"
+                      variant="tonal"
+                      size="section"
+                      style={styles.flexOne}
+                      onPress={() => setPick("choose")}
+                    />
+                    <PrismButton
+                      label="确认覆盖"
+                      variant="filled"
+                      tintColor={colorScheme.error}
+                      size="section"
+                      style={styles.flexOne}
+                      disabled={!result.schedule.courses.length}
+                      onPress={applyReplace}
+                    />
                   </View>
-                ) : pick === "mergeConfirm" && mergePreview ? (
-                  <View className="flex-1 gap-y-2.5">
-                    <View className="rounded-2xl border border-amber-400/45 bg-amber-400/15 px-3.5 py-2.5">
-                      <Text className="text-[11.5px] font-semibold text-amber-600 dark:text-amber-300">
+                </View>
+              ) : effectivePick === "mergeConfirm" && mergePreview ? (
+                <View style={styles.colStack}>
+                  {mergePreview.conflicts.length > 0 ? (
+                    <View
+                      style={[
+                        styles.confirmBox,
+                        {
+                          backgroundColor: colorScheme.warningContainer,
+                          borderColor: rgba(colorScheme.warning, 0.4),
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          fontSize: bodySize,
+                          fontWeight: "600",
+                          color: colorScheme.onWarningContainer,
+                        }}
+                      >
                         ⚠ 检测到 {mergePreview.conflicts.length} 处时间冲突
                       </Text>
                       {mergePreview.conflicts.slice(0, 4).map((c) => (
                         <Text
                           key={c}
                           numberOfLines={1}
-                          className="mt-1 text-[10.5px] text-amber-700/90 dark:text-amber-200/90"
+                          style={{
+                            marginTop: 4,
+                            fontSize: rowTextSize,
+                            color: colorScheme.onWarningContainer,
+                          }}
                         >
                           · {c}
                         </Text>
                       ))}
                       {mergePreview.conflicts.length > 4 ? (
-                        <Text className="mt-1 text-[10px] text-amber-700/70 dark:text-amber-200/70">
+                        <Text
+                          style={{
+                            marginTop: 4,
+                            fontSize: captionSize,
+                            color: colorScheme.onWarningContainer,
+                          }}
+                        >
                           等共 {mergePreview.conflicts.length} 处…
                         </Text>
                       ) : null}
-                      <Text className="mt-1.5 text-[10.5px] leading-4 text-amber-700/85 dark:text-amber-200/85">
+                      <Text
+                        style={{
+                          marginTop: 6,
+                          fontSize: rowTextSize,
+                          lineHeight: Math.round(rowTextSize * 1.45),
+                          color: colorScheme.onWarningContainer,
+                        }}
+                      >
                         仍要融合吗？冲突课程会在日/周视图中用琥珀色标注
                       </Text>
                     </View>
-                    <View className="flex-row gap-x-2.5">
-                      <Pressable
-                        onPress={() => setPick("choose")}
-                        className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                      >
-                        <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                          返回
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={doMerge}
-                        className="flex-1 items-center rounded-2xl bg-amber-500/85 py-2.5"
-                      >
-                        <Text className="text-[12px] font-bold text-white">
-                          确认融合
-                        </Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                ) : (
-                  <>
-                    <Pressable
-                      onPress={clear}
-                      className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
+                  ) : (
+                    <View
+                      style={[
+                        styles.confirmBox,
+                        {
+                          backgroundColor: rgba(colorScheme.success, isDark ? 0.18 : 0.12),
+                          borderColor: rgba(colorScheme.success, 0.35),
+                        },
+                      ]}
                     >
-                      <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                        放弃
+                      <Text
+                        style={{
+                          fontSize: bodySize,
+                          fontWeight: "600",
+                          color: colorScheme.success,
+                        }}
+                      >
+                        时间冲突已消除
                       </Text>
-                    </Pressable>
-                    <Pressable
+                      <Text
+                        style={{
+                          marginTop: 4,
+                          fontSize: rowTextSize,
+                          lineHeight: Math.round(rowTextSize * 1.45),
+                          color: colorScheme.onSurfaceVariant,
+                        }}
+                      >
+                        当前剩余 {result.schedule.courses.length} 条课程记录已无时间冲突，可直接确认融合。
+                      </Text>
+                    </View>
+                  )}
+                  <View style={styles.rowActions}>
+                    <PrismButton
+                      label="返回"
+                      variant="tonal"
+                      size="section"
+                      style={styles.flexOne}
+                      onPress={() => setPick("choose")}
+                    />
+                    <PrismButton
+                      label="确认融合"
+                      variant="filled"
+                      tintColor={
+                        mergePreview.conflicts.length > 0
+                          ? colorScheme.warning
+                          : colorScheme.primary
+                      }
+                      size="section"
+                      style={styles.flexOne}
                       disabled={!result.schedule.courses.length}
-                      onPress={() => {
-                        if (!result.schedule.courses.length) return;
-                        if (hasCourses) {
-                          setPick("choose");
-                          return;
-                        }
-                        importSchedule(withWeeks(result.schedule));
-                        ack(
-                          "已导入当前课表（保留现有作息），可在首页查看；开学/放假日期可在「设置」中调整",
-                        );
-                      }}
-                      className={`flex-1 items-center rounded-2xl bg-sky-500/85 py-2.5 ${!result.schedule.courses.length ? "opacity-40" : ""}`}
-                    >
-                      <Text className="text-[12px] font-bold text-white">
-                        导入课表
-                      </Text>
-                    </Pressable>
-                  </>
-                )
-              ) : result?.type === "periods" ? (
-                <>
-                  <Pressable
-                    onPress={clear}
-                    className="items-center rounded-2xl border border-white/20 bg-white/15 px-3.5 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                  >
-                    <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                      放弃
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    disabled={!result.periods.length}
-                    onPress={() => handleApplyPeriods("create")}
-                    className={`flex-1 items-center rounded-2xl border border-violet-400/35 bg-violet-500/15 py-2.5 ${!result.periods.length ? "opacity-40" : ""}`}
-                  >
-                    <Text className="text-[12px] font-semibold text-violet-700 dark:text-violet-200">
-                      存为新方案
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    disabled={!result.periods.length}
-                    onPress={() => handleApplyPeriods("overwrite")}
-                    className={`flex-1 items-center rounded-2xl bg-violet-500/85 py-2.5 ${!result.periods.length ? "opacity-40" : ""}`}
-                  >
-                    <Text className="text-[12px] font-bold text-white">
-                      覆盖当前
-                    </Text>
-                  </Pressable>
-                </>
-              ) : result?.type === "grades" ? (
-                pick === "gradeDupConfirm" ? (
-                  <View className="flex-1 gap-y-2">
-                    <Text className="text-[11px] font-semibold text-amber-600 dark:text-amber-300">
-                      目标学年已有 {duplicateGradeCount} 门同名同期的成绩，请选择处理方式：
-                    </Text>
-                    <Pressable
-                      onPress={() => commitGrades("skipDuplicates")}
-                      className="items-center rounded-2xl bg-sky-500/85 py-2.5"
-                    >
-                      <Text className="text-[12px] font-bold text-white">
-                        跳过重复（仅导入新增）
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      onPress={() => commitGrades("overwriteDuplicates")}
-                      className="items-center rounded-2xl border border-amber-400/45 bg-amber-500/15 py-2.5"
-                    >
-                      <Text className="text-[12px] font-semibold text-amber-700 dark:text-amber-200">
-                        覆盖更新已有记录
-                      </Text>
-                    </Pressable>
-                    <View className="flex-row gap-x-2">
-                      <Pressable
-                        onPress={() => commitGrades("append")}
-                        className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2 dark:border-white/10 dark:bg-white/[0.05]"
-                      >
-                        <Text className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                          全部保留（含重修）
-                        </Text>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => setPick("none")}
-                        className="items-center rounded-2xl px-4 py-2"
-                      >
-                        <Text className="text-[11px] text-slate-400">返回</Text>
-                      </Pressable>
-                    </View>
+                      onPress={doMerge}
+                    />
                   </View>
-                ) : (
-                  <>
-                    <Pressable
-                      onPress={clear}
-                      className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                    >
-                      <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                        放弃
-                      </Text>
-                    </Pressable>
-                    <Pressable
-                      disabled={!result.grades.length}
-                      onPress={handleImportGradesPress}
-                      className={`flex-1 items-center rounded-2xl bg-sky-500/85 py-2.5 ${!result.grades.length ? "opacity-40" : ""}`}
-                    >
-                      <Text className="text-[12px] font-bold text-white">
-                        导入 {result.grades.length} 条成绩
-                      </Text>
-                    </Pressable>
-                  </>
-                )
-              ) : result?.type === "count" ? (
-                <>
-                  <Pressable
-                    onPress={clear}
-                    className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                  >
-                    <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                      关闭
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => goto("/grades")}
-                    className="flex-1 items-center rounded-2xl bg-sky-500/85 py-2.5"
-                  >
-                    <Text className="text-[12px] font-bold text-white">
-                      去「成绩」查看
-                    </Text>
-                  </Pressable>
-                </>
-              ) : status === "error" ? (
-                <>
-                  <Pressable
-                    onPress={clear}
-                    className="flex-1 items-center rounded-2xl border border-white/20 bg-white/15 py-2.5 dark:border-white/10 dark:bg-white/[0.05]"
-                  >
-                    <Text className="text-[12px] font-semibold text-slate-600 dark:text-slate-300">
-                      关闭
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => goto("/import")}
-                    className="flex-1 items-center rounded-2xl bg-sky-500/85 py-2.5"
-                  >
-                    <Text className="text-[12px] font-bold text-white">
-                      重新识别
-                    </Text>
-                  </Pressable>
-                </>
+                </View>
               ) : (
-                <Pressable
+                <>
+                  <PrismButton
+                    label="放弃"
+                    variant="tonal"
+                    size="section"
+                    style={styles.flexOne}
+                    onPress={clear}
+                  />
+                  <PrismButton
+                    label="导入课表"
+                    variant="filled"
+                    size="section"
+                    style={styles.flexOne}
+                    disabled={!result.schedule.courses.length}
+                    onPress={() => {
+                      if (!result.schedule.courses.length) return;
+                      if (hasCourses) {
+                        setPick("choose");
+                        return;
+                      }
+                      importSchedule(withWeeks(result.schedule));
+                      ack(
+                        "已导入当前课表（保留现有作息），可在首页查看；开学/放假日期可在「设置」中调整",
+                      );
+                    }}
+                  />
+                </>
+              )
+            ) : result?.type === "periods" ? (
+              <>
+                <PrismButton
+                  label="放弃"
+                  variant="tonal"
+                  size="section"
                   onPress={clear}
-                  className="flex-1 items-center rounded-2xl bg-sky-500/85 py-2.5"
-                >
-                  <Text className="text-[12px] font-bold text-white">完成</Text>
-                </Pressable>
-              )}
-            </View>
-
-            {status === "analyzing" ? (
-              <Text className="mt-2.5 text-center text-[10px] text-slate-400 dark:text-slate-500">
-                可收起为悬浮球后台继续，或随时点击左侧取消识别
-              </Text>
-            ) : null}
+                />
+                <PrismButton
+                  label="存为新方案"
+                  variant="tonal"
+                  tintColor={colorScheme.tertiary}
+                  size="section"
+                  style={styles.flexOne}
+                  disabled={!result.periods.length}
+                  onPress={() => handleApplyPeriods("create")}
+                />
+                <PrismButton
+                  label="覆盖当前"
+                  variant="filled"
+                  size="section"
+                  style={styles.flexOne}
+                  disabled={!result.periods.length}
+                  onPress={() => handleApplyPeriods("overwrite")}
+                />
+              </>
+            ) : result?.type === "grades" ? (
+              effectivePick === "gradeDupConfirm" ? (
+                <View style={styles.colStack}>
+                  <Text
+                    style={{
+                      fontSize: rowTextSize,
+                      fontWeight: "600",
+                      color: colorScheme.warning,
+                    }}
+                  >
+                    目标学年已有 {duplicateGradeCount} 门同名同期的成绩，请选择处理方式：
+                  </Text>
+                  <PrismButton
+                    label="跳过重复（仅导入新增）"
+                    variant="filled"
+                    size="section"
+                    fullWidth
+                    onPress={() => commitGrades("skipDuplicates")}
+                  />
+                  <PrismButton
+                    label="覆盖更新已有记录"
+                    variant="tonal"
+                    tintColor={colorScheme.warning}
+                    size="section"
+                    fullWidth
+                    onPress={() => commitGrades("overwriteDuplicates")}
+                  />
+                  <View style={styles.rowActions}>
+                    <PrismButton
+                      label="全部保留（含重修）"
+                      variant="tonal"
+                      size="compact"
+                      style={styles.flexOne}
+                      onPress={() => commitGrades("append")}
+                    />
+                    <PrismButton
+                      label="返回"
+                      variant="text"
+                      size="compact"
+                      tintColor={colorScheme.onSurfaceVariant}
+                      onPress={() => setPick("none")}
+                    />
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <PrismButton
+                    label="放弃"
+                    variant="tonal"
+                    size="section"
+                    style={styles.flexOne}
+                    onPress={clear}
+                  />
+                  <PrismButton
+                    label={`导入 ${result.grades.length} 条成绩`}
+                    variant="filled"
+                    size="section"
+                    style={styles.flexOne}
+                    disabled={!result.grades.length}
+                    onPress={handleImportGradesPress}
+                  />
+                </>
+              )
+            ) : result?.type === "count" ? (
+              <>
+                <PrismButton
+                  label="关闭"
+                  variant="tonal"
+                  size="section"
+                  style={styles.flexOne}
+                  onPress={clear}
+                />
+                <PrismButton
+                  label="去「成绩」查看"
+                  variant="filled"
+                  size="section"
+                  style={styles.flexOne}
+                  onPress={() => goto("/grades")}
+                />
+              </>
+            ) : status === "error" ? (
+              <>
+                <PrismButton
+                  label="关闭"
+                  variant="tonal"
+                  size="section"
+                  style={styles.flexOne}
+                  onPress={clear}
+                />
+                <PrismButton
+                  label="重新识别"
+                  variant="filled"
+                  size="section"
+                  style={styles.flexOne}
+                  onPress={() => goto("/import")}
+                />
+              </>
+            ) : (
+              <PrismButton
+                label="完成"
+                variant="filled"
+                size="section"
+                style={styles.flexOne}
+                onPress={clear}
+              />
+            )}
           </View>
-        </GlassContainer>
+
+          {status === "analyzing" ? (
+            <Text
+              style={{
+                marginTop: 10,
+                textAlign: "center",
+                fontSize: captionSize,
+                color: colorScheme.onSurfaceVariant,
+              }}
+            >
+              可收起为悬浮球后台继续，或随时点击左侧取消识别
+            </Text>
+          ) : null}
+        </PrismLiquidGlass>
       </Animated.View>
 
-      {editing != null &&
-      result?.type === "schedule" &&
-      editorSchedule &&
-      result.schedule.courses[editing] ? (
+      {editingPresence.present && activeEditor ? (
         <ImportRowEditor
-          pages={result.sources?.[editing]?.pages}
+          visible={editingVisible}
+          pages={activeEditor.pages}
+          target={activeEditor.target}
           onClose={() => setEditing(null)}
-          target={{
-            type: "course",
-            schedule: editorSchedule,
-            course: result.schedule.courses[editing],
-            save: (course) =>
-              useImportTask.getState().editCourse(result, editing, course),
-          }}
-        />
-      ) : null}
-      {editing != null &&
-      result?.type === "grades" &&
-      result.grades[editing] ? (
-        <ImportRowEditor
-          pages={result.sources?.[editing]?.pages}
-          onClose={() => setEditing(null)}
-          target={{
-            type: "grade",
-            grade: result.grades[editing],
-            save: (grade) =>
-              useImportTask.getState().editGrade(result, editing, grade),
-          }}
-        />
-      ) : null}
-      {editing != null &&
-      result?.type === "periods" &&
-      result.periods[editing] ? (
-        <ImportRowEditor
-          onClose={() => setEditing(null)}
-          target={{
-            type: "period",
-            period: result.periods[editing],
-            save: (period) =>
-              useImportTask.getState().editPeriod(result, editing, period),
+          onExited={() => {
+            editingPresence.onExited();
+            setRetainedEditor(null);
           }}
         />
       ) : null}
@@ -1231,11 +1783,17 @@ function TaskDialog() {
 
 function ProgressBall() {
   const { width, height } = useWindowDimensions();
+  const { colorScheme, isDark } = usePrismTheme();
+  const reducedMotion = useReducedMotion();
   const status = useImportTask((s) => s.status);
   const progress = useImportTask((s) => s.progress);
   const setExpanded = useImportTask((s) => s.setExpanded);
 
-  const meta = STATUS_META[status === "idle" ? "analyzing" : status];
+  const meta = resolveStatusMeta(
+    status === "idle" ? "analyzing" : status,
+    colorScheme,
+    isDark,
+  );
 
   const edgeX = width - BALL_SIZE - EDGE_PAD;
   const edgeY = Math.round(height * 0.32);
@@ -1243,53 +1801,77 @@ function ProgressBall() {
   const x = useSharedValue(edgeX);
   const y = useSharedValue(edgeY);
   const scale = useSharedValue(1);
-  const entryX = useSharedValue((width - BALL_SIZE) / 2 - edgeX);
-  const entryY = useSharedValue((height - BALL_SIZE) / 2 - edgeY);
+  const entryX = useSharedValue(reducedMotion ? 0 : (width - BALL_SIZE) / 2 - edgeX);
+  const entryY = useSharedValue(reducedMotion ? 0 : (height - BALL_SIZE) / 2 - edgeY);
 
   React.useEffect(() => {
-    entryX.value = withSpring(0, PRESS_SPRING);
-    entryY.value = withSpring(0, PRESS_SPRING);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (reducedMotion) {
+      entryX.value = 0;
+      entryY.value = 0;
+    } else {
+      entryX.value = withSpring(0, PRESS_SPRING);
+      entryY.value = withSpring(0, PRESS_SPRING);
+    }
+    return () => {
+      cancelAnimation(x);
+      cancelAnimation(y);
+      cancelAnimation(scale);
+      cancelAnimation(entryX);
+      cancelAnimation(entryY);
+    };
+  }, [entryX, entryY, reducedMotion, scale, x, y]);
 
   const ring = useSharedValue(progress);
   React.useEffect(() => {
-    ring.value = withTiming(progress, { duration: 450 });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progress]);
+    ring.value = reducedMotion ? progress : withTiming(progress, { duration: 450 });
+    return () => {
+      cancelAnimation(ring);
+    };
+  }, [progress, reducedMotion, ring]);
+
+  const openDialog = React.useCallback(() => {
+    tapHaptic();
+    setExpanded(true);
+  }, [setExpanded]);
 
   const pan = Gesture.Pan()
     .activeOffsetX([-12, 12])
     .activeOffsetY([-12, 12])
     .onBegin(() => {
-      scale.value = withSpring(1.12, PRESS_SPRING);
+      scale.set(withSpring(1.12, PRESS_SPRING));
     })
     .onUpdate((e) => {
-      x.value = Math.min(
-        Math.max(e.absoluteX - BALL_SIZE / 2, EDGE_PAD),
-        width - BALL_SIZE - EDGE_PAD,
+      x.set(
+        Math.min(
+          Math.max(e.absoluteX - BALL_SIZE / 2, EDGE_PAD),
+          width - BALL_SIZE - EDGE_PAD,
+        ),
       );
-      y.value = Math.min(
-        Math.max(e.absoluteY - BALL_SIZE / 2, 64),
-        height - BALL_SIZE - 120,
+      y.set(
+        Math.min(
+          Math.max(e.absoluteY - BALL_SIZE / 2, 64),
+          height - BALL_SIZE - 120,
+        ),
       );
     })
     .onEnd(() => {
-      x.value = withSpring(
-        x.value + BALL_SIZE / 2 < width / 2
-          ? EDGE_PAD
-          : width - BALL_SIZE - EDGE_PAD,
-        PRESS_SPRING,
+      x.set(
+        withSpring(
+          x.get() + BALL_SIZE / 2 < width / 2
+            ? EDGE_PAD
+            : width - BALL_SIZE - EDGE_PAD,
+          PRESS_SPRING,
+        ),
       );
     })
     .onFinalize(() => {
-      scale.value = withSpring(1, PRESS_SPRING);
+      scale.set(withSpring(1, PRESS_SPRING));
     });
 
   const tap = Gesture.Tap()
     .maxDuration(500)
     .onEnd(() => {
-      runOnJS(setExpanded)(true);
+      scheduleOnRN(openDialog);
     });
 
   const gesture = Gesture.Race(pan, tap);
@@ -1309,46 +1891,25 @@ function ProgressBall() {
   return (
     <GestureDetector gesture={gesture}>
       <Animated.View
-        entering={FadeIn.springify().damping(15).stiffness(150)}
-        style={{
-          position: "absolute",
-          width: BALL_SIZE,
-          height: BALL_SIZE,
-        }}
+        entering={reducedMotion ? undefined : FadeIn.duration(200)}
+        style={styles.ballRoot}
       >
         <Animated.View style={ballStyle}>
-          <GlassContainer
+          <PrismLiquidGlass
+            preset="pill"
             radius={BALL_SIZE / 2}
-            borderOpacity={0.22}
-            style={{ width: BALL_SIZE, height: BALL_SIZE }}
+            shadow="menu"
+            style={styles.ballShell}
           >
-            <View
-              style={{
-                position: "absolute",
-                left: -1,
-                top: -1,
-                width: BALL_SIZE,
-                height: BALL_SIZE,
-                alignItems: "center",
-                justifyContent: "center",
-              }}
-            >
-              <Svg
-                width={BALL_SIZE}
-                height={BALL_SIZE}
-                style={{
-                  position: "absolute",
-                  left: 0,
-                  top: 0,
-                }}
-              >
+            <View style={styles.ballInner}>
+              <Svg width={BALL_SIZE} height={BALL_SIZE} style={styles.ballSvg}>
                 <Defs>
                   <LinearGradient id="ballRingGrad" x1="0" y1="0" x2="1" y2="1">
-                    <Stop offset="0" stopColor={meta.tint} stopOpacity={0.55} />
+                    <Stop offset="0" stopColor={meta.tint} stopOpacity={0.65} />
                     <Stop
                       offset="1"
                       stopColor={meta.tint2}
-                      stopOpacity={0.55}
+                      stopOpacity={0.65}
                     />
                   </LinearGradient>
                 </Defs>
@@ -1356,7 +1917,7 @@ function ProgressBall() {
                   cx={BALL_SIZE / 2}
                   cy={BALL_SIZE / 2}
                   r={RING_R}
-                  stroke="rgba(148,163,184,0.2)"
+                  stroke={rgba(colorScheme.onSurface, 0.16)}
                   strokeWidth={3}
                   fill="none"
                 />
@@ -1377,24 +1938,296 @@ function ProgressBall() {
               </Svg>
 
               {status === "analyzing" ? (
-                <Text style={{ color: meta.tint, opacity: 0.72 }}>
-                  <Text className="text-[13px] font-bold">
-                    {Math.round(progress)}
-                  </Text>
-                  <Text className="text-[8px] font-medium">%</Text>
+                <Text style={{ color: meta.tint }}>
+                  <Text style={styles.ballPctValue}>{Math.round(progress)}</Text>
+                  <Text style={styles.ballPctSymbol}>%</Text>
                 </Text>
               ) : (
                 <Ionicons
                   name={status === "done" ? "checkmark-circle" : "alert-circle"}
                   size={20}
                   color={meta.tint}
-                  style={{ opacity: 0.72 }}
                 />
               )}
             </View>
-          </GlassContainer>
+          </PrismLiquidGlass>
         </Animated.View>
       </Animated.View>
     </GestureDetector>
   );
 }
+
+const styles = StyleSheet.create({
+  rootHost: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 999,
+  },
+  dialogBackdropHost: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 24,
+  },
+  dialogWrap: {
+    width: "100%",
+    maxWidth: 390,
+  },
+  dialogInner: {
+    paddingHorizontal: 20,
+    paddingVertical: 20,
+  },
+  headerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  headerIconBox: {
+    width: 44,
+    height: 44,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  headerTextCol: {
+    marginLeft: 12,
+    flex: 1,
+    minWidth: 0,
+  },
+  topIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: AppCorner.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  progressWrap: {
+    marginTop: 16,
+  },
+  progressTrack: {
+    height: 6,
+    overflow: "hidden",
+    borderRadius: AppCorner.full,
+  },
+  progressFill: {
+    height: "100%",
+    borderRadius: AppCorner.full,
+  },
+  progressMetaRow: {
+    marginTop: 8,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  progressPhaseText: {
+    flex: 1,
+  },
+  progressPctText: {
+    marginLeft: 8,
+    fontWeight: "700",
+  },
+  blockBox: {
+    marginTop: 14,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  retryBox: {
+    marginTop: 10,
+    gap: 8,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  sectionBox: {
+    marginTop: 10,
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  sectionHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+  },
+  weekQuickActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  weekScroll: {
+    marginTop: 6,
+  },
+  weekScrollContent: {
+    gap: 6,
+    paddingRight: 6,
+  },
+  weekChip: {
+    minWidth: 32,
+    paddingHorizontal: 8,
+  },
+  previewListTall: {
+    marginTop: 8,
+    maxHeight: 240,
+  },
+  previewList: {
+    maxHeight: 220,
+  },
+  previewRow: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingVertical: 4,
+  },
+  previewRowMain: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 2,
+  },
+  previewRowMainBetween: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: 2,
+  },
+  previewRowText: {
+    flex: 1,
+  },
+  rowDeleteBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: AppCorner.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyHint: {
+    paddingVertical: 12,
+    textAlign: "center",
+  },
+  yearRow: {
+    marginBottom: 8,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  yearScroll: {
+    flex: 1,
+  },
+  yearChipsContent: {
+    gap: 6,
+  },
+  dupBanner: {
+    marginBottom: 8,
+    borderRadius: AppCorner.sm,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  gradeHeaderRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingBottom: 4,
+  },
+  gradeRowBtn: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+  },
+  gradeColCourse: {
+    flex: 1,
+    paddingRight: 4,
+    fontWeight: "600",
+  },
+  gradeColCredit: {
+    width: 40,
+    textAlign: "right",
+    fontWeight: "600",
+  },
+  gradeColScore: {
+    width: 44,
+    textAlign: "right",
+    fontWeight: "600",
+  },
+  gradeColGpa: {
+    width: 44,
+    textAlign: "right",
+    fontWeight: "600",
+  },
+  gradeColActionSpacer: {
+    width: 56,
+  },
+  gradeDeleteBtn: {
+    marginLeft: 6,
+    width: 24,
+    height: 24,
+    borderRadius: AppCorner.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  footerRow: {
+    marginTop: 16,
+    flexDirection: "row",
+    gap: 10,
+  },
+  flexOne: {
+    flex: 1,
+  },
+  colStack: {
+    flex: 1,
+    gap: 8,
+  },
+  rowActions: {
+    flexDirection: "row",
+    gap: 10,
+  },
+  choiceCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  choiceTextCol: {
+    marginLeft: 10,
+    flex: 1,
+  },
+  confirmBox: {
+    borderRadius: AppCorner.md,
+    borderCurve: "continuous",
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  ballRoot: {
+    position: "absolute",
+    width: BALL_SIZE,
+    height: BALL_SIZE,
+  },
+  ballShell: {
+    width: BALL_SIZE,
+    height: BALL_SIZE,
+  },
+  ballInner: {
+    width: BALL_SIZE,
+    height: BALL_SIZE,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  ballSvg: {
+    ...StyleSheet.absoluteFill,
+  },
+  ballPctValue: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  ballPctSymbol: {
+    fontSize: 8,
+    fontWeight: "500",
+  },
+});

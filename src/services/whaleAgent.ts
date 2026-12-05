@@ -7,6 +7,7 @@ import {
   type DeepSeekToolCall,
   type DeepSeekToolDefinition,
 } from "@/services/deepseek";
+import { formatRecentUndoMemoryPrompt } from "@/services/assistantSchedule";
 import { createWhaleContext, type WhaleLiveStudySnapshot } from "@/services/whaleContext";
 import { maybeScheduleWhaleReflection } from "@/services/whaleReflection";
 import { readWebPage, searchWeb } from "@/services/whaleTools";
@@ -126,7 +127,8 @@ ${ctx.schedule.periods.map((p) => `${p.index}. ${p.startTime}-${p.endTime}`).joi
 改课硬规则：
 - course.weeks 省略时默认整学期 [1..${ctx.schedule.totalWeeks}]；只改指定周必须设 targetWeeks 为被改周次，单周调课不要填 patch.weeks。
 - 用户说具体起止时刻必须在 patch 同时输出 startTime/endTime（HH:mm）。
-- 同名多条记录时按星期、周次、节次精确匹配 id；仍不唯一先追问，不要调用 manage_schedule。`;
+- 同名多条记录时按星期、周次、节次精确匹配 id；仍不唯一先追问，不要调用 manage_schedule。
+- 若用户要求撤回最近或某次改课/调课/调休操作，调用 manage_schedule 输出 type="undo_schedule_change"，填入对应 recordId（未指定某条则省略或选最新一条）。${formatRecentUndoMemoryPrompt()}`;
 }
 
 /** 构造大肥鱼 Agent 的系统提示词（同时供 Agent 设置页实时预览） */
@@ -141,7 +143,11 @@ export function buildWhaleAgentSystemPrompt(
     options?.allowNativeWebTools ?? (supportsServerTools && agent.webSearchEnabled),
   );
   const fallbackWeb =
-    !nativeWeb && Boolean(options?.includeFallbackSearchTool ?? !supportsServerTools);
+    !nativeWeb &&
+    Boolean(
+      options?.includeFallbackSearchTool ??
+        (!supportsServerTools && agent.webSearchEnabled),
+    );
 
   const searchSkillRule = nativeWeb
     ? `- 联网求真（DeepSeek 官方内置工具 deepseek_web_search + deepseek_read_url）：
@@ -153,7 +159,7 @@ export function buildWhaleAgentSystemPrompt(
       ? `- 联网求真（fallback_web_search + fallback_read_url 工具）：
   1. 需要查最新资料/榜单/实时信息时，直接调用 fallback_web_search（给出完整准确的检索词，切勿只传单字）；必要时调用 fallback_read_url 读网页正文。
   2. 搜偏时立刻换精准关键词重搜，拿到可靠资料后再给出最终回答，不要只回“我这就去查”。`
-      : `- 当前用户关闭了联网搜索开关：如遇实时资讯、最新榜单等需要联网的问题，诚实告知联网开关未开并引导对方前往「设置 → AI 设置」开启「DeepSeek 联网搜索」，切勿编造实时数据。`;
+      : `- 当前用户关闭了联网搜索开关：如遇实时资讯、最新榜单等需要联网的问题，诚实告知联网开关未开并引导对方前往「设置 → AI 设置」开启「联网搜索」，切勿编造实时数据。`;
 
   const enabledLocalSkills: string[] = [];
   if (agent.skills.schedule && scheduleCtx) enabledLocalSkills.push("manage_schedule（读取、增删改/新建/合并课表，新增作业/考试/复习待办）");
@@ -197,7 +203,7 @@ export function buildWhaleAgentPromptPreview(persona: WhalePersona): string {
   const agent = getWhaleAgentConfig(normalized);
   const supportsServerTools = readSupportsDeepSeekServerToolsSafe();
   const allowNativeWeb = supportsServerTools && agent.webSearchEnabled;
-  const useFallbackWeb = !supportsServerTools;
+  const useFallbackWeb = !supportsServerTools && agent.webSearchEnabled;
   return buildWhaleAgentSystemPrompt(buildWhalePersonaPrompt(normalized), agent, undefined, {
     allowNativeWebTools: allowNativeWeb,
     includeFallbackSearchTool: useFallbackWeb,
@@ -273,7 +279,7 @@ function buildAgentTools(
                 properties: {
                   type: {
                     type: "string",
-                    enum: ["add", "remove", "update", "create_schedule", "merge_schedule", "add_task"],
+                    enum: ["add", "remove", "update", "create_schedule", "merge_schedule", "add_task", "undo_schedule_change"],
                   },
                   course: {
                     type: "object",
@@ -302,6 +308,14 @@ function buildAgentTools(
                   patch: { type: "object" },
                   scheduleName: { type: "string" },
                   sourceScheduleName: { type: "string" },
+                  recordId: {
+                    type: "string",
+                    description: "type 为 undo_schedule_change 时要撤回的操作记忆 ID",
+                  },
+                  label: {
+                    type: "string",
+                    description: "type 为 undo_schedule_change 时的操作关键词/名称兜底",
+                  },
                   task: {
                     type: "object",
                     description: "type 为 add_task 时的作业/考试/复习待办草稿",
@@ -478,6 +492,7 @@ const VALID_SCHEDULE_TYPES = new Set([
   "create_schedule",
   "merge_schedule",
   "add_task",
+  "undo_schedule_change",
 ]);
 
 function dedupeSources(list: ChatSource[], limit = 5): ChatSource[] {
@@ -519,7 +534,7 @@ export async function runWhaleAgent(
 
   const supportsServerTools = readSupportsDeepSeekServerToolsSafe();
   const allowNativeWeb = supportsServerTools && agent.webSearchEnabled;
-  const allowFallbackWeb = !supportsServerTools;
+  const allowFallbackWeb = !supportsServerTools && agent.webSearchEnabled;
   const effectiveWebSearch = allowNativeWeb || allowFallbackWeb;
 
   const useThinking = shouldUseWhaleThinking(
@@ -725,6 +740,9 @@ async function executeLocalToolCall(
   const name = tc.function.name;
 
   if (name === "fallback_web_search") {
+    if (!deps.agent.webSearchEnabled) {
+      return { ok: false, error: "联网搜索开关当前已关闭" };
+    }
     const query = typeof args.query === "string" ? args.query.trim() : "";
     if (!query) return { ok: false, error: "缺少有效检索词 query" };
     deps.onSearchUsed();
@@ -754,6 +772,9 @@ async function executeLocalToolCall(
   }
 
   if (name === "fallback_read_url") {
+    if (!deps.agent.webSearchEnabled) {
+      return { ok: false, error: "联网搜索开关当前已关闭" };
+    }
     const url = typeof args.url === "string" ? args.url.trim() : "";
     if (!url) return { ok: false, error: "缺少 url" };
     deps.onSearchUsed();

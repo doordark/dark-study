@@ -1,21 +1,24 @@
 import {
   Suspense,
   lazy,
+  useState,
   type ComponentRef,
   type Dispatch,
   type RefObject,
   type SetStateAction,
 } from "react";
-import { TextInput, View } from "react-native";
+import { TextInput } from "react-native";
 
-import { FarmButton } from "@/components/farm/FarmSkin";
+import { useSheetPresence } from "@/components/prism/PrismSheet";
+
+import type { FarmBagCategory } from "@/components/farm/FarmBagSheet";
+import type { FarmResetSummary } from "@/components/farm/FarmResetModal";
 import {
   eventTime,
   type FarmChatMsg,
   type Speaker,
 } from "@/components/farm/farmScreenConstants";
-import { farmScreenStyles as st } from "@/components/farm/farmScreenStyles";
-import type { CropKind } from "@/components/farm/sprites";
+import { CROP_ART, type CropKind } from "@/components/farm/sprites";
 import type { FarmPersistence } from "@/components/farm/useFarmPersistence";
 import { DISCUSSION_PROMPT } from "@/utils/farmActions";
 import {
@@ -24,12 +27,12 @@ import {
   type ResidentConversation,
   type ResidentId,
 } from "@/utils/farmLife";
-import { BAG_TIERS } from "@/utils/farmMarket";
 import { isFarmChatContinuation } from "@/utils/farmMemory";
 import {
   removeMemoryEpisode,
   removePlayerFact,
 } from "@/utils/farmPersonaMemory";
+import type { FarmRandomEventDef } from "@/utils/farmRandomEvents";
 import type { IndoorSleeperId, NightSoloEvent } from "@/utils/farmSleep";
 import { compileFarmGazette } from "@/utils/farmTown";
 import {
@@ -51,7 +54,10 @@ export const LazyFarmMarket = lazy(() =>
   import("./FarmMarket").then((m) => ({ default: m.FarmMarket })),
 );
 const LazyFarmBag = lazy(() =>
-  import("./FarmMarket").then((m) => ({ default: m.FarmBag })),
+  import("./FarmBagSheet").then((m) => ({ default: m.FarmBagSheet })),
+);
+const LazyFarmResetModal = lazy(() =>
+  import("./FarmResetModal").then((m) => ({ default: m.FarmResetModal })),
 );
 const LazyFarmPersonalChatSheet = lazy(() =>
   import("./FarmSceneHelpers").then((m) => ({
@@ -96,6 +102,11 @@ const LazyFarmRandomEventModal = lazy(() =>
     default: m.FarmRandomEventModal,
   })),
 );
+const LazyFarmRandomEventChronicleSheet = lazy(() =>
+  import("./FarmRandomEventChronicleSheet").then((m) => ({
+    default: m.FarmRandomEventChronicleSheet,
+  })),
+);
 const LazyBugGame = lazy(() =>
   import("./BugGame").then((m) => ({ default: m.BugGame })),
 );
@@ -104,7 +115,6 @@ export interface FarmSheetsHostProps {
   farm: FarmPersistence;
   now: number;
   selected: CropKind | null;
-  chatMaxH: number;
   apiKey: string;
   residentHistory: ResidentConversation[];
   getResidentPosition: (who: ResidentId) => { x: number; y: number } | undefined;
@@ -116,9 +126,18 @@ export interface FarmSheetsHostProps {
 
   /* Bag */
   bagOpen: boolean;
-  bagDetail: string;
-  inspectCan: boolean;
+  bagInitialCategory: FarmBagCategory;
+  promptPlotIndex: number | null;
+  fertilizing: boolean;
+  supply: "repellent" | "growth" | null;
   onCloseBag: () => void;
+  onGoToMarket: () => void;
+
+  /* Reset Modal */
+  resetModalOpen: boolean;
+  resetSummary: FarmResetSummary;
+  onCancelReset: () => void;
+  onConfirmReset: () => void | Promise<void>;
 
   /* Personal Chat */
   speaker: Speaker | null;
@@ -199,7 +218,14 @@ export interface FarmSheetsHostProps {
   houseOpen: boolean;
   onCloseHouse: () => void;
   randomEventModalOpen: boolean;
+  randomEventTarget: FarmRandomEventDef | null;
+  randomEventMode: "live" | "replay";
   onDismissRandomEvent: () => void;
+  onAfterResolveRandomEvent?: () => void;
+  eventChronicleOpen: boolean;
+  onOpenEventChronicle: () => void;
+  onCloseEventChronicle: () => void;
+  onReplayRandomEvent: (eventId: string) => void;
   gameOpen: boolean;
   gameToken: number;
   onCloseGame: () => void;
@@ -209,7 +235,6 @@ export function FarmSheetsHost({
   farm,
   now,
   selected,
-  chatMaxH,
   apiKey,
   residentHistory,
   getResidentPosition,
@@ -219,9 +244,16 @@ export function FarmSheetsHost({
   sleepingResidents,
   nightSoloEvent,
   bagOpen,
-  bagDetail,
-  inspectCan,
+  bagInitialCategory,
+  promptPlotIndex,
+  fertilizing,
+  supply,
   onCloseBag,
+  onGoToMarket,
+  resetModalOpen,
+  resetSummary,
+  onCancelReset,
+  onConfirmReset,
   speaker,
   chatOffline,
   giftBarOpen,
@@ -289,48 +321,110 @@ export function FarmSheetsHost({
   houseOpen,
   onCloseHouse,
   randomEventModalOpen,
+  randomEventTarget,
+  randomEventMode,
   onDismissRandomEvent,
+  onAfterResolveRandomEvent,
+  eventChronicleOpen,
+  onOpenEventChronicle,
+  onCloseEventChronicle,
+  onReplayRandomEvent,
   gameOpen,
   gameToken,
   onCloseGame,
 }: FarmSheetsHostProps) {
+  const [lastSpeaker, setLastSpeaker] = useState<Speaker | null>(speaker);
+  if (speaker !== null && speaker !== lastSpeaker) setLastSpeaker(speaker);
+  const personalChatSheet = useSheetPresence(speaker !== null);
+  const activeSpeaker = speaker ?? lastSpeaker;
+
+  const bagOpenSheet = useSheetPresence(bagOpen);
+  const groupOpenSheet = useSheetPresence(groupOpen);
+  const townOpenSheet = useSheetPresence(townOpen);
+  const [lastVisitor, setLastVisitor] = useState<VisitorId | null>(visitorSpeaker);
+  if (visitorSpeaker !== null && visitorSpeaker !== lastVisitor) setLastVisitor(visitorSpeaker);
+  const visitorSheet = useSheetPresence(visitorSpeaker !== null);
+  const activeVisitorSpeaker = visitorSpeaker ?? lastVisitor;
+
+  const festivalOpenSheet = useSheetPresence(festivalOpen);
+  const storiesOpenSheet = useSheetPresence(storiesOpen);
+  const decorOpenSheet = useSheetPresence(decorOpen);
+  const eventChronicleOpenSheet = useSheetPresence(eventChronicleOpen);
+
   return (
     <Suspense fallback={null}>
-      {bagOpen ? (
+      {bagOpenSheet.present ? (
         <LazyFarmBag
-          visible
-          close={onCloseBag}
-          title={BAG_TIERS[farm.gear.bag] + "背包"}
-          detail={bagDetail}
+          visible={bagOpen}
+          onClose={onCloseBag}
+          onExited={bagOpenSheet.onExited}
           bagTier={farm.gear.bag}
           canTier={farm.canUpgrade}
           capacity={farm.bagCap}
+          bagWear={farm.gear.bagWear}
+          hoeDurability={farm.gear.hoe}
+          water={farm.water}
+          waterCap={farm.waterCap}
+          canRust={farm.gear.rust}
+          level={farm.level}
+          season={farm.season}
+          now={now}
           stacks={farm.stacks}
-          selected={selected ? "seed:" + selected + ":0" : null}
-          onPick={farm.pickStack}
-          actions={
-            <View style={st.bagActionsRow}>
-              <FarmButton label="收取成熟作物" onPress={farm.bulkHarvest} />
-              {inspectCan ? (
-                <FarmButton label="给田地浇水" onPress={farm.bulkWater} />
-              ) : null}
-            </View>
-          }
+          selectedSeed={selected}
+          fertilizing={fertilizing}
+          supply={supply}
+          initialCategory={bagInitialCategory}
+          promptPlotIndex={promptPlotIndex}
+          ripeCount={farm.ripe}
+          dryCount={farm.dryPlots}
+          onEquipSeed={(kind) => {
+            farm.equipSeed(kind);
+            showToast(`已选中 ${CROP_ART[kind].label}种子，点空地即可播种`);
+          }}
+          onPickSeedForPlot={(kind, plotIndex) => {
+            farm.plantFromBag(kind, plotIndex);
+          }}
+          onEquipCompost={() => {
+            farm.equipCompost();
+            showToast("请选择要施肥的作物");
+          }}
+          onEquipSupply={(extra) => {
+            farm.equipSupply(extra);
+            showToast("请选择要用药的作物");
+          }}
+          onClearTool={() => {
+            farm.clearTool();
+            showToast("已收起手持工具");
+          }}
+          onBulkHarvest={farm.bulkHarvest}
+          onBulkWater={farm.bulkWater}
+          onFetchWater={farm.fetchWater}
+          onGoToMarket={onGoToMarket}
         />
       ) : null}
 
-      {speaker !== null
+      {resetModalOpen ? (
+        <LazyFarmResetModal
+          visible
+          summary={resetSummary}
+          onCancel={onCancelReset}
+          onConfirmReset={onConfirmReset}
+        />
+      ) : null}
+
+      {personalChatSheet.present && activeSpeaker !== null
         ? (() => {
-            const chatMemory = farm.memories[speaker];
+            const chatMemory = farm.memories[activeSpeaker];
             const speakerMood =
-              chatMemory.mood ?? getResidentMood(speaker) ?? "平静";
+              chatMemory.mood ?? getResidentMood(activeSpeaker) ?? "平静";
             const canContinueChat = chatMemory.turns.some(
               (turn) => !isFarmChatContinuation(turn.player),
             );
             return (
               <LazyFarmPersonalChatSheet
-                speaker={speaker}
-                speakerName={RESIDENTS[speaker].name}
+                visible={speaker !== null}
+                speaker={activeSpeaker}
+                speakerName={RESIDENTS[activeSpeaker].name}
                 speakerMood={speakerMood}
                 chatMemory={chatMemory}
                 weather={farm.weather}
@@ -343,15 +437,18 @@ export function FarmSheetsHost({
                 dailyWishes={farm.dailyWishes}
                 chatBusy={chatBusy}
                 canContinueChat={canContinueChat}
-                chatMaxH={chatMaxH}
                 economy={farm.economy}
                 coins={farm.coins}
                 followUp={followUp}
-                messages={threads[speaker]}
+                messages={threads[activeSpeaker]}
                 draft={draft}
                 chatHint={chatHint}
                 chatInputRef={chatInputRef}
                 onClose={onClosePersonalChat}
+                onExited={() => {
+                  setLastSpeaker(null);
+                  personalChatSheet.onExited();
+                }}
                 onToggleGiftBar={onToggleGiftBar}
                 onToggleMemoryBook={onToggleMemoryBook}
                 onOpenGroupWithSpeaker={(whoNow) => {
@@ -384,6 +481,8 @@ export function FarmSheetsHost({
                 }}
                 onGiveCrop={farm.handleGiveCrop}
                 onGiveDish={farm.handleGiveDish}
+                charmCount={farm.gear.extras.charm}
+                onGiveCharm={farm.handleGiveCharm}
                 onFulfillWish={farm.handleFulfillWish}
                 onChangeDraft={onChangeDraft}
                 onSendDraft={() => {
@@ -394,10 +493,11 @@ export function FarmSheetsHost({
           })()
         : null}
 
-      {groupOpen ? (
+      {groupOpenSheet.present ? (
         <LazyFarmGroupChatSheet
-          visible
+          visible={groupOpen}
           onClose={onCloseGroupChat}
+          onExited={groupOpenSheet.onExited}
           members={farm.groupMembers}
           onChangeMembers={farm.setGroupMembers}
           messages={farm.groupMessages}
@@ -414,14 +514,14 @@ export function FarmSheetsHost({
           online={groupOnline}
           hint={groupHint || undefined}
           typingLabel={groupTypingLabel || undefined}
-          maxHeight={chatMaxH}
         />
       ) : null}
 
-      {townOpen ? (
+      {townOpenSheet.present ? (
         <LazyFarmTownBoard
-          visible
+          visible={townOpen}
           onClose={onCloseTownBoard}
+          onExited={townOpenSheet.onExited}
           town={farm.town}
           gazette={
             farm.town.gazette?.day === farm.day
@@ -560,8 +660,13 @@ export function FarmSheetsHost({
             setTownOpen(false);
             onOpenRandomEventModal();
           }}
+          onOpenEventChronicle={() => {
+            setTownOpen(false);
+            onOpenEventChronicle();
+          }}
           sleepingResidents={sleepingResidents}
           nightSoloEvent={nightSoloEvent}
+          worldPresence={farm.worldPresence}
           onInviteVisitor={(who) => {
             const at = eventTime();
             if (farm.activeVisitorVisit)
@@ -632,20 +737,19 @@ export function FarmSheetsHost({
             setTownOpen(false);
             onOpenHouse();
           }}
-          maxHeight={chatMaxH}
         />
       ) : null}
 
-      {visitorSpeaker !== null ? (
+      {visitorSheet.present && activeVisitorSpeaker !== null ? (
         <LazyFarmVisitorSheet
-          visible
-          who={visitorSpeaker}
+          visible={visitorSpeaker !== null}
+          who={activeVisitorSpeaker}
           record={
-            visitorSpeaker !== "dark_xushuiyin"
-              ? farm.visitorState.records[visitorSpeaker]
+            activeVisitorSpeaker !== "dark_xushuiyin"
+              ? farm.visitorState.records[activeVisitorSpeaker]
               : undefined
           }
-          messages={visitorThreads[visitorSpeaker]}
+          messages={visitorThreads[activeVisitorSpeaker]}
           busy={visitorBusy}
           online={visitorOnline}
           hint={visitorHint || undefined}
@@ -661,7 +765,7 @@ export function FarmSheetsHost({
           onBanishHorror={farm.handleBanishHorror}
           onDismissVisitor={
             farm.activeVisitorVisit &&
-            visitorSpeaker === farm.activeVisitorVisit.who
+            activeVisitorSpeaker === farm.activeVisitorVisit.who
               ? () => {
                   const res = dismissActiveVisitor(farm.visitorState, now);
                   if (!res.departed) {
@@ -683,17 +787,20 @@ export function FarmSheetsHost({
           }
           stayHint={
             farm.activeVisitorVisit &&
-            visitorSpeaker === farm.activeVisitorVisit.who
+            activeVisitorSpeaker === farm.activeVisitorVisit.who
               ? formatVisitorStayHint(farm.activeVisitorVisit)
               : undefined
           }
           onClose={onCloseVisitorChat}
-          maxHeight={chatMaxH}
+          onExited={() => {
+            setLastVisitor(null);
+            visitorSheet.onExited();
+          }}
           weather={farm.weather}
           rainbow={farm.rainbow}
           whaleSync={farm.whaleSync}
           emotion={resolveVisitorEmotion(
-            visitorSpeaker,
+            activeVisitorSpeaker,
             farm.visitorState,
             farm.whaleSync,
             now,
@@ -710,52 +817,61 @@ export function FarmSheetsHost({
         />
       ) : null}
 
-      {festivalOpen ? (
+      {festivalOpenSheet.present ? (
         <LazyFarmFestivalSheet
-          visible
+          visible={festivalOpen}
           onClose={onCloseFestival}
+          onExited={festivalOpenSheet.onExited}
           festival={farm.activeFestival}
           economy={farm.economy}
           coins={farm.coins}
           postcards={farm.postcards}
           onHost={farm.handleHostFestival}
-          maxHeight={chatMaxH}
         />
       ) : null}
 
       {fishingOpen ? (
         <LazyFarmFishingModal
           visible
+          now={now}
           onClose={onCloseFishing}
           period={farm.period}
           weigangNearby={weigangAtPond}
           book={farm.fishingBook}
+          coins={farm.coins}
+          baitStock={{
+            wheat: farm.economy.inventory.wheat.normal,
+            corn: farm.economy.inventory.corn.normal,
+          }}
+          onSpendBait={farm.handleSpendFishingBait}
+          onMissCast={farm.handleFishingMiss}
+          onRepairRod={farm.handleRepairFishingRod}
           onCatch={farm.handleFishingCatch}
           onSellFish={farm.handleSellFish}
           onCookFishSoup={farm.handleCookFishSoup}
         />
       ) : null}
 
-      {storiesOpen ? (
+      {storiesOpenSheet.present ? (
         <LazyFarmStoryAlbumSheet
-          visible
+          visible={storiesOpen}
           onClose={onCloseStories}
+          onExited={storiesOpenSheet.onExited}
           progress={farm.storyProgress}
           memories={farm.memories}
           onClaimChapter={farm.handleClaimStoryChapter}
-          maxHeight={chatMaxH}
         />
       ) : null}
 
-      {decorOpen ? (
+      {decorOpenSheet.present ? (
         <LazyFarmDecorSheet
-          visible
+          visible={decorOpen}
           onClose={onCloseDecor}
+          onExited={decorOpenSheet.onExited}
           decor={farm.decorState}
           coins={farm.coins}
           onBuy={farm.handleBuyDecor}
           onTogglePlace={farm.handleToggleDecor}
-          maxHeight={chatMaxH}
         />
       ) : null}
 
@@ -766,9 +882,14 @@ export function FarmSheetsHost({
           day={farm.day}
           clock={farm.clock}
           hour={new Date(now).getHours()}
+          now={now}
+          weather={farm.weather}
           sleepingResidents={sleepingResidents}
           tuckedInIds={farm.tuckedIdsToday}
           sleepDeprived={farm.sleepDeprived}
+          sleepStatus={farm.sleepStatus}
+          worldPresence={farm.worldPresence}
+          houseState={farm.houseState}
           onClose={onCloseHouse}
           onSleep={farm.doSleep}
           onWakeResident={farm.handleWakeResident}
@@ -777,15 +898,60 @@ export function FarmSheetsHost({
             onCloseHouse();
             onOpenFocus();
           }}
+          onOpenFishing={() => {
+            onCloseHouse();
+            onOpenFishing();
+          }}
+          onPickUpClutter={farm.handlePickUpClutter}
+          onToggleTv={farm.handleToggleTv}
+          onChangeTvChannel={farm.handleChangeTvChannel}
+          onEatMeal={farm.handleEatMeal}
+          onDrinkCalmingSoup={farm.handleDrinkCalmingSoup}
+          onTriggerYardFeast={farm.handleTriggerYardFeast}
+          onViewPhotoFrame={farm.handleViewPhotoFrame}
+          onFeedFish={farm.handleFeedFish}
+          onTalkResident={(who) => {
+            onCloseHouse();
+            onTalkResident(who, getResidentPosition(who));
+          }}
+          onJoinGroup={(members) => {
+            onCloseHouse();
+            onOpenGroupChat(members);
+          }}
+          onShowToast={showToast}
         />
       ) : null}
 
-      {randomEventModalOpen && farm.activeRandomEvent !== null ? (
+      {randomEventModalOpen && randomEventTarget !== null ? (
         <LazyFarmRandomEventModal
           visible
-          event={farm.activeRandomEvent}
-          onSelect={farm.handleResolveRandomEvent}
+          event={randomEventTarget}
+          mode={randomEventMode}
+          activeVisitor={farm.activeNormalVisitor}
+          liveWeather={farm.weather}
+          liveRainbow={farm.rainbow}
+          liveSeason={farm.season}
+          coins={farm.coins}
+          onSelect={(choice, options) => {
+            farm.handleResolveRandomEvent(choice, {
+              ...options,
+              targetEvent: randomEventTarget,
+            });
+            onAfterResolveRandomEvent?.();
+          }}
           onDismiss={onDismissRandomEvent}
+          onOpenChronicle={onOpenEventChronicle}
+        />
+      ) : null}
+
+      {eventChronicleOpenSheet.present ? (
+        <LazyFarmRandomEventChronicleSheet
+          visible={eventChronicleOpen}
+          onClose={onCloseEventChronicle}
+          onExited={eventChronicleOpenSheet.onExited}
+          state={farm.randomEventState}
+          onReplayEvent={onReplayRandomEvent}
+          onClaimMilestone={farm.handleClaimRandomEventMilestone}
         />
       ) : null}
 

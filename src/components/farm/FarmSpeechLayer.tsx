@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
+  useDerivedValue,
   useReducedMotion,
   useSharedValue,
   withTiming,
@@ -12,12 +13,17 @@ import { SCENE_SIZE, type FarmPoint } from '@/constants/farmMap';
 import { RESIDENTS, type ResidentId } from '@/utils/farmLife';
 import type { ResidentModel } from '@/utils/farmResidentAI';
 import {
+  followFarmSpeechBubble,
   layoutFarmSpeechBubbles,
   type PlacedSpeechBubble,
   type SpeechBubbleActorBox,
   type SpeechBubbleInput,
 } from '@/utils/farmResidentSpace';
 import { FarmText } from './FarmSkin';
+import { FARM_ACTOR_HEIGHT, FARM_ACTOR_WIDTH } from './farmWorldSpriteGeometry';
+
+export type FarmResidentPosition = { x: SharedValue<number>; y: SharedValue<number> };
+const NAMEPLATE_CLEARANCE = 20;
 
 const SPEAKER_ACCENTS: Record<ResidentId, string> = {
   door: '#5E7D45',
@@ -28,7 +34,7 @@ const SPEAKER_ACCENTS: Record<ResidentId, string> = {
   chicken: '#85763F',
 };
 
-function BubbleTail({ placed }: { placed: PlacedSpeechBubble }) {
+function BubbleTail({ side, offset }: { side: PlacedSpeechBubble['tail']; offset: SharedValue<number> }) {
   const size = 8;
   const common = {
     position: 'absolute' as const,
@@ -38,61 +44,60 @@ function BubbleTail({ placed }: { placed: PlacedSpeechBubble }) {
     borderColor: '#CBAE88',
     transform: [{ rotate: '45deg' }],
   };
-  if (placed.tail === 'bottom') {
+  const style = useAnimatedStyle(() => side === 'bottom' || side === 'top'
+    ? { left: offset.get() - size / 2 }
+    : { top: offset.get() - size / 2 });
+  if (side === 'bottom') {
     return (
-      <View
+      <Animated.View
         style={[
           common,
           {
             bottom: -size / 2,
-            left: placed.tailOffset - size / 2,
             borderRightWidth: 1,
             borderBottomWidth: 1,
-          },
+          }, style,
         ]}
       />
     );
   }
-  if (placed.tail === 'top') {
+  if (side === 'top') {
     return (
-      <View
+      <Animated.View
         style={[
           common,
           {
             top: -size / 2,
-            left: placed.tailOffset - size / 2,
             borderLeftWidth: 1,
             borderTopWidth: 1,
-          },
+          }, style,
         ]}
       />
     );
   }
-  if (placed.tail === 'left') {
+  if (side === 'left') {
     return (
-      <View
+      <Animated.View
         style={[
           common,
           {
             left: -size / 2,
-            top: placed.tailOffset - size / 2,
             borderLeftWidth: 1,
             borderBottomWidth: 1,
-          },
+          }, style,
         ]}
       />
     );
   }
   return (
-    <View
+    <Animated.View
       style={[
         common,
         {
           right: -size / 2,
-          top: placed.tailOffset - size / 2,
           borderRightWidth: 1,
           borderTopWidth: 1,
-        },
+        }, style,
       ]}
     />
   );
@@ -101,36 +106,51 @@ function BubbleTail({ placed }: { placed: PlacedSpeechBubble }) {
 const AnimatedSpeechBubble = memo(function AnimatedSpeechBubble({
   placed,
   resident,
+  position,
+  scale,
+  topSafe,
+  bottomSafe,
   message,
   onPress,
 }: {
   placed: PlacedSpeechBubble;
   resident: ResidentModel;
+  position: FarmResidentPosition;
+  scale: number;
+  topSafe: number;
+  bottomSafe: number;
   message: string;
   onPress?: (resident: ResidentModel) => void;
 }) {
   const reducedMotion = useReducedMotion();
-  const left = useSharedValue(placed.left);
-  const top = useSharedValue(placed.top);
+  const measuredHeight = useSharedValue(0);
   const opacity = useSharedValue(0);
 
   useEffect(() => {
     opacity.value = withTiming(1, { duration: reducedMotion ? 0 : 160, easing: Easing.out(Easing.quad) });
   }, [opacity, reducedMotion]);
 
-  useEffect(() => {
-    if (reducedMotion) {
-      left.value = placed.left;
-      top.value = placed.top;
-    } else {
-      left.value = withTiming(placed.left, { duration: 220, easing: Easing.out(Easing.cubic) });
-      top.value = withTiming(placed.top, { duration: 220, easing: Easing.out(Easing.cubic) });
-    }
-  }, [placed.left, placed.top, left, top, reducedMotion]);
+  const snapshotX = resident.logicalPosition.x * scale;
+  const snapshotY = resident.logicalPosition.y * scale;
+  const frame = useDerivedValue(() => {
+    const liveX = position.x.get() * scale;
+    const liveY = position.y.get() * scale;
+    const anchorY = liveY - FARM_ACTOR_HEIGHT * scale - NAMEPLATE_CLEARANCE;
+    return followFarmSpeechBubble(
+      placed,
+      { width: SCENE_SIZE.width * scale, top: topSafe, bottom: SCENE_SIZE.height * scale - bottomSafe },
+      measuredHeight.get() || placed.height,
+      { x: liveX, headY: anchorY, footY: liveY },
+      { x: liveX - snapshotX, y: liveY - snapshotY },
+      32 * scale,
+    );
+  });
+  const tailOffset = useDerivedValue(() => frame.get().tailOffset);
 
   const animStyle = useAnimatedStyle(() => ({
-    opacity: opacity.value,
-    transform: [{ translateX: left.value }, { translateY: top.value }],
+    opacity: frame.get().attached ? opacity.get() : 0,
+    pointerEvents: frame.get().attached ? 'box-none' : 'none',
+    transform: [{ translateX: frame.get().left }, { translateY: frame.get().top }],
   }));
 
   const partner = resident.conversationPartner;
@@ -148,6 +168,7 @@ const AnimatedSpeechBubble = memo(function AnimatedSpeechBubble({
 
   const cardBody = (
     <View
+      onLayout={({ nativeEvent }) => measuredHeight.set(nativeEvent.layout.height)}
       style={{
         width: placed.width,
         paddingHorizontal: 11,
@@ -184,8 +205,8 @@ const AnimatedSpeechBubble = memo(function AnimatedSpeechBubble({
           <FarmText style={{ color: '#8A785E', fontSize: 9.5 }}>搭话 ›</FarmText>
         ) : null}
       </View>
-      <FarmText style={{ color: isThought ? '#635340' : '#493A2C', fontSize: 12.5, lineHeight: 18.5 }}>{message}</FarmText>
-      {!isThought ? <BubbleTail placed={placed} /> : null}
+      <FarmText numberOfLines={5} style={{ color: isThought ? '#635340' : '#493A2C', fontSize: 12.5, lineHeight: 18.5 }}>{message}</FarmText>
+      {!isThought ? <BubbleTail side={placed.tail} offset={tailOffset} /> : null}
     </View>
   );
 
@@ -212,12 +233,14 @@ const AnimatedSpeechBubble = memo(function AnimatedSpeechBubble({
  */
 export const FarmSpeechOverlay = memo(function FarmSpeechOverlay({
   residents,
+  positions,
   scale,
   playerPosition,
   topBlockedHeight = 0,
   onPressBubble,
 }: {
   residents: readonly ResidentModel[];
+  positions: Record<ResidentId, FarmResidentPosition>;
   scale: number;
   playerPosition?: FarmPoint;
   topBlockedHeight?: number;
@@ -226,6 +249,8 @@ export const FarmSpeechOverlay = memo(function FarmSpeechOverlay({
   const width = SCENE_SIZE.width * scale;
   const height = SCENE_SIZE.height * scale;
   const cardWidth = Math.min(width - 12, Math.max(156, Math.min(212, width * 0.56)));
+  const topSafe = Math.max(10, 14 * scale, topBlockedHeight);
+  const bottomSafe = Math.max(10, 8 * scale);
 
   const placedList = useMemo(() => {
     const active = residents.filter(r => r.bubble?.text);
@@ -234,8 +259,8 @@ export const FarmSpeechOverlay = memo(function FarmSpeechOverlay({
     const actors: SpeechBubbleActorBox[] = residents.map(r => {
       const footX = r.logicalPosition.x * scale;
       const footY = r.logicalPosition.y * scale;
-      const spriteW = 22 * scale;
-      const spriteH = 28 * scale + 16;
+      const spriteW = FARM_ACTOR_WIDTH * scale;
+      const spriteH = FARM_ACTOR_HEIGHT * scale + NAMEPLATE_CLEARANCE;
       return {
         id: r.id,
         footX,
@@ -250,8 +275,8 @@ export const FarmSpeechOverlay = memo(function FarmSpeechOverlay({
     if (playerPosition) {
       const footX = playerPosition.x * scale;
       const footY = playerPosition.y * scale;
-      const spriteW = 22 * scale;
-      const spriteH = 28 * scale + 16;
+      const spriteW = FARM_ACTOR_WIDTH * scale;
+      const spriteH = FARM_ACTOR_HEIGHT * scale + NAMEPLATE_CLEARANCE;
       actors.push({
         id: 'player',
         footX,
@@ -267,7 +292,7 @@ export const FarmSpeechOverlay = memo(function FarmSpeechOverlay({
       id: r.id,
       speakerId: r.id,
       anchorX: r.logicalPosition.x * scale,
-      anchorY: r.logicalPosition.y * scale - 28 * scale - 14,
+      anchorY: r.logicalPosition.y * scale - FARM_ACTOR_HEIGHT * scale - NAMEPLATE_CLEARANCE,
       footY: r.logicalPosition.y * scale,
       text: r.bubble!.text,
       priority: (r.bubble!.createdAt ?? 0) + (r.conversationSize > 0 ? 1000 : 0) + index,
@@ -278,13 +303,13 @@ export const FarmSpeechOverlay = memo(function FarmSpeechOverlay({
       {
         width,
         height,
-        topSafe: Math.max(10, 14 * scale, topBlockedHeight),
-        bottomSafe: Math.max(10, 8 * scale),
+        topSafe,
+        bottomSafe,
       },
       actors,
       cardWidth,
     );
-  }, [residents, scale, playerPosition, topBlockedHeight, width, height, cardWidth]);
+  }, [residents, scale, playerPosition, topSafe, bottomSafe, width, height, cardWidth]);
 
   if (!placedList.length) return null;
 
@@ -309,6 +334,10 @@ export const FarmSpeechOverlay = memo(function FarmSpeechOverlay({
             key={placed.id}
             placed={placed}
             resident={resident}
+            position={positions[resident.id]}
+            scale={scale}
+            topSafe={topSafe}
+            bottomSafe={bottomSafe}
             message={message}
             onPress={onPressBubble}
           />

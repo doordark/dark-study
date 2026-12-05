@@ -1,11 +1,17 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useState } from 'react';
-import { Pressable, ScrollView, Switch, TextInput, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { Pressable, ScrollView, TextInput, View } from 'react-native';
+import { PrismSwitch } from '@/components/prism';
 import { CROP_LABELS, stockCount, type Economy } from '@/utils/farmEconomy';
 import { RESIDENTS, RESIDENT_IDS, type ResidentId } from '@/utils/farmLife';
 import { getResidentEmotion, type FarmMemories } from '@/utils/farmMemory';
 import { describeFarmEmotion } from '@/utils/farmEmotion';
-import type { FarmRandomEventDef } from '@/utils/farmRandomEvents';
+import {
+  FARM_RANDOM_EVENTS,
+  emptyRandomEventState,
+  getUnlockedRandomEventCount,
+  type FarmRandomEventDef,
+} from '@/utils/farmRandomEvents';
 import { FarmEmotionMeter } from './FarmEmotionMeter';
 import type { ResidentWish } from '@/utils/farmSocial';
 import type { FarmStudyContext } from '@/utils/farmStudyLink';
@@ -18,17 +24,31 @@ import {
   type FarmTownState,
   type ResidentDuty,
 } from '@/utils/farmTown';
-import { CropSprite, FarmPropSprite, FarmToolSprite, FarmUiIcon } from './CropSprite';
+import { Collapse } from '@/components/Collapse';
+import { CropSprite, FarmBoardIcon, FarmPropSprite, FarmToolSprite, FarmUiIcon } from './CropSprite';
 import { FarmNPCSheet } from './FarmNPCSheet';
 import { FarmPersonSprite } from './FarmPersonSprite';
 import { FarmVisitorSprite } from './FarmVisitorSprite';
 import { FarmRelationGraph } from './FarmRelationGraph';
-import { FARM_BODY_FONT, FarmButton, FarmIllustration, FarmParchmentCard, FarmSlotFrame, FarmText } from './FarmSkin';
+import {
+  FARM_BODY_FONT,
+  FARM_PALETTE,
+  FarmButton,
+  FarmChip,
+  FarmCountBadge,
+  FarmIconBadge,
+  FarmIconTabs,
+  FarmParchmentCard,
+  FarmPressable,
+  FarmSectionTitle,
+  FarmSheetHeader,
+  FarmText,
+} from './FarmSkin';
 import {
   formatVisitorStayHint,
   getTodayVisitorSchedule,
   NORMAL_VISITOR_IDS,
-  isFarmSleepDeprived,
+  resolveSleepDeprivationStatus,
   resolveVisitorDisplayProfile,
   resolveVisitorEmotion,
   resolveVisitorVisit,
@@ -37,15 +57,43 @@ import {
   type VisitorVisitInfo,
   type WhaleVisitorSyncContext,
 } from '@/utils/farmVisitors';
+import type { ResidentWorldPresence } from '@/utils/farmWorldPresence';
 import type { NightSoloEvent } from '@/utils/farmSleep';
 
-type BoardTab = 'gazette' | 'relations' | 'events' | 'routines' | 'visitors';
+type BoardTab = 'home' | 'wishes' | 'visitors' | 'events' | 'routines';
+type Hotspot = 'plaza' | 'pond' | 'marketDoor' | 'houseDoor' | 'pondBench';
 
 const DUTY_KEYS: (ResidentDuty | null)[] = [null, 'water', 'repair', 'harvest', 'fish', 'bugs'];
+
+const C = FARM_PALETTE;
+const Chip = FarmChip;
+const SectionTitle = FarmSectionTitle;
+const CountBadge = FarmCountBadge;
+
+const HOTSPOTS: [Hotspot, string][] = [
+  ['plaza', '广场'],
+  ['pond', '池塘'],
+  ['pondBench', '长椅'],
+  ['houseDoor', '小屋'],
+  ['marketDoor', '集市口'],
+];
+
+const inputStyle = {
+  fontFamily: FARM_BODY_FONT,
+  backgroundColor: '#FFFDF8',
+  borderRadius: 10,
+  borderWidth: 1,
+  borderColor: C.chipLine,
+  paddingHorizontal: 10,
+  paddingVertical: 8,
+  color: C.ink,
+  fontSize: 12.5,
+} as const;
 
 export function FarmTownBoard({
   visible,
   onClose,
+  onExited,
   town,
   gazette,
   needs,
@@ -80,18 +128,20 @@ export function FarmTownBoard({
   activeRandomEvent,
   onTriggerRandomEvent,
   onOpenRandomEvent,
+  onOpenEventChronicle,
   sleepingResidents = [],
   nightSoloEvent,
+  worldPresence,
   onInviteVisitor,
   onTalkVisitor,
   onDismissVisitor,
   onToggleHorror,
   onSummonHorror,
   onOpenHouseWake,
-  maxHeight,
 }: {
   visible: boolean;
   onClose: () => void;
+  onExited?: () => void;
   town: FarmTownState;
   gazette: FarmGazette;
   needs: FarmNeedsSnapshot;
@@ -106,7 +156,7 @@ export function FarmTownBoard({
   polishError?: string;
   onRefreshGazette: () => void;
   onPolishGazette: () => void;
-  onDropEvent: (title: string, detail: string, mode: 'rumor' | 'broadcast', hotspot?: 'plaza' | 'pond' | 'marketDoor' | 'houseDoor' | 'pondBench') => void;
+  onDropEvent: (title: string, detail: string, mode: 'rumor' | 'broadcast', hotspot?: Hotspot) => void;
   onDeleteEvent: (id: string) => void;
   onSetDuty: (who: ResidentId, duty: ResidentDuty | null) => void;
   onToggleStudyLink: (enabled: boolean) => void;
@@ -126,22 +176,44 @@ export function FarmTownBoard({
   activeRandomEvent?: FarmRandomEventDef | null;
   onTriggerRandomEvent?: () => void;
   onOpenRandomEvent?: () => void;
+  onOpenEventChronicle?: () => void;
   sleepingResidents?: readonly ResidentId[];
   nightSoloEvent?: NightSoloEvent | null;
+  worldPresence?: Partial<Record<ResidentId, ResidentWorldPresence>>;
   onInviteVisitor?: (who: NormalVisitorId) => void;
   onTalkVisitor?: (who: NormalVisitorId) => void;
   onDismissVisitor?: () => void;
   onToggleHorror?: (enabled: boolean) => void;
   onSummonHorror?: () => void;
   onOpenHouseWake?: () => void;
-  maxHeight: number;
 }) {
-  const [tab, setTab] = useState<BoardTab>('gazette');
+  const [tab, setTab] = useState<BoardTab>('home');
   const [eventTitle, setEventTitle] = useState('');
   const [eventDetail, setEventDetail] = useState('');
-  const [selectedHotspot, setSelectedHotspot] = useState<'plaza' | 'pond' | 'marketDoor' | 'houseDoor' | 'pondBench'>('plaza');
-  const activeEvents = town.events.filter(ev => ev.expiresAt > at);
+  const [selectedHotspot, setSelectedHotspot] = useState<Hotspot>('plaza');
+  const [directorOpen, setDirectorOpen] = useState(false);
+  const [expandedResident, setExpandedResident] = useState<ResidentId | null>(null);
+  const [horrorOpen, setHorrorOpen] = useState(false);
 
+  const activeEvents = town.events.filter(ev => ev.expiresAt > at);
+  const unlockedEventCount = getUnlockedRandomEventCount(town.randomEvents ?? emptyRandomEventState());
+  const pendingWishes = wishes.filter(w => !w.fulfilled).length;
+  const weatherText = needs.rainbow ? '雨后彩虹' : needs.weather === 'rain' ? '细雨绵绵' : '微风晴朗';
+  const sleepStatus = visitorState ? resolveSleepDeprivationStatus(visitorState, at, needs.day) : null;
+
+  const tabs: { key: BoardTab; label: string; icon: ReactNode; badge?: string | number; alert?: boolean }[] = [
+    { key: 'home', label: '小镇', icon: <FarmBoardIcon name="townBoard" size={22} /> },
+    { key: 'wishes', label: '心愿', icon: <FarmBoardIcon name="mood" size={22} />, badge: pendingWishes || undefined },
+    {
+      key: 'visitors',
+      label: '访客',
+      icon: <FarmBoardIcon name="visitor" size={22} />,
+      badge: visitorState?.horrorActive ? '!' : activeVisitor ? 1 : undefined,
+      alert: !!visitorState?.horrorActive,
+    },
+    { key: 'events', label: '传闻', icon: <FarmBoardIcon name="rumor" size={22} />, badge: activeEvents.length || undefined },
+    { key: 'routines', label: '作息', icon: <FarmBoardIcon name="routine" size={22} /> },
+  ];
   const submitCustomEvent = (mode: 'rumor' | 'broadcast') => {
     const title = eventTitle.trim();
     if (!title) return;
@@ -149,749 +221,626 @@ export function FarmTownBoard({
     onDropEvent(title.slice(0, 40), detail.slice(0, 120), mode, selectedHotspot);
     setEventTitle('');
     setEventDetail('');
+    setDirectorOpen(false);
+  };
+
+  /* ---------------- 首页：玩法宫格 ---------------- */
+  const games: { key: string; label: string; icon: 'focus' | 'campfire' | 'rod' | 'album' | 'windmill'; onPress?: () => void; badge?: number }[] = [
+    { key: 'focus', label: '伴读钟', icon: 'focus', onPress: onOpenFocus },
+    { key: 'festival', label: '篝火节庆', icon: 'campfire', onPress: onOpenFestival },
+    { key: 'fishing', label: '池塘钓鱼', icon: 'rod', onPress: onOpenFishing },
+    { key: 'stories', label: '支线相册', icon: 'album', onPress: onOpenStories, badge: storyBadgeCount },
+    { key: 'decor', label: '庭院装扮', icon: 'windmill', onPress: onOpenDecor },
+  ];
+  const availableGames = games.filter(g => g.onPress);
+
+  /* ---------------- 首页：此刻动态 ---------------- */
+  const liveItems: { key: string; icon: ReactNode; text: string; action: string; onPress: () => void; alert?: boolean }[] = [];
+  if (activeRandomEvent && onOpenRandomEvent) {
+    liveItems.push({ key: 'random', icon: <FarmBoardIcon name="adventure" size={18} />, text: `奇遇：${activeRandomEvent.title}`, action: '参与', onPress: onOpenRandomEvent });
+  }
+  if (visitorState?.horrorActive) {
+    liveItems.push({
+      key: 'horror',
+      icon: <FarmBoardIcon name="horror" size={18} />,
+      text: '恐怖徐睡阴正在院子里闹觉',
+      action: '处理',
+      onPress: () => setTab('visitors'),
+      alert: true,
+    });
+  }
+  if (activeVisitor && visitorState) {
+    const profile = resolveVisitorDisplayProfile(activeVisitor, whaleSync);
+    liveItems.push({
+      key: 'visitor',
+      icon: <FarmVisitorSprite who={activeVisitor} size={18} active={false} centered />,
+      text: `${profile.name} 正在院子里串门`,
+      action: '查看',
+      onPress: () => setTab('visitors'),
+    });
+  }
+  if (nightSoloEvent) {
+    liveItems.push({
+      key: 'nightSolo',
+      icon: <FarmPersonSprite who={nightSoloEvent.resident} size={18} active={false} centered />,
+      text: `${RESIDENTS[nightSoloEvent.resident].name} 没回屋，在院子「${nightSoloEvent.badge}」`,
+      action: '去看',
+      onPress: onClose,
+    });
+  }
+  if (needs.period === 'night' && sleepingResidents.length > 0 && onOpenHouseWake) {
+    liveItems.push({
+      key: 'sleep',
+      icon: <FarmBoardIcon name="sleep" size={18} />,
+      text: `小屋熟睡：${sleepingResidents.map(id => RESIDENTS[id].name).join('、')}`,
+      action: '叫醒',
+      onPress: onOpenHouseWake,
+    });
+  }
+  if (sleepStatus?.active && !visitorState?.horrorActive) {
+    liveItems.push({
+      key: 'sleepDeprived',
+      icon: <FarmBoardIcon name="sleep" size={18} />,
+      text: `${sleepStatus.label} · ${sleepStatus.recoveryHint}`,
+      action: onOpenHouseWake ? '回屋休整' : '查看',
+      onPress: onOpenHouseWake ?? (() => setTab('visitors')),
+      alert: sleepStatus.severity === 'severe',
+    });
+  }
+
+  const renderHome = () => (
+    <>
+      {availableGames.length ? (
+        <FarmParchmentCard style={{ flexDirection: 'row', paddingVertical: 11, paddingHorizontal: 6, gap: 4 }}>
+          {availableGames.map(g => (
+            <FarmPressable
+              key={g.key}
+              accessibilityRole="button"
+              accessibilityLabel={g.label}
+              onPress={g.onPress}
+              style={{ flex: 1, alignItems: 'center', gap: 6, paddingVertical: 3 }}
+              pressedStyle={{ opacity: 0.72 }}
+            >
+              <View style={{ position: 'relative' }}>
+                <FarmIconBadge size={44} tone={g.badge ? 'amber' : 'warm'} selected={!!g.badge}>
+                  <FarmPropSprite name={g.icon} size={28} />
+                </FarmIconBadge>
+                {g.badge ? <CountBadge value={g.badge} /> : null}
+              </View>
+              <FarmText numberOfLines={1} style={{ color: C.ink, fontSize: 11, fontWeight: '700', textAlign: 'center' }}>{g.label}</FarmText>
+            </FarmPressable>
+          ))}
+        </FarmParchmentCard>
+      ) : null}
+
+      {liveItems.length ? (
+        <View style={{ gap: 6 }}>
+          <SectionTitle>此刻</SectionTitle>
+          <FarmParchmentCard tone="sage" style={{ paddingVertical: 4, paddingHorizontal: 10 }}>
+            {liveItems.map((item, idx) => (
+              <FarmPressable
+                key={item.key}
+                onPress={item.onPress}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 9,
+                  paddingVertical: 9,
+                  borderTopWidth: idx ? 1 : 0,
+                  borderTopColor: '#D3DEC0',
+                }}
+                pressedStyle={{ opacity: 0.72 }}
+              >
+                <FarmIconBadge size={28} tone={item.alert ? 'rose' : 'warm'}>
+                  {item.icon}
+                </FarmIconBadge>
+                <FarmText numberOfLines={2} style={{ flex: 1, color: item.alert ? C.alert : C.accentInk, fontSize: 12, lineHeight: 17, fontWeight: '700' }}>
+                  {item.text}
+                </FarmText>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 2,
+                    paddingHorizontal: 9,
+                    paddingVertical: 4,
+                    borderRadius: 99,
+                    backgroundColor: item.alert ? '#F7DAD4' : '#DCE9C7',
+                    borderWidth: 1,
+                    borderColor: item.alert ? '#E09D90' : '#AFC58F',
+                  }}
+                >
+                  <FarmText style={{ color: item.alert ? C.alert : C.accentInk, fontSize: 11, fontWeight: '800' }}>{item.action}</FarmText>
+                  <Ionicons name="chevron-forward" size={12} color={item.alert ? C.alert : C.accentInk} />
+                </View>
+              </FarmPressable>
+            ))}
+          </FarmParchmentCard>
+        </View>
+      ) : null}
+
+      <FarmParchmentCard style={{ padding: 14, gap: 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: C.line, paddingBottom: 8 }}>
+          <FarmText variant="title" style={{ color: C.ink, fontSize: 14, fontWeight: '800' }}>doordoor 农场日报</FarmText>
+          <FarmText style={{ color: gazette.aiPolished ? C.accent : C.inkMuted, fontSize: 10, fontWeight: '700' }}>
+            {gazette.aiPolished ? 'AI 主编润色' : '实时速报'}
+          </FarmText>
+        </View>
+        <FarmText style={{ color: C.ink, fontSize: 15.5, fontWeight: '800', lineHeight: 22 }}>{gazette.headline}</FarmText>
+        <FarmText style={{ color: C.inkMuted, fontSize: 11 }}>{gazette.subhead}</FarmText>
+        <View style={{ gap: 8, marginTop: 2 }}>
+          {gazette.stories.map((story, idx) => (
+            <View key={`story-${idx}`} style={{ flexDirection: 'row', gap: 8, alignItems: 'flex-start' }}>
+              <View style={{ width: 5, height: 5, borderRadius: 3, backgroundColor: C.accent, marginTop: 7 }} />
+              <FarmText style={{ flex: 1, color: C.ink, fontSize: 12.5, lineHeight: 19 }}>{story}</FarmText>
+            </View>
+          ))}
+        </View>
+        <View style={{ marginTop: 4, flexDirection: 'row', alignItems: 'center', gap: 7, paddingTop: 8, borderTopWidth: 1, borderTopColor: C.line }}>
+          <FarmUiIcon name="coin" size={16} />
+          <FarmText style={{ flex: 1, color: C.inkSoft, fontSize: 11.5, lineHeight: 17 }}>{gazette.marketTip}</FarmText>
+        </View>
+      </FarmParchmentCard>
+
+      <View style={{ flexDirection: 'row', gap: 8 }}>
+        <View style={{ flex: 1 }}>
+          <FarmButton label="刷新简报" tone="paper" onPress={onRefreshGazette} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <FarmButton
+            label={polishing ? '润色中…' : hasApiKey ? 'AI 润色' : '配置 Key 可润色'}
+            tone="sage"
+            disabled={!hasApiKey || polishing}
+            onPress={onPolishGazette}
+          />
+        </View>
+      </View>
+      {polishError ? <FarmText style={{ color: C.alert, fontSize: 11 }}>{polishError}</FarmText> : null}
+    </>
+  );
+
+  /* ---------------- 心愿 ---------------- */
+  const renderWishes = () => (
+    <>
+      <FarmRelationGraph memories={memories} followedId={followedId} onFollow={onFollowResident} onTalk={onTalkResident} />
+      <SectionTitle>今日心愿{pendingWishes ? ` · ${pendingWishes} 待完成` : ''}</SectionTitle>
+      {wishes.map(wish => {
+        const held = stockCount(economy.inventory[wish.crop]);
+        const ready = !wish.fulfilled && held >= wish.quantity;
+        return (
+          <FarmParchmentCard
+            key={wish.id}
+            tone={ready ? 'sage' : 'cream'}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, opacity: wish.fulfilled ? 0.6 : 1 }}
+          >
+            <View>
+              <FarmIconBadge size={40} tone={ready ? 'sage' : 'warm'} selected={ready}>
+                <CropSprite kind={wish.crop} size={26} />
+              </FarmIconBadge>
+              <View style={{ position: 'absolute', right: -6, bottom: -6 }}>
+                <FarmIconBadge size={22} tone="warm">
+                  <FarmPersonSprite who={wish.resident} size={15} active={false} centered />
+                </FarmIconBadge>
+              </View>
+            </View>
+            <View style={{ flex: 1, gap: 2 }}>
+              <FarmText style={{ color: C.ink, fontSize: 12.5, fontWeight: '800' }}>
+                {RESIDENTS[wish.resident].name} 想要 {wish.quantity} 份{CROP_LABELS[wish.crop]}
+              </FarmText>
+              <FarmText style={{ color: C.inkSoft, fontSize: 10.5, lineHeight: 15 }} numberOfLines={1}>{wish.reason}</FarmText>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <FarmUiIcon name="coin" size={12} />
+                <FarmText style={{ color: C.inkSoft, fontSize: 10, fontWeight: '700' }}>{wish.rewardCoins}</FarmText>
+                <FarmToolSprite kind="compost" size={12} />
+                <FarmText style={{ color: C.inkSoft, fontSize: 10, fontWeight: '700' }}>+1 · 好感+8</FarmText>
+                {!wish.fulfilled ? (
+                  <FarmText style={{ color: ready ? C.accent : C.inkMuted, fontSize: 10, fontWeight: '700' }}> · 库存 {held}/{wish.quantity}</FarmText>
+                ) : null}
+              </View>
+            </View>
+            <Chip
+              label={wish.fulfilled ? '已实现' : ready ? '送去' : '待收'}
+              tone={wish.fulfilled ? 'muted' : ready ? 'solid' : 'muted'}
+              disabled={!ready}
+              onPress={() => onFulfillWish(wish)}
+            />
+          </FarmParchmentCard>
+        );
+      })}
+    </>
+  );
+
+  /* ---------------- 传闻 ---------------- */
+  const renderEvents = () => (
+    <>
+      {(activeRandomEvent || onTriggerRandomEvent || onOpenEventChronicle) ? (
+        <FarmParchmentCard tone="sage" style={{ gap: 8, padding: 11 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <FarmBoardIcon name="adventure" size={16} />
+            <FarmText style={{ flex: 1, color: C.accentInk, fontSize: 13, fontWeight: '800' }} numberOfLines={1}>
+              {activeRandomEvent ? activeRandomEvent.title : '天气奇遇'}
+            </FarmText>
+            {onOpenEventChronicle ? (
+              <Chip
+                label={`奇遇志 (${unlockedEventCount}/${FARM_RANDOM_EVENTS.length})`}
+                tone="active"
+                onPress={onOpenEventChronicle}
+              />
+            ) : null}
+          </View>
+          {activeRandomEvent ? (
+            <FarmText style={{ color: C.inkSoft, fontSize: 11.5, lineHeight: 17 }} numberOfLines={2}>{activeRandomEvent.summary}</FarmText>
+          ) : null}
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            {activeRandomEvent && onOpenRandomEvent ? (
+              <FarmButton label="前往参与" tone="sage" onPress={onOpenRandomEvent} style={{ flex: 1, minHeight: 38 }} />
+            ) : null}
+            {onTriggerRandomEvent ? (
+              <FarmButton label={activeRandomEvent ? '换一条' : '触发一条奇遇'} tone="paper" onPress={onTriggerRandomEvent} style={{ flex: 1, minHeight: 38 }} />
+            ) : null}
+          </View>
+        </FarmParchmentCard>
+      ) : null}
+
+      <SectionTitle>正在流传（{activeEvents.length}）</SectionTitle>
+      {!activeEvents.length ? (
+        <FarmText style={{ color: C.inkMuted, fontSize: 12, textAlign: 'center', paddingVertical: 10 }}>眼下风平浪静</FarmText>
+      ) : (
+        activeEvents.slice().reverse().map(ev => {
+          const ratio = ev.knownBy.length / RESIDENT_IDS.length;
+          return (
+            <FarmParchmentCard key={ev.id} style={{ gap: 7, padding: 11 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <FarmText style={{ flex: 1, color: C.ink, fontSize: 13, fontWeight: '800' }} numberOfLines={1}>{ev.title}</FarmText>
+                <Pressable accessibilityLabel="移除事件" hitSlop={10} onPress={() => onDeleteEvent(ev.id)}>
+                  <Ionicons name="close" size={15} color={C.inkMuted} />
+                </Pressable>
+              </View>
+              <FarmText style={{ color: C.inkSoft, fontSize: 11.5, lineHeight: 17 }} numberOfLines={2}>{ev.detail}</FarmText>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                {RESIDENT_IDS.map(rid => (
+                  <View key={rid} style={{ opacity: ev.knownBy.includes(rid) ? 1 : 0.25 }}>
+                    <FarmPersonSprite who={rid} size={18} active={false} centered />
+                  </View>
+                ))}
+                <View style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: C.line, overflow: 'hidden', marginLeft: 6 }}>
+                  <View style={{ height: 4, width: `${Math.round(ratio * 100)}%`, backgroundColor: C.accent }} />
+                </View>
+                <FarmText style={{ color: C.inkSoft, fontSize: 10, fontWeight: '700', marginLeft: 4 }}>
+                  {ev.knownBy.length}/{RESIDENT_IDS.length}
+                </FarmText>
+              </View>
+            </FarmParchmentCard>
+          );
+        })
+      )}
+
+      <FarmPressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: directorOpen }}
+        onPress={() => setDirectorOpen(v => !v)}
+        style={{
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 6,
+          paddingVertical: 11,
+          borderRadius: 12,
+          borderWidth: 1.2,
+          borderStyle: 'dashed',
+          borderColor: directorOpen ? '#A9BC8C' : C.chipLine,
+          backgroundColor: directorOpen ? C.accentBg : 'transparent',
+        }}
+        pressedStyle={{ opacity: 0.72 }}
+      >
+        <Ionicons name={directorOpen ? 'remove' : 'add'} size={16} color={directorOpen ? C.accentInk : C.inkSoft} />
+        <FarmText style={{ color: directorOpen ? C.accentInk : C.inkSoft, fontSize: 12.5, fontWeight: '800' }}>
+          {directorOpen ? '收起' : '投放新鲜事'}
+        </FarmText>
+      </FarmPressable>
+
+      <Collapse open={directorOpen}>
+        <FarmParchmentCard style={{ gap: 9 }}>
+          <TextInput
+            value={eventTitle}
+            onChangeText={setEventTitle}
+            placeholder="事件标题，如：今晚广场家庭音乐会"
+            placeholderTextColor={C.inkMuted}
+            maxLength={40}
+            style={inputStyle}
+          />
+          <TextInput
+            value={eventDetail}
+            onChangeText={setEventDetail}
+            placeholder="补充细节（可选）"
+            placeholderTextColor={C.inkMuted}
+            maxLength={120}
+            style={[inputStyle, { fontSize: 12 }]}
+          />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {HOTSPOTS.map(([spot, label]) => (
+              <Chip key={spot} label={label} tone={selectedHotspot === spot ? 'active' : 'plain'} onPress={() => setSelectedHotspot(spot)} />
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <View style={{ flex: 1 }}>
+              <FarmButton label="悄悄放风" tone="paper" disabled={!eventTitle.trim()} onPress={() => submitCustomEvent('rumor')} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <FarmButton label="全镇广播" tone="sage" disabled={!eventTitle.trim()} onPress={() => submitCustomEvent('broadcast')} />
+            </View>
+          </View>
+          <View style={{ height: 1, backgroundColor: C.line, marginVertical: 2 }} />
+          <FarmText style={{ color: C.inkMuted, fontSize: 10.5, fontWeight: '700' }}>热门一键放风</FarmText>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+            {DIRECTOR_EVENT_PRESETS.map(preset => (
+              <Chip
+                key={preset.title}
+                label={preset.title}
+                onPress={() => onDropEvent(preset.title, preset.detail, 'rumor', preset.hotspot as Hotspot)}
+              />
+            ))}
+          </View>
+        </FarmParchmentCard>
+      </Collapse>
+    </>
+  );
+
+  /* ---------------- 作息 ---------------- */
+  const renderRoutines = () => (
+    <>
+      {RESIDENT_IDS.map(id => {
+        const slot = residentCurrentSchedule(id, needs.period, needs.weather, needs.rainbow, activeEvents);
+        const presence = worldPresence?.[id];
+        const duty = town.duties[id] ?? null;
+        const mem = memories[id];
+        const emotion = getResidentEmotion(mem, id, at);
+        const emDesc = describeFarmEmotion(emotion);
+        const resSleep = visitorState ? resolveSleepDeprivationStatus(visitorState, at, needs.day, emotion.energy) : null;
+        const expanded = expandedResident === id;
+        const followed = followedId === id;
+        const activityText = presence
+          ? `${presence.location === 'indoor' ? '屋内 · ' : ''}${presence.activityLabel}`
+          : slot.activity;
+        return (
+          <FarmParchmentCard key={id} tone={followed ? 'sage' : 'cream'} style={{ padding: 0, overflow: 'hidden' }}>
+            <FarmPressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded }}
+              onPress={() => setExpandedResident(expanded ? null : id)}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10 }}
+              pressedStyle={{ opacity: 0.8 }}
+            >
+              <FarmIconBadge size={40} tone={followed ? 'sage' : 'warm'} selected={followed}>
+                <FarmPersonSprite who={id} emotionPose={emDesc.pose} size={27} active={false} centered />
+              </FarmIconBadge>
+              <View style={{ flex: 1, gap: 2 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                  <FarmText style={{ color: C.ink, fontSize: 13, fontWeight: '800' }}>{RESIDENTS[id].name}</FarmText>
+                  <FarmText style={{ color: C.inkMuted, fontSize: 10 }}>好感 {mem.affinity}</FarmText>
+                  {duty ? <FarmText style={{ color: C.accent, fontSize: 10, fontWeight: '700' }}>· {RESIDENT_DUTIES[duty].short}</FarmText> : null}
+                  {resSleep?.active ? (
+                    <FarmText style={{ color: resSleep.severity === 'severe' ? '#B33B5E' : '#9E6E28', fontSize: 10, fontWeight: '700' }}>
+                      · {resSleep.label}
+                    </FarmText>
+                  ) : null}
+                </View>
+                <FarmText style={{ color: C.inkSoft, fontSize: 11 }} numberOfLines={1}>{activityText}</FarmText>
+              </View>
+              <Pressable
+                accessibilityLabel={followed ? '停止跟拍' : '跟拍'}
+                hitSlop={6}
+                onPress={() => onFollowResident(id)}
+                style={{ width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: followed ? C.accentBg : C.chip, borderWidth: 1, borderColor: followed ? '#A9BC8C' : C.chipLine }}
+              >
+                <FarmBoardIcon name="followCam" size={16} />
+              </Pressable>
+              <Chip label="聊聊" tone="active" onPress={() => onTalkResident(id)} />
+              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={14} color={C.inkMuted} />
+            </FarmPressable>
+            <Collapse open={expanded}>
+              <View style={{ gap: 8, paddingHorizontal: 10, paddingBottom: 10, paddingTop: 8, borderTopWidth: 1, borderTopColor: C.line }}>
+                <FarmEmotionMeter emotion={emotion} compact />
+                {resSleep?.active ? (
+                  <FarmText style={{ color: resSleep.severity === 'severe' ? '#9B3455' : '#8A6329', fontSize: 10.5, lineHeight: 15 }}>
+                    精力 {Math.round(emotion.energy)}/100（≥78 提前恢复）· {resSleep.recoveryHint}
+                  </FarmText>
+                ) : null}
+                <FarmText style={{ color: C.inkMuted, fontSize: 10.5, fontWeight: '700' }}>长期分工</FarmText>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {DUTY_KEYS.map(key => (
+                    <Chip
+                      key={String(key)}
+                      label={key ? RESIDENT_DUTIES[key].short : '自由活动'}
+                      tone={duty === key ? 'active' : 'plain'}
+                      onPress={() => onSetDuty(id, key)}
+                    />
+                  ))}
+                </View>
+              </View>
+            </Collapse>
+          </FarmParchmentCard>
+        );
+      })}
+
+      {town.helperLog.length > 0 ? (
+        <>
+          <SectionTitle>最近帮忙记录</SectionTitle>
+          <FarmParchmentCard style={{ paddingVertical: 6, paddingHorizontal: 11 }}>
+            {town.helperLog.slice(-5).reverse().map((entry, idx) => (
+              <View key={entry.id} style={{ flexDirection: 'row', gap: 7, paddingVertical: 6, borderTopWidth: idx ? 1 : 0, borderTopColor: C.line }}>
+                <FarmText style={{ color: C.accentInk, fontSize: 11.5, fontWeight: '800' }}>{RESIDENTS[entry.actor].name}</FarmText>
+                <FarmText style={{ flex: 1, color: C.inkSoft, fontSize: 11.5, lineHeight: 17 }}>{entry.summary}</FarmText>
+              </View>
+            ))}
+          </FarmParchmentCard>
+        </>
+      ) : null}
+
+      <FarmParchmentCard style={{ gap: 6 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <FarmBoardIcon name="studyLink" size={22} />
+          <View style={{ flex: 1 }}>
+            <FarmText style={{ color: C.ink, fontSize: 12.5, fontWeight: '800' }}>课表联动</FarmText>
+            <FarmText style={{ color: C.inkMuted, fontSize: 10 }}>仅本地感知课数与深夜时段</FarmText>
+          </View>
+          <PrismSwitch
+            accessibilityLabel="课表联动"
+            value={town.studyLinkEnabled !== false}
+            onValueChange={onToggleStudyLink}
+            inactiveTrackColor="#DED3C7"
+            activeTrackColor="#7C9664"
+            thumbColor="#FFFDF8"
+          />
+        </View>
+        {studyContext.enabled && studyContext.gazetteNote ? (
+          <FarmText style={{ color: C.accentInk, fontSize: 11, lineHeight: 16 }}>{studyContext.gazetteNote}</FarmText>
+        ) : null}
+      </FarmParchmentCard>
+    </>
+  );
+
+  /* ---------------- 访客 ---------------- */
+  const renderVisitors = () => {
+    if (!visitorState) return null;
+    const liveVisit = activeVisit ?? resolveVisitorVisit(visitorState, at);
+    const todaySlots = getTodayVisitorSchedule(visitorState, at);
+    return (
+      <>
+        {needs.period === 'night' ? (
+          <FarmParchmentCard tone="warm" style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10 }}>
+            <FarmBoardIcon name="sleep" size={22} />
+            <FarmText style={{ flex: 1, color: C.ink, fontSize: 11.5, lineHeight: 17 }} numberOfLines={2}>
+              {sleepingResidents.length > 0
+                ? `熟睡中：${sleepingResidents.map(id => RESIDENTS[id].name).join('、')}`
+                : '今晚大家都醒着'}
+            </FarmText>
+            {sleepingResidents.length > 0 && onOpenHouseWake ? <Chip label="叫醒" tone="active" onPress={onOpenHouseWake} /> : null}
+          </FarmParchmentCard>
+        ) : null}
+
+        <SectionTitle>串门访客</SectionTitle>
+        {NORMAL_VISITOR_IDS.map(vid => {
+          const profile = resolveVisitorDisplayProfile(vid, whaleSync);
+          const rec = visitorState.records[vid];
+          const isHere = activeVisitor === vid;
+          const vEmotion = resolveVisitorEmotion(vid, visitorState, whaleSync, at);
+          const vDesc = describeFarmEmotion(vEmotion);
+          const activePausedSlot = !isHere ? todaySlots.find(s => s.who === vid && s.status === 'active') : undefined;
+          const nextSlot = todaySlots.find(s => s.who === vid && s.status === 'upcoming');
+          const pastSlot = todaySlots.find(s => s.who === vid && (s.status === 'past' || s.status === 'dismissed'));
+          const scheduleText = isHere && liveVisit
+            ? `${liveVisit.slotLabel} · ${formatVisitorStayHint(liveVisit)}`
+            : activePausedSlot
+              ? `档期中 ${activePausedSlot.timeRangeText}`
+              : nextSlot
+                ? `今日 ${nextSlot.timeRangeText} 来访`
+                : pastSlot
+                  ? `今日已来过 ${pastSlot.timeRangeText}`
+                  : '可随时邀请';
+          return (
+            <FarmParchmentCard key={vid} tone={isHere ? 'sage' : 'cream'} style={{ gap: 8, padding: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <FarmIconBadge size={44} tone={isHere || vid === 'dafeiyu' ? 'amber' : 'blue'} selected={isHere}>
+                  <FarmVisitorSprite who={vid} emotionPose={vDesc.pose} size={30} active={false} centered />
+                </FarmIconBadge>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+                    <FarmText style={{ color: C.ink, fontSize: 13, fontWeight: '800' }}>{profile.name}</FarmText>
+                    <FarmText style={{ color: C.inkMuted, fontSize: 10 }}>好感 {rec?.affinity ?? 18}</FarmText>
+                  </View>
+                  <FarmText style={{ color: C.inkSoft, fontSize: 10.5 }} numberOfLines={1}>{profile.title}</FarmText>
+                  <FarmText style={{ color: isHere ? C.accent : C.inkMuted, fontSize: 10, fontWeight: isHere ? '700' : '500' }} numberOfLines={1}>
+                    {scheduleText}
+                  </FarmText>
+                </View>
+                {isHere ? (
+                  <View style={{ gap: 5, alignItems: 'flex-end' }}>
+                    {onTalkVisitor ? <Chip label="聊聊" tone="solid" onPress={() => onTalkVisitor(vid)} /> : null}
+                    {onDismissVisitor ? <Chip label="送别" onPress={onDismissVisitor} /> : null}
+                  </View>
+                ) : onInviteVisitor ? (
+                  <Chip label="邀请" onPress={() => onInviteVisitor(vid)} />
+                ) : null}
+              </View>
+              {isHere ? <FarmEmotionMeter emotion={vEmotion} compact /> : null}
+            </FarmParchmentCard>
+          );
+        })}
+
+        <View style={{ borderRadius: 14, backgroundColor: '#2B1B36', borderWidth: 1.2, borderColor: visitorState.horrorActive ? '#E05A86' : '#5A3F6B', overflow: 'hidden', marginTop: 4 }}>
+          <FarmPressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: horrorOpen }}
+            onPress={() => setHorrorOpen(v => !v)}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 10 }}
+            pressedStyle={{ opacity: 0.8 }}
+          >
+            <FarmVisitorSprite who="dark_xushuiyin" activity="idle" size={24} active={false} centered />
+            <FarmText style={{ flex: 1, color: '#F2C6D6', fontSize: 12.5, fontWeight: '800' }}>深夜彩蛋 · 恐怖徐睡阴</FarmText>
+            {visitorState.horrorActive ? <FarmText style={{ color: '#FF8FB1', fontSize: 10.5, fontWeight: '800' }}>闹觉中</FarmText> : null}
+            {sleepStatus?.active && !visitorState.horrorActive ? (
+              <FarmText style={{ color: sleepStatus.severity === 'severe' ? '#FF8FB1' : '#FFD6A5', fontSize: 10.5, fontWeight: '700' }}>
+                {sleepStatus.label}
+              </FarmText>
+            ) : null}
+            <Ionicons name={horrorOpen ? 'chevron-up' : 'chevron-down'} size={14} color="#C6B0D4" />
+          </FarmPressable>
+          <Collapse open={horrorOpen}>
+            <View style={{ gap: 9, paddingHorizontal: 12, paddingBottom: 12 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <FarmText style={{ flex: 1, color: '#C6B0D4', fontSize: 11, lineHeight: 16 }}>
+                  夜里随机来农场打瓦吵醒全员 · 已劝退 {visitorState.horrorBanishedCount} 次
+                </FarmText>
+                {onToggleHorror ? (
+                  <PrismSwitch
+                    accessibilityLabel="开启恐怖徐睡阴彩蛋"
+                    value={visitorState.horrorEnabled}
+                    onValueChange={onToggleHorror}
+                    inactiveTrackColor="#524063"
+                    activeTrackColor="#C43D69"
+                    thumbColor="#FFE4EE"
+                  />
+                ) : null}
+              </View>
+              {sleepStatus?.active ? (
+                <FarmText style={{ color: '#FFD6A5', fontSize: 11, lineHeight: 16 }}>
+                  {sleepStatus.label}：{sleepStatus.recoveryHint}
+                </FarmText>
+              ) : null}
+              {onSummonHorror ? (
+                <FarmButton label={visitorState.horrorActive ? '去院子处理' : '立即召唤（试玩）'} tone="rose" onPress={onSummonHorror} />
+              ) : null}
+            </View>
+          </Collapse>
+        </View>
+      </>
+    );
   };
 
   return (
-    <FarmNPCSheet visible={visible} onClose={onClose}>
-      <View
-        style={{
-          borderTopLeftRadius: 24,
-          borderTopRightRadius: 24,
-          backgroundColor: '#FFF9EF',
-          flexShrink: 1,
-          overflow: 'hidden',
-        }}
-      >
-        <View style={{ paddingHorizontal: 14, paddingTop: 10 }}>
-          <FarmIllustration theme="town" />
-        </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6, gap: 8 }}>
-          <FarmSlotFrame size={36} rarity={4}>
-            <FarmUiIcon name="gazette" size={22} />
-          </FarmSlotFrame>
-          <View style={{ flex: 1 }}>
-            <FarmText variant="title" style={{ color: '#59432E', fontSize: 16, fontWeight: '800' }}>
-              AI 小镇公告板
-            </FarmText>
-            <FarmText style={{ color: '#8A785E', fontSize: 10.5, marginTop: 1 }}>
-              第 {needs.day} 天 · {needs.rainbow ? '雨后彩虹' : needs.weather === 'rain' ? '细雨绵绵' : '微风晴朗'} · {activeEvents.length} 条流传事件
-            </FarmText>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="关闭AI小镇公告板"
-            onPress={onClose}
-            hitSlop={8}
-            style={{ width: 28, height: 28, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F3E6D0', borderWidth: 1, borderColor: '#DFCCA9' }}
-          >
-            <Ionicons name="close" size={16} color="#8B7254" />
-          </Pressable>
-        </View>
-
-        {/* 小镇特色玩法快捷像素卡片栏（模块 A~E） */}
-        {(onOpenFocus || onOpenFestival || onOpenFishing || onOpenStories || onOpenDecor) ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 7, paddingHorizontal: 14, paddingBottom: 8 }}
-          >
-            {onOpenFocus ? (
-              <Pressable
-                onPress={onOpenFocus}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 4, paddingRight: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#F6EADB', borderWidth: 1, borderColor: '#DEC49D' }}
-              >
-                <FarmSlotFrame size={28} rarity={2}><FarmPropSprite name="focus" size={20} /></FarmSlotFrame>
-                <FarmText style={{ color: '#543E27', fontSize: 11, fontWeight: '800' }}>伴读钟</FarmText>
-              </Pressable>
-            ) : null}
-            {onOpenFestival ? (
-              <Pressable
-                onPress={onOpenFestival}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 4, paddingRight: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#F8EAD7', borderWidth: 1, borderColor: '#DFBF95' }}
-              >
-                <FarmSlotFrame size={28} rarity={4}><FarmPropSprite name="campfire" size={20} /></FarmSlotFrame>
-                <FarmText style={{ color: '#6E421F', fontSize: 11, fontWeight: '800' }}>篝火节庆</FarmText>
-              </Pressable>
-            ) : null}
-            {onOpenFishing ? (
-              <Pressable
-                onPress={onOpenFishing}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 4, paddingRight: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#EAF2EE', borderWidth: 1, borderColor: '#B8D0C6' }}
-              >
-                <FarmSlotFrame size={28} rarity={2}><FarmPropSprite name="rod" size={20} /></FarmSlotFrame>
-                <FarmText style={{ color: '#395C53', fontSize: 11, fontWeight: '800' }}>池塘钓鱼</FarmText>
-              </Pressable>
-            ) : null}
-            {onOpenStories ? (
-              <Pressable
-                onPress={onOpenStories}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 4, paddingRight: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#F6E8DE', borderWidth: 1, borderColor: '#DEBEA8' }}
-              >
-                <FarmSlotFrame size={28} rarity={storyBadgeCount > 0 ? 5 : 3} selected={storyBadgeCount > 0}>
-                  <FarmPropSprite name="album" size={20} />
-                </FarmSlotFrame>
-                <FarmText style={{ color: '#694331', fontSize: 11, fontWeight: '800' }}>
-                  支线相册{storyBadgeCount > 0 ? `(${storyBadgeCount})` : ''}
-                </FarmText>
-              </Pressable>
-            ) : null}
-            {onOpenDecor ? (
-              <Pressable
-                onPress={onOpenDecor}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 4, paddingRight: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: '#EEF2E1', borderWidth: 1, borderColor: '#C2D2A5' }}
-              >
-                <FarmSlotFrame size={28} rarity={4}><FarmPropSprite name="windmill" size={20} /></FarmSlotFrame>
-                <FarmText style={{ color: '#455A31', fontSize: 11, fontWeight: '800' }}>庭院装扮</FarmText>
-              </Pressable>
-            ) : null}
-          </ScrollView>
-        ) : null}
-
-        <View style={{ flexDirection: 'row', gap: 4, paddingHorizontal: 14, paddingBottom: 10 }}>
-          {([
-            ['gazette', '日报'],
-            ['relations', `心愿${wishes.some(w => !w.fulfilled) ? `(${wishes.filter(w => !w.fulfilled).length})` : ''}`],
-            ['visitors', visitorState?.horrorActive ? '访客!' : '访客'],
-            ['events', `传闻${activeEvents.length ? `(${activeEvents.length})` : ''}`],
-            ['routines', '作息'],
-          ] as [BoardTab, string][]).map(([key, label]) => {
-            const active = tab === key;
-            return (
-              <Pressable
-                key={key}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => setTab(key)}
-                style={{
-                  flex: 1,
-                  paddingVertical: 8,
-                  borderRadius: 11,
-                  alignItems: 'center',
-                  backgroundColor: active ? '#DCE7C7' : '#F4EAD8',
-                  borderWidth: 1.2,
-                  borderBottomWidth: active ? 2.4 : 1.5,
-                  borderColor: active ? '#91A872' : '#DECBB0',
-                }}
-              >
-                <FarmText style={{ color: active ? '#394D28' : '#7B664C', fontSize: 11, fontWeight: active ? '800' : '600' }}>
-                  {label}
-                </FarmText>
-              </Pressable>
-            );
-          })}
-        </View>
+    <FarmNPCSheet visible={visible} onClose={onClose} onExited={onExited}>
+      <View style={{ flex: 1, minHeight: 0 }}>
+        <FarmSheetHeader
+          icon={<FarmBoardIcon name="townBoard" size={24} />}
+          title="小镇公告板"
+          subtitle={`第 ${needs.day} 天 · ${weatherText}`}
+          onClose={onClose}
+        />
+        <FarmIconTabs tabs={tabs} value={tab} onChange={setTab} />
 
         <ScrollView
-          style={{ maxHeight: Math.max(230, maxHeight + 22) }}
-          contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 20, gap: 12 }}
+          key={tab}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ paddingHorizontal: 14, paddingTop: 12, paddingBottom: 24, gap: 10 }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
-          {tab === 'gazette' ? (
-            <>
-              <FarmParchmentCard style={{ padding: 14, gap: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 2, borderBottomColor: '#D6BE99', paddingBottom: 7 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                    <FarmUiIcon name="gazette" size={18} />
-                    <FarmText variant="title" style={{ color: '#5A412A', fontSize: 14.5, fontWeight: '800' }}>
-                      《doordoor 农场日报》
-                    </FarmText>
-                  </View>
-                  <View style={{ paddingHorizontal: 7, paddingVertical: 2, borderRadius: 99, backgroundColor: gazette.aiPolished ? '#E2EBD0' : '#EFE3CD' }}>
-                    <FarmText style={{ color: gazette.aiPolished ? '#455D30' : '#8A7459', fontSize: 9.5, fontWeight: '700' }}>
-                      {gazette.aiPolished ? 'AI 主编润色' : '实时速报'}
-                    </FarmText>
-                  </View>
-                </View>
-
-                <FarmText style={{ color: '#45311E', fontSize: 15.5, fontWeight: '800', lineHeight: 22 }}>
-                  {gazette.headline}
-                </FarmText>
-                <FarmText style={{ color: '#846E53', fontSize: 11 }}>
-                  {gazette.subhead}
-                </FarmText>
-
-                <View style={{ gap: 7, marginTop: 4 }}>
-                  {gazette.stories.map((story, idx) => (
-                    <View key={`story-${idx}`} style={{ flexDirection: 'row', gap: 7, alignItems: 'flex-start' }}>
-                      <FarmText style={{ color: '#6E854E', fontSize: 12, fontWeight: '800' }}>◆</FarmText>
-                      <FarmText style={{ flex: 1, color: '#533F2B', fontSize: 12.5, lineHeight: 19 }}>{story}</FarmText>
-                    </View>
-                  ))}
-                </View>
-
-                <View style={{ marginTop: 4, padding: 9, borderRadius: 10, backgroundColor: '#EDF2E1', borderWidth: 1, borderColor: '#CBD8B5', flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                  <FarmUiIcon name="coin" size={17} />
-                  <FarmText style={{ flex: 1, color: '#485B36', fontSize: 11.5, lineHeight: 17 }}>
-                    {gazette.marketTip}
-                  </FarmText>
-                </View>
-              </FarmParchmentCard>
-
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <View style={{ flex: 1 }}>
-                  <FarmButton label="刷新实时简报" tone="paper" onPress={onRefreshGazette} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <FarmButton
-                    label={polishing ? '主编润色中…' : hasApiKey ? 'AI 润色头条' : '配置 Key 可润色'}
-                    tone="sage"
-                    disabled={!hasApiKey || polishing}
-                    onPress={onPolishGazette}
-                  />
-                </View>
-              </View>
-              {polishError ? <FarmText style={{ color: '#A05B45', fontSize: 11 }}>{polishError}</FarmText> : null}
-            </>
-          ) : null}
-
-          {tab === 'relations' ? (
-            <>
-              <FarmRelationGraph
-                memories={memories}
-                followedId={followedId}
-                onFollow={onFollowResident}
-                onTalk={onTalkResident}
-              />
-
-              <View style={{ gap: 7 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                  <FarmUiIcon name="wish" size={16} />
-                  <FarmText variant="label" style={{ color: '#6E563B', fontSize: 12 }}>
-                    今日家人心愿便签
-                  </FarmText>
-                </View>
-                {wishes.map(wish => {
-                  const held = stockCount(economy.inventory[wish.crop]);
-                  const ready = !wish.fulfilled && held >= wish.quantity;
-                  return (
-                    <FarmParchmentCard
-                      key={wish.id}
-                      tone={wish.fulfilled ? 'cream' : ready ? 'sage' : 'warm'}
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: 9,
-                        opacity: wish.fulfilled ? 0.72 : 1,
-                      }}
-                    >
-                      <FarmSlotFrame size={38} rarity={1}>
-                        <FarmPersonSprite who={wish.resident} size={24} active={false} centered />
-                      </FarmSlotFrame>
-                      <FarmSlotFrame size={36} rarity={ready ? 4 : 1} selected={ready}>
-                        <CropSprite kind={wish.crop} size={24} />
-                      </FarmSlotFrame>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <FarmText style={{ color: '#513B26', fontSize: 12, fontWeight: '800' }}>
-                          {RESIDENTS[wish.resident].name} · {wish.quantity} 份{CROP_LABELS[wish.crop]}
-                        </FarmText>
-                        <FarmText style={{ color: '#7C674E', fontSize: 10.5, lineHeight: 15 }} numberOfLines={2}>
-                          {wish.reason}
-                        </FarmText>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-                          <FarmUiIcon name="coin" size={12} />
-                          <FarmText style={{ color: '#8A6329', fontSize: 10, fontWeight: '700' }}>{wish.rewardCoins}</FarmText>
-                          <FarmToolSprite kind="compost" size={12} />
-                          <FarmText style={{ color: '#5D7043', fontSize: 10, fontWeight: '700' }}>+1 · +8好感</FarmText>
-                          {!wish.fulfilled ? (
-                            <FarmText style={{ color: ready ? '#4B6935' : '#967F62', fontSize: 10 }}>
-                              · 库存 {held}/{wish.quantity}
-                            </FarmText>
-                          ) : null}
-                        </View>
-                      </View>
-                      <Pressable
-                        disabled={!ready}
-                        onPress={() => onFulfillWish(wish)}
-                        style={{
-                          paddingHorizontal: 10,
-                          paddingVertical: 7,
-                          borderRadius: 99,
-                          backgroundColor: wish.fulfilled ? '#E2DDD3' : ready ? '#7D995A' : '#EAE3D5',
-                        }}
-                      >
-                        <FarmText style={{ color: wish.fulfilled ? '#8A7E6E' : ready ? '#FFFDF7' : '#968773', fontSize: 10.5, fontWeight: '700' }}>
-                          {wish.fulfilled ? '已实现' : ready ? '送去' : '待收'}
-                        </FarmText>
-                      </Pressable>
-                    </FarmParchmentCard>
-                  );
-                })}
-              </View>
-
-              <FarmParchmentCard tone="warm" style={{ gap: 6 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <FarmSlotFrame size={38} rarity={2}>
-                    <FarmPropSprite name="focus" size={24} />
-                  </FarmSlotFrame>
-                  <View style={{ flex: 1 }}>
-                    <FarmText style={{ color: '#533E29', fontSize: 13, fontWeight: '800' }}>
-                      dark-study 课表温柔联动
-                    </FarmText>
-                    <FarmText style={{ color: '#846F55', fontSize: 10.5, marginTop: 2 }}>
-                      仅在本地感知今日课数与深夜时段，绝不上传课程或成绩明细
-                    </FarmText>
-                  </View>
-                  <Switch
-                    accessibilityLabel="课表温柔联动"
-                    value={town.studyLinkEnabled !== false}
-                    onValueChange={onToggleStudyLink}
-                    trackColor={{ false: '#DED3C7', true: '#B8C79F' }}
-                    thumbColor={town.studyLinkEnabled !== false ? '#667F50' : '#FFF8EF'}
-                  />
-                </View>
-                {studyContext.enabled && studyContext.gazetteNote ? (
-                  <FarmText style={{ color: '#5B6D46', fontSize: 11.5, lineHeight: 17 }}>
-                    当前感知：{studyContext.gazetteNote}
-                  </FarmText>
-                ) : null}
-              </FarmParchmentCard>
-            </>
-          ) : null}
-
-          {tab === 'events' ? (
-            <>
-              {(activeRandomEvent || onTriggerRandomEvent) ? (
-                <FarmParchmentCard tone="sage" style={{ gap: 8, padding: 11 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <View style={{ flex: 1 }}>
-                      <FarmText style={{ color: '#3E552B', fontSize: 13, fontWeight: '800' }}>
-                        {activeRandomEvent ? `✨ 正在发生的奇遇：${activeRandomEvent.title}` : '✨ 农场随机天气奇遇'}
-                      </FarmText>
-                      <FarmText style={{ color: '#5C6F47', fontSize: 11, marginTop: 2, lineHeight: 16 }}>
-                        {activeRandomEvent
-                          ? activeRandomEvent.summary
-                          : '按晴天、细雨、彩虹与夜晚动态生成互动奇遇，抉择会影响收益与家人四维情绪。'}
-                      </FarmText>
-                    </View>
-                  </View>
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    {activeRandomEvent && onOpenRandomEvent ? (
-                      <FarmButton label="立刻前往参与" tone="sage" onPress={onOpenRandomEvent} style={{ flex: 1, minHeight: 36 }} />
-                    ) : null}
-                    {onTriggerRandomEvent ? (
-                      <FarmButton
-                        label={activeRandomEvent ? '换一条奇遇' : '立即触发一条当下奇遇'}
-                        tone="paper"
-                        onPress={onTriggerRandomEvent}
-                        style={{ flex: 1, minHeight: 36 }}
-                      />
-                    ) : null}
-                  </View>
-                </FarmParchmentCard>
-              ) : null}
-
-              <FarmParchmentCard tone="warm" style={{ gap: 8 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <FarmUiIcon name="wish" size={16} />
-                  <FarmText style={{ color: '#59432E', fontSize: 13, fontWeight: '800' }}>
-                    导演模式：向小镇投放新鲜事 / 活动
-                  </FarmText>
-                </View>
-                <FarmText style={{ color: '#846F55', fontSize: 11, lineHeight: 17 }}>
-                  「悄悄放风」只先告诉 1 位家人，看他们在偶遇聊天里口口相传；「全镇广播」让全员立刻知晓并朝地标聚拢。
-                </FarmText>
-                <TextInput
-                  value={eventTitle}
-                  onChangeText={setEventTitle}
-                  placeholder="事件标题，如：今晚广场家庭音乐会"
-                  placeholderTextColor="#A19077"
-                  maxLength={40}
-                  style={{
-                    fontFamily: FARM_BODY_FONT,
-                    backgroundColor: '#FFFDF8',
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: '#E0D1BC',
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    color: '#59432E',
-                    fontSize: 12.5,
-                  }}
-                />
-                <TextInput
-                  value={eventDetail}
-                  onChangeText={setEventDetail}
-                  placeholder="补充细节（可选），如：想推玉洁当主唱，唯刚当观众"
-                  placeholderTextColor="#A19077"
-                  maxLength={120}
-                  style={{
-                    fontFamily: FARM_BODY_FONT,
-                    backgroundColor: '#FFFDF8',
-                    borderRadius: 10,
-                    borderWidth: 1,
-                    borderColor: '#E0D1BC',
-                    paddingHorizontal: 10,
-                    paddingVertical: 8,
-                    color: '#59432E',
-                    fontSize: 12,
-                  }}
-                />
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {([
-                    ['plaza', '广场'],
-                    ['pond', '池塘'],
-                    ['pondBench', '长椅'],
-                    ['houseDoor', '小屋'],
-                    ['marketDoor', '集市口'],
-                  ] as const).map(([spot, label]) => (
-                    <Pressable
-                      key={spot}
-                      onPress={() => setSelectedHotspot(spot)}
-                      style={{
-                        paddingHorizontal: 9,
-                        paddingVertical: 4,
-                        borderRadius: 99,
-                        backgroundColor: selectedHotspot === spot ? '#DCE6CA' : '#EFE5D5',
-                        borderWidth: 1,
-                        borderColor: selectedHotspot === spot ? '#A1B484' : '#DFD0BC',
-                      }}
-                    >
-                      <FarmText style={{ color: selectedHotspot === spot ? '#425631' : '#79644C', fontSize: 10.5 }}>
-                        地标：{label}
-                      </FarmText>
-                    </Pressable>
-                  ))}
-                </View>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  <View style={{ flex: 1 }}>
-                    <FarmButton label="悄悄放风（1人）" tone="paper" disabled={!eventTitle.trim()} onPress={() => submitCustomEvent('rumor')} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <FarmButton label="全镇广播" tone="sage" disabled={!eventTitle.trim()} onPress={() => submitCustomEvent('broadcast')} />
-                  </View>
-                </View>
-              </FarmParchmentCard>
-
-              <View style={{ gap: 6 }}>
-                <FarmText variant="label" style={{ color: '#6E563B', fontSize: 12 }}>
-                  一键投放热门事件（悄悄放风）
-                </FarmText>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                  {DIRECTOR_EVENT_PRESETS.map(preset => (
-                    <Pressable
-                      key={preset.title}
-                      onPress={() => onDropEvent(preset.title, preset.detail, 'rumor', preset.hotspot as 'plaza' | 'pond' | 'marketDoor' | 'houseDoor' | 'pondBench')}
-                      style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, backgroundColor: '#F3E9D8', borderWidth: 1, borderColor: '#DFCEB6' }}
-                    >
-                      <FarmText style={{ color: '#5F4931', fontSize: 11 }}>{preset.title}</FarmText>
-                    </Pressable>
-                  ))}
-                </View>
-              </View>
-
-              <View style={{ gap: 8 }}>
-                <FarmText variant="label" style={{ color: '#6E563B', fontSize: 12 }}>
-                  小镇正在流传（{activeEvents.length}）
-                </FarmText>
-                {!activeEvents.length ? (
-                  <FarmText style={{ color: '#8B775E', fontSize: 12 }}>
-                    眼下风平浪静。投一个事件，或者在聊天里跟某位家人说起今晚办聚会，看消息怎么在院子里传开！
-                  </FarmText>
-                ) : (
-                  activeEvents.slice().reverse().map(ev => (
-                    <FarmParchmentCard key={ev.id} style={{ gap: 6 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                        <FarmText style={{ flex: 1, color: '#523C27', fontSize: 13, fontWeight: '800' }}>
-                          {ev.title}
-                        </FarmText>
-                        <Pressable
-                          accessibilityLabel="移除事件"
-                          hitSlop={8}
-                          onPress={() => onDeleteEvent(ev.id)}
-                          style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFE3D1' }}
-                        >
-                          <Ionicons name="close" size={12} color="#8D7559" />
-                        </Pressable>
-                      </View>
-                      <FarmText style={{ color: '#6A553E', fontSize: 11.5, lineHeight: 17 }}>{ev.detail}</FarmText>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
-                        {RESIDENT_IDS.map(rid => {
-                          const knows = ev.knownBy.includes(rid);
-                          return (
-                            <View key={rid} style={{ opacity: knows ? 1 : 0.28 }}>
-                              <FarmSlotFrame size={26} rarity={knows ? 4 : 1}>
-                                <FarmPersonSprite who={rid} size={17} active={false} centered />
-                              </FarmSlotFrame>
-                            </View>
-                          );
-                        })}
-                        <FarmText style={{ flex: 1, textAlign: 'right', color: '#5D7343', fontSize: 10.5, fontWeight: '700' }}>
-                          {ev.knownBy.length}/{RESIDENT_IDS.length} 已知晓
-                        </FarmText>
-                      </View>
-                      <View style={{ height: 5, borderRadius: 3, backgroundColor: '#E6DAC6', overflow: 'hidden' }}>
-                        <View style={{ height: 5, width: `${Math.round((ev.knownBy.length / RESIDENT_IDS.length) * 100)}%`, backgroundColor: '#7A9957' }} />
-                      </View>
-                    </FarmParchmentCard>
-                  ))
-                )}
-              </View>
-            </>
-          ) : null}
-
-          {tab === 'routines' ? (
-            <>
-              <FarmText style={{ color: '#846F55', fontSize: 11.5, lineHeight: 18 }}>
-                居民会按晨/午/傍晚/夜与天气自动安排日常活动，也可以为他们委任长期分工，田干、水壶生锈或作物成熟时会自动搭把手。
-              </FarmText>
-              {RESIDENT_IDS.map(id => {
-                const slot = residentCurrentSchedule(id, needs.period, needs.weather, needs.rainbow, activeEvents);
-                const duty = town.duties[id] ?? null;
-                const mem = memories[id];
-                const emotion = getResidentEmotion(mem, id, at);
-                const emDesc = describeFarmEmotion(emotion);
-                return (
-                  <FarmParchmentCard key={id} tone="warm" style={{ gap: 7, padding: 10 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-                      <FarmSlotFrame size={42} rarity={followedId === id ? 4 : 1} selected={followedId === id}>
-                        <FarmPersonSprite who={id} emotionPose={emDesc.pose} size={28} active={false} centered />
-                      </FarmSlotFrame>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <FarmText style={{ color: '#523C27', fontSize: 13.5, fontWeight: '800' }}>
-                            {RESIDENTS[id].name}
-                          </FarmText>
-                          <FarmText style={{ color: '#8A755B', fontSize: 10 }}>
-                            好感 {mem.affinity}
-                          </FarmText>
-                        </View>
-                        <FarmText style={{ color: '#69543D', fontSize: 11.5 }}>
-                          此刻安排：{slot.activity}
-                        </FarmText>
-                      </View>
-                      <Pressable
-                        onPress={() => onFollowResident(id)}
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 3,
-                          paddingHorizontal: 8,
-                          paddingVertical: 5,
-                          borderRadius: 99,
-                          backgroundColor: followedId === id ? '#F2DFC0' : '#EFE5D3',
-                          borderWidth: 1,
-                          borderColor: followedId === id ? '#D09446' : '#D9C8AF',
-                        }}
-                      >
-                        <FarmUiIcon name="camera" size={13} />
-                        <FarmText style={{ color: '#6E4C24', fontSize: 10.5, fontWeight: '700' }}>
-                          {followedId === id ? '停拍' : '跟拍'}
-                        </FarmText>
-                      </Pressable>
-                      <Pressable
-                        onPress={() => onTalkResident(id)}
-                        style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, backgroundColor: '#E4ECD4', borderWidth: 1, borderColor: '#B8C79F' }}
-                      >
-                        <FarmText style={{ color: '#455B32', fontSize: 10.5, fontWeight: '700' }}>聊聊</FarmText>
-                      </Pressable>
-                    </View>
-                    <FarmEmotionMeter emotion={emotion} compact />
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 5 }}>
-                      {DUTY_KEYS.map(key => {
-                        const selected = duty === key;
-                        return (
-                          <Pressable
-                            key={String(key)}
-                            onPress={() => onSetDuty(id, key)}
-                            style={{
-                              paddingHorizontal: 9,
-                              paddingVertical: 4,
-                              borderRadius: 99,
-                              backgroundColor: selected ? '#DCE7C7' : '#EFE5D5',
-                              borderWidth: 1,
-                              borderColor: selected ? '#9CB27C' : '#E0D2BD',
-                            }}
-                          >
-                            <FarmText style={{ color: selected ? '#3E532D' : '#7B664C', fontSize: 10.5, fontWeight: selected ? '700' : '500' }}>
-                              {key ? RESIDENT_DUTIES[key].short : '自由活动'}
-                            </FarmText>
-                          </Pressable>
-                        );
-                      })}
-                    </ScrollView>
-                  </FarmParchmentCard>
-                );
-              })}
-
-              {town.helperLog.length > 0 ? (
-                <View style={{ gap: 6, marginTop: 4 }}>
-                  <FarmText variant="label" style={{ color: '#6E563B', fontSize: 12 }}>
-                    最近 AI 自主帮干活记录（{town.helperLog.length}）
-                  </FarmText>
-                  {town.helperLog.slice(-6).reverse().map(entry => (
-                    <FarmParchmentCard key={entry.id} tone="sage" style={{ paddingHorizontal: 10, paddingVertical: 7 }}>
-                      <FarmText style={{ color: '#445732', fontSize: 11.5, lineHeight: 17 }}>
-                        {RESIDENTS[entry.actor].name}：{entry.summary}
-                      </FarmText>
-                    </FarmParchmentCard>
-                  ))}
-                </View>
-              ) : null}
-            </>
-          ) : null}
-
-          {tab === 'visitors' && visitorState ? (
-            <>
-              {/* 夜间睡觉状态与独处 emo 速览 */}
-              {needs.period === 'night' ? (
-                <FarmParchmentCard tone="warm" style={{ gap: 7 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <FarmText style={{ color: '#533B25', fontSize: 13, fontWeight: '800' }}>
-                      今夜农场睡眠实况
-                    </FarmText>
-                    {sleepingResidents.length > 0 && onOpenHouseWake ? (
-                      <Pressable
-                        onPress={onOpenHouseWake}
-                        style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99, backgroundColor: '#E4ECD4', borderWidth: 1, borderColor: '#B5C89A' }}
-                      >
-                        <FarmText style={{ color: '#425830', fontSize: 10.5, fontWeight: '700' }}>进小屋叫醒</FarmText>
-                      </Pressable>
-                    ) : null}
-                  </View>
-                  <FarmText style={{ color: '#786248', fontSize: 11.5, lineHeight: 17 }}>
-                    {sleepingResidents.length > 0
-                      ? `正在小屋熟睡：${sleepingResidents.map(id => RESIDENTS[id].name).join('、')}。`
-                      : '今晚大家都醒着在院子里陪你呢。'}
-                    {nightSoloEvent
-                      ? `\n今夜院子奇遇：${RESIDENTS[nightSoloEvent.resident].name} 没回屋，正在外面「${nightSoloEvent.badge}」——快去院子里找他聊聊！`
-                      : ''}
-                  </FarmText>
-                </FarmParchmentCard>
-              ) : null}
-
-              {/* 4 位常驻串门访客（日内多时段轮换到访、到点自然告辞，也可随时邀请或送别） */}
-              <FarmText variant="label" style={{ color: '#6E563B', fontSize: 12 }}>
-                农场串门访客（按时段轮流串门 · 到点自然告别，也可随时邀请或送别）
-              </FarmText>
-              {(() => {
-                const liveVisit = activeVisit ?? resolveVisitorVisit(visitorState, at);
-                const todaySlots = getTodayVisitorSchedule(visitorState, at);
-                return NORMAL_VISITOR_IDS.map(vid => {
-                  const profile = resolveVisitorDisplayProfile(vid, whaleSync);
-                  const rec = visitorState.records[vid];
-                  const isHere = activeVisitor === vid;
-                  const vEmotion = resolveVisitorEmotion(vid, visitorState, whaleSync, at);
-                  const vDesc = describeFarmEmotion(vEmotion);
-                  const activePausedSlot = !isHere ? todaySlots.find(s => s.who === vid && s.status === 'active') : undefined;
-                  const nextSlot = todaySlots.find(s => s.who === vid && s.status === 'upcoming');
-                  const pastSlot = todaySlots.find(s => s.who === vid && (s.status === 'past' || s.status === 'dismissed'));
-                  const scheduleSubtext = isHere && liveVisit
-                    ? `${liveVisit.slotLabel} · ${formatVisitorStayHint(liveVisit)}`
-                    : activePausedSlot
-                      ? `本时段串门档期（${activePausedSlot.timeRangeText} · 邀约结束后继续来访）`
-                      : nextSlot
-                        ? `预计今日 ${nextSlot.timeRangeText} 来串门`
-                        : pastSlot
-                          ? `今日已来串过门（${pastSlot.timeRangeText}）`
-                          : '可随时邀来限时串门 45 分钟';
-                  return (
-                    <FarmParchmentCard key={vid} tone={isHere ? 'sage' : 'warm'} style={{ gap: 8, padding: 10 }}>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                        <FarmSlotFrame size={48} rarity={vid === 'dafeiyu' ? 4 : isHere ? 4 : 2} selected={isHere}>
-                          <FarmVisitorSprite who={vid} emotionPose={vDesc.pose} size={32} active={false} centered />
-                        </FarmSlotFrame>
-                        <View style={{ flex: 1, gap: 2 }}>
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <FarmText style={{ color: '#4F3924', fontSize: 13.5, fontWeight: '800' }}>
-                              {profile.name}
-                            </FarmText>
-                            <FarmText style={{ color: '#7D684E', fontSize: 10 }}>
-                              好感 {rec?.affinity ?? 18}/100{isHere ? ' · 正在院子里' : ''}
-                            </FarmText>
-                          </View>
-                          <FarmText style={{ color: '#6E5840', fontSize: 11, lineHeight: 16 }} numberOfLines={2}>
-                            {profile.title}
-                          </FarmText>
-                          <FarmText style={{ color: isHere ? '#496B2F' : '#8E785D', fontSize: 10, fontWeight: isHere ? '700' : '500' }}>
-                            {scheduleSubtext}
-                          </FarmText>
-                        </View>
-                        {isHere ? (
-                          <View style={{ gap: 5, alignItems: 'flex-end' }}>
-                            {onTalkVisitor ? (
-                              <Pressable
-                                onPress={() => onTalkVisitor(vid)}
-                                style={{ paddingHorizontal: 10, paddingVertical: 5, borderRadius: 99, backgroundColor: '#7B9657' }}
-                              >
-                                <FarmText style={{ color: '#FFFDF7', fontSize: 10.5, fontWeight: '800' }}>去聊聊</FarmText>
-                              </Pressable>
-                            ) : null}
-                            {onDismissVisitor ? (
-                              <Pressable
-                                onPress={onDismissVisitor}
-                                style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 99, backgroundColor: '#F2E5CF', borderWidth: 1, borderColor: '#D8C2A2' }}
-                              >
-                                <FarmText style={{ color: '#7A5D3B', fontSize: 10, fontWeight: '700' }}>送别</FarmText>
-                              </Pressable>
-                            ) : null}
-                          </View>
-                        ) : onInviteVisitor ? (
-                          <Pressable
-                            onPress={() => onInviteVisitor(vid)}
-                            style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 99, backgroundColor: '#EFE4CE', borderWidth: 1, borderColor: '#D6C2A3' }}
-                          >
-                            <FarmText style={{ color: '#61482D', fontSize: 10.5, fontWeight: '700' }}>邀来串门</FarmText>
-                          </Pressable>
-                        ) : null}
-                      </View>
-                      <FarmEmotionMeter emotion={vEmotion} compact />
-                    </FarmParchmentCard>
-                  );
-                });
-              })()}
-
-              {/* 深夜恐怖徐睡阴彩蛋控制台 */}
-              <View
-                style={{
-                  padding: 12,
-                  borderRadius: 14,
-                  backgroundColor: '#2B1B36',
-                  borderWidth: 1.5,
-                  borderColor: '#A9416B',
-                  gap: 9,
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <FarmSlotFrame size={48} rarity={3} selected={visitorState.horrorActive}>
-                    <FarmVisitorSprite who="dark_xushuiyin" activity="idle" size={32} active={false} centered />
-                  </FarmSlotFrame>
-                  <View style={{ flex: 1 }}>
-                    <FarmText style={{ color: '#FFBBD0', fontSize: 13.5, fontWeight: '800' }}>
-                      深夜恐怖彩蛋 · 恐怖徐睡阴
-                    </FarmText>
-                    <FarmText style={{ color: '#C6B0D4', fontSize: 10.5, marginTop: 2, lineHeight: 15 }}>
-                      夜晚有概率头朝下裹被子扛电脑来农场疯狂打瓦吵翻全员，导致次日全农场睡眠不足（已成功劝退 {visitorState.horrorBanishedCount} 次）
-                    </FarmText>
-                  </View>
-                  {onToggleHorror ? (
-                    <Switch
-                      accessibilityLabel="开启恐怖徐睡阴彩蛋"
-                      value={visitorState.horrorEnabled}
-                      onValueChange={onToggleHorror}
-                      trackColor={{ false: '#524063', true: '#C43D69' }}
-                      thumbColor={visitorState.horrorEnabled ? '#FFD4E2' : '#D5C7DF'}
-                    />
-                  ) : null}
-                </View>
-
-                {isFarmSleepDeprived(visitorState, needs.day) ? (
-                  <FarmText style={{ color: '#FFD6A5', fontSize: 11, fontWeight: '700' }}>
-                    ⚠ 当前全农场正处于「昨夜被吵到睡眠不足」状态，快去找家人们听听他们吐槽！
-                  </FarmText>
-                ) : null}
-
-                {onSummonHorror ? (
-                  <FarmButton
-                    label={visitorState.horrorActive ? '恐怖徐睡阴正在院子里闹觉（去处理！）' : '立刻召唤恐怖徐睡阴（彩蛋试玩）'}
-                    tone="rose"
-                    onPress={onSummonHorror}
-                  />
-                ) : null}
-              </View>
-            </>
-          ) : null}
+          {tab === 'home' ? renderHome() : null}
+          {tab === 'wishes' ? renderWishes() : null}
+          {tab === 'events' ? renderEvents() : null}
+          {tab === 'routines' ? renderRoutines() : null}
+          {tab === 'visitors' ? renderVisitors() : null}
         </ScrollView>
       </View>
     </FarmNPCSheet>

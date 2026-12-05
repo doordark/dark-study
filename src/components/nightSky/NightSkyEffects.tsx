@@ -1,14 +1,13 @@
 import { LinearGradient } from "expo-linear-gradient";
-import { memo, useCallback, useEffect, useState } from "react";
-import { Image, Pressable, StyleSheet, View } from "react-native";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { Pressable, StyleSheet, View } from "react-native";
 import Animated, {
   Easing,
   cancelAnimation,
-  useAnimatedReaction,
   useAnimatedStyle,
+  useFrameCallback,
   useSharedValue,
   withDelay,
-  withRepeat,
   withSequence,
   withSpring,
   withTiming,
@@ -16,7 +15,8 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Circle, Defs, Path, RadialGradient, Stop } from "react-native-svg";
 
-const WHALE_SKY_CAMEO = require("../../../assets/images/night-whale-cameo.webp");
+import { PetAnimation, type PetAnimationKind } from "@/components/PetAnimation";
+import { foregroundStore } from "@/utils/foreground";
 
 /* -------------------------------------------------------------------------- */
 /*  流星雨（隐藏旋律「小星星」彩蛋，播完 2450ms 自动卸载释放节点）              */
@@ -400,118 +400,360 @@ export const StarDragTrail = memo(function StarDragTrail({
 });
 
 /* -------------------------------------------------------------------------- */
-/*  星海大肥鱼漫游彩蛋：全身专属立绘 + 柔光 SVG 星海微光，不可见时零挂载       */
+/*  星海大肥鱼漫游彩蛋：动态精灵 + 星空光影尾迹 + 惯性悬停，不可见时零挂载       */
 /* -------------------------------------------------------------------------- */
+
+const WHALE_STAGE_W = 92;
+const WHALE_STAGE_H = 104;
+const WHALE_SPRITE_W = 64;
+const WHALE_SPRITE_H = 86;
+const WHALE_ENTRY_DELAY_MS = 1200;
+const WHALE_ENTRY_FADE_MS = 950;
+const WHALE_BASE_SPEED = 28;
 
 interface WhaleSkyCameoProps {
   visible: boolean;
   w: number;
   top: number;
   motion: boolean;
+  paused?: boolean;
+  mood?: "happy" | "tsun";
+  tapCount?: number;
+  moonAvoidLeft?: number;
   onTap: () => void;
   trackX?: SharedValue<number>;
   trackY?: SharedValue<number>;
 }
 
-const WHALE_DUST_SPECS = [
-  { id: 0, left: 6, top: 18, size: 3.2, color: "#BAE6FD", opacity: 0.78 },
-  { id: 1, left: 82, top: 12, size: 2.6, color: "#FDE68A", opacity: 0.85 },
-  { id: 2, left: 12, top: 76, size: 2.4, color: "#E0F2FE", opacity: 0.68 },
-  { id: 3, left: 80, top: 74, size: 3.0, color: "#DDD6FE", opacity: 0.72 },
+interface TrailSpec {
+  id: number;
+  offsetBehind: number;
+  offsetY: number;
+  size: number;
+  color: string;
+  phaseOffset: number;
+  isStar: boolean;
+}
+
+const WHALE_TRAIL_SPECS: readonly TrailSpec[] = [
+  { id: 0, offsetBehind: 30, offsetY: 16, size: 7.5, color: "#BAE6FD", phaseOffset: 0.2, isStar: true },
+  { id: 1, offsetBehind: 42, offsetY: -8, size: 4.0, color: "#FDE68A", phaseOffset: 1.5, isStar: false },
+  { id: 2, offsetBehind: 52, offsetY: 24, size: 6.2, color: "#E0F2FE", phaseOffset: 2.8, isStar: true },
+  { id: 3, offsetBehind: 60, offsetY: 4, size: 3.4, color: "#C4B5FD", phaseOffset: 4.0, isStar: false },
+  { id: 4, offsetBehind: 72, offsetY: 18, size: 2.8, color: "#7DD3FC", phaseOffset: 5.2, isStar: false },
 ] as const;
+
+const WhaleTrailParticle = memo(function WhaleTrailParticle({
+  spec,
+  wavePhase,
+  facing,
+  speedFactor,
+}: {
+  spec: TrailSpec;
+  wavePhase: SharedValue<number>;
+  facing: SharedValue<number>;
+  speedFactor: SharedValue<number>;
+}) {
+  const particleStyle = useAnimatedStyle(() => {
+    const cycle = (wavePhase.value * 0.55 + spec.phaseOffset) % (Math.PI * 2);
+    const pulse = (Math.sin(cycle) + 1) * 0.5;
+    const drift = (cycle / (Math.PI * 2)) * 16 * speedFactor.value;
+    const behind = (spec.offsetBehind * (0.45 + 0.55 * speedFactor.value) + drift) * -facing.value;
+    const hoverOrbitY = Math.cos(cycle) * 4.5;
+    return {
+      opacity: 0.18 + pulse * 0.68,
+      transform: [
+        { translateX: behind },
+        { translateY: spec.offsetY + hoverOrbitY },
+        { scale: 0.72 + pulse * 0.42 },
+      ],
+    };
+  });
+
+  return (
+    <Animated.View pointerEvents="none" style={[styles.whaleTrailAnchor, particleStyle]}>
+      {spec.isStar ? (
+        <Svg width={spec.size} height={spec.size} viewBox="0 0 12 12">
+          <Path
+            d="M6 0.5 L7.4 4.6 L11.5 6 L7.4 7.4 L6 11.5 L4.6 7.4 L0.5 6 L4.6 4.6 Z"
+            fill={spec.color}
+          />
+        </Svg>
+      ) : (
+        <View
+          style={{
+            width: spec.size,
+            height: spec.size,
+            borderRadius: spec.size / 2,
+            backgroundColor: spec.color,
+          }}
+        />
+      )}
+    </Animated.View>
+  );
+});
 
 const WhaleSkyCameoActive = memo(function WhaleSkyCameoActive({
   w,
   top,
   motion,
+  paused = false,
+  mood = "happy",
+  tapCount = 0,
+  moonAvoidLeft = 0,
   onTap,
   trackX,
   trackY,
 }: Omit<WhaleSkyCameoProps, "visible">) {
-  const glide = useSharedValue(0);
-  const bob = useSharedValue(0);
+  const minX = 18;
+  const maxX = Math.max(40, w - WHALE_STAGE_W - 18);
+  const initialX = Math.min(maxX, Math.max(minX, minX + (maxX - minX) * 0.22));
+
+  const posX = useSharedValue(initialX);
+  const offsetY = useSharedValue(0);
+  const facing = useSharedValue(1);
+  const flipScaleX = useSharedValue(1);
+  const tiltDeg = useSharedValue(0);
+  const speedFactor = useSharedValue(1);
+  const resumeHold = useSharedValue(0);
+  const wavePhase = useSharedValue(0);
+  const pausedSv = useSharedValue(paused ? 1 : 0);
+  const entryOpacity = useSharedValue(motion ? 0 : 1);
+  const entryLift = useSharedValue(motion ? 10 : 0);
   const hop = useSharedValue(1);
   const sparkle = useSharedValue(0);
-  const travelWidth = w + 144;
+
+  const [petKind, setPetKind] = useState<PetAnimationKind>("idle");
+  const actionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevPausedRef = useRef(paused);
+
+  const clearActionTimer = useCallback(() => {
+    if (actionTimerRef.current) {
+      clearTimeout(actionTimerRef.current);
+      actionTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    const wasPaused = prevPausedRef.current;
+    prevPausedRef.current = paused;
+    pausedSv.value = paused ? 1 : 0;
+    if (wasPaused && !paused) {
+      resumeHold.value = 0.26;
+    }
+  }, [paused, pausedSv, resumeHold]);
 
   useEffect(() => {
     if (!motion) {
-      cancelAnimation(glide);
-      cancelAnimation(bob);
-      glide.value = 0.28;
-      bob.value = 0;
-      if (trackX) trackX.value = -96 + 0.28 * travelWidth + 46;
-      if (trackY) trackY.value = top + 92;
+      cancelAnimation(entryOpacity);
+      cancelAnimation(entryLift);
+      entryOpacity.value = 1;
+      entryLift.value = 0;
+      posX.value = initialX;
+      offsetY.value = 0;
+      facing.value = 1;
+      flipScaleX.value = 1;
+      tiltDeg.value = 0;
+      speedFactor.value = 0;
+      if (trackX) trackX.value = initialX + WHALE_STAGE_W / 2;
+      if (trackY) trackY.value = top + WHALE_STAGE_H / 2;
       return;
     }
-    glide.value = 0;
-    glide.value = withRepeat(
-      withTiming(1, { duration: 14800, easing: Easing.linear }),
-      -1,
-      false,
+    entryOpacity.value = 0;
+    entryLift.value = 10;
+    entryOpacity.value = withDelay(
+      WHALE_ENTRY_DELAY_MS,
+      withTiming(1, { duration: WHALE_ENTRY_FADE_MS, easing: Easing.out(Easing.cubic) }),
     );
-    bob.value = 0;
-    bob.value = withRepeat(
-      withTiming(1, { duration: 3600, easing: Easing.linear }),
-      -1,
-      false,
+    entryLift.value = withDelay(
+      WHALE_ENTRY_DELAY_MS,
+      withTiming(0, { duration: WHALE_ENTRY_FADE_MS, easing: Easing.out(Easing.cubic) }),
     );
     return () => {
-      cancelAnimation(glide);
-      cancelAnimation(bob);
+      cancelAnimation(entryOpacity);
+      cancelAnimation(entryLift);
     };
-  }, [bob, glide, motion, top, trackX, trackY, travelWidth]);
+  }, [
+    entryLift,
+    entryOpacity,
+    facing,
+    flipScaleX,
+    initialX,
+    motion,
+    offsetY,
+    posX,
+    speedFactor,
+    tiltDeg,
+    top,
+    trackX,
+    trackY,
+  ]);
 
-  useAnimatedReaction(
-    () => ({ g: glide.value, b: bob.value }),
-    ({ g, b }) => {
-      if (trackX) trackX.value = -96 + g * travelWidth + 46;
-      if (trackY) trackY.value = top + 92 + Math.sin(b * Math.PI * 2) * 7.5;
+  const onFrame = useCallback(
+    (info: { timeSincePreviousFrame: number | null }) => {
+      "worklet";
+      const dt = Math.max(0, Math.min(info.timeSincePreviousFrame ?? 16, 64)) / 1000;
+      if (dt <= 0) return;
+
+      if (pausedSv.value > 0.5) {
+        speedFactor.value += (0 - speedFactor.value) * Math.min(1, dt * 7.5);
+        resumeHold.value = 0;
+      } else if (resumeHold.value > 0) {
+        resumeHold.value = Math.max(0, resumeHold.value - dt);
+        speedFactor.value += (0 - speedFactor.value) * Math.min(1, dt * 7.5);
+      } else {
+        speedFactor.value += (1 - speedFactor.value) * Math.min(1, dt * 3.4);
+      }
+
+      wavePhase.value += dt * (1.2 + speedFactor.value * 0.65);
+
+      const edgeDist = facing.value > 0 ? maxX - posX.value : posX.value - minX;
+      const edgeEase = Math.max(0.28, Math.min(1, edgeDist / 44));
+      let nextX = posX.value + facing.value * WHALE_BASE_SPEED * speedFactor.value * edgeEase * dt;
+      if (nextX >= maxX) {
+        nextX = maxX;
+        facing.value = -1;
+      } else if (nextX <= minX) {
+        nextX = minX;
+        facing.value = 1;
+      }
+      posX.value = nextX;
+
+      flipScaleX.value += (facing.value - flipScaleX.value) * Math.min(1, dt * 10);
+
+      const baseWave =
+        Math.sin(wavePhase.value) * 9 + Math.sin(wavePhase.value * 0.43 + 1.1) * 5;
+      let avoidDip = 0;
+      if (moonAvoidLeft > 0) {
+        const overlap = nextX + WHALE_STAGE_W - (moonAvoidLeft - 14);
+        const t = Math.max(0, Math.min(1, overlap / 56));
+        avoidDip = t * t * (3 - 2 * t) * 22;
+      }
+      const nextY = baseWave + avoidDip;
+      offsetY.value = nextY;
+
+      const targetTilt =
+        facing.value * 3.2 * speedFactor.value + Math.cos(wavePhase.value) * 1.4;
+      tiltDeg.value += (targetTilt - tiltDeg.value) * Math.min(1, dt * 6);
+
+      if (trackX) trackX.value = nextX + WHALE_STAGE_W / 2;
+      if (trackY) trackY.value = top + nextY + WHALE_STAGE_H / 2;
     },
-    [top, trackX, trackY, travelWidth],
+    [
+      facing,
+      flipScaleX,
+      maxX,
+      minX,
+      moonAvoidLeft,
+      offsetY,
+      pausedSv,
+      posX,
+      resumeHold,
+      speedFactor,
+      tiltDeg,
+      top,
+      trackX,
+      trackY,
+      wavePhase,
+    ],
   );
+
+  const frameClock = useFrameCallback(onFrame, false);
+  useEffect(() => {
+    const syncClock = () => {
+      frameClock.setActive(motion && foregroundStore.getSnapshot());
+    };
+    const unsubscribe = foregroundStore.subscribe(syncClock);
+    syncClock();
+    return () => {
+      unsubscribe();
+      frameClock.setActive(false);
+    };
+  }, [frameClock, motion]);
+
+  useEffect(() => {
+    clearActionTimer();
+    if (!paused || tapCount <= 0) {
+      setPetKind("idle");
+      return;
+    }
+    if (tapCount % 3 === 0) {
+      setPetKind("spin");
+      actionTimerRef.current = setTimeout(() => setPetKind("idle"), 1150);
+    } else if (mood === "tsun") {
+      const nextKind: PetAnimationKind = tapCount % 2 === 1 ? "peek" : "cuddle";
+      setPetKind(nextKind);
+      if (nextKind === "cuddle") {
+        actionTimerRef.current = setTimeout(() => setPetKind("idle"), 960);
+      }
+    } else {
+      const nextKind: PetAnimationKind = tapCount % 2 === 1 ? "wave" : "happy";
+      setPetKind(nextKind);
+      actionTimerRef.current = setTimeout(() => setPetKind("idle"), 820);
+    }
+    return clearActionTimer;
+  }, [clearActionTimer, mood, paused, tapCount]);
 
   useEffect(
     () => () => {
+      clearActionTimer();
       cancelAnimation(hop);
       cancelAnimation(sparkle);
     },
-    [hop, sparkle],
+    [clearActionTimer, hop, sparkle],
   );
 
   const handlePress = useCallback(() => {
     if (motion) {
       hop.value = withSequence(
-        withTiming(1.13, { duration: 110, easing: Easing.out(Easing.cubic) }),
-        withSpring(1, { damping: 8, stiffness: 195 }),
+        withTiming(1.12, { duration: 110, easing: Easing.out(Easing.cubic) }),
+        withSpring(1, { damping: 9, stiffness: 195 }),
       );
       sparkle.value = 0;
       sparkle.value = withSequence(
-        withTiming(1, { duration: 160, easing: Easing.out(Easing.cubic) }),
-        withTiming(0, { duration: 540, easing: Easing.out(Easing.cubic) }),
+        withTiming(1, { duration: 170, easing: Easing.out(Easing.cubic) }),
+        withTiming(0, { duration: 640, easing: Easing.out(Easing.cubic) }),
       );
     }
     onTap();
   }, [hop, motion, onTap, sparkle]);
 
-  const animStyle = useAnimatedStyle(() => {
-    const g = glide.value;
-    const edgeOpacity = g < 0.08 ? g / 0.08 : g > 0.92 ? (1 - g) / 0.08 : 1;
-    const phase = bob.value * Math.PI * 2;
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: entryOpacity.value * 0.96,
+    transform: [
+      { translateX: posX.value },
+      { translateY: offsetY.value + entryLift.value },
+      { rotate: `${tiltDeg.value}deg` },
+      { scale: (0.92 + entryOpacity.value * 0.08) * hop.value },
+    ],
+  }));
+
+  const auraStyle = useAnimatedStyle(() => {
+    const pulse = 0.94 + Math.sin(wavePhase.value * 1.1) * 0.08;
     return {
-      opacity: edgeOpacity * 0.96,
-      transform: [
-        { translateX: -96 + g * travelWidth },
-        { translateY: Math.sin(phase) * 7.5 },
-        { rotate: `${Math.cos(phase) * 3.2}deg` },
-        { scale: hop.value },
-      ],
+      opacity: 0.72 + Math.sin(wavePhase.value * 1.1) * 0.14,
+      transform: [{ scale: pulse }],
     };
   });
 
+  const facingStyle = useAnimatedStyle(() => ({
+    transform: [{ scaleX: flipScaleX.value }],
+  }));
+
   const sparkleStyle = useAnimatedStyle(() => ({
     opacity: sparkle.value,
-    transform: [{ scale: 0.72 + sparkle.value * 0.48 }],
+    transform: [
+      { scale: 0.68 + sparkle.value * 0.56 },
+      { rotate: `${sparkle.value * 18}deg` },
+    ],
+  }));
+
+  const innerSparkleStyle = useAnimatedStyle(() => ({
+    opacity: sparkle.value * 0.85,
+    transform: [
+      { scale: 0.85 + (1 - sparkle.value) * 0.35 },
+      { rotate: `${-sparkle.value * 24}deg` },
+    ],
   }));
 
   return (
@@ -536,34 +778,28 @@ const WhaleSkyCameoActive = memo(function WhaleSkyCameoActive({
           pressed ? styles.whaleStagePressed : null,
         ]}
       >
-        <View pointerEvents="none" style={styles.whaleAuraWrap}>
-          <Svg width={136} height={136} viewBox="0 0 100 100">
+        <Animated.View pointerEvents="none" style={[styles.whaleAuraWrap, auraStyle]}>
+          <Svg width={132} height={106} viewBox="0 0 120 96">
             <Defs>
-              <RadialGradient id="whaleStarSeaAura" cx="50%" cy="50%" r="50%">
-                <Stop offset="0" stopColor="#BAE6FD" stopOpacity={0.34} />
-                <Stop offset="0.38" stopColor="#38BDF8" stopOpacity={0.16} />
-                <Stop offset="0.72" stopColor="#A78BFA" stopOpacity={0.05} />
+              <RadialGradient id="whaleStarSeaAura" cx="50%" cy="54%" r="50%">
+                <Stop offset="0" stopColor="#7DD3FC" stopOpacity={0.28} />
+                <Stop offset="0.45" stopColor="#6366F1" stopOpacity={0.14} />
+                <Stop offset="0.78" stopColor="#312E81" stopOpacity={0.05} />
                 <Stop offset="1" stopColor="#071022" stopOpacity={0} />
               </RadialGradient>
             </Defs>
-            <Circle cx="50" cy="50" r="50" fill="url(#whaleStarSeaAura)" />
+            <Circle cx="60" cy="52" r="46" fill="url(#whaleStarSeaAura)" />
           </Svg>
-        </View>
+        </Animated.View>
 
-        <View pointerEvents="none" style={styles.whaleDustLayer}>
-          {WHALE_DUST_SPECS.map((d) => (
-            <View
-              key={d.id}
-              style={{
-                position: "absolute",
-                left: d.left,
-                top: d.top,
-                width: d.size,
-                height: d.size,
-                borderRadius: d.size / 2,
-                backgroundColor: d.color,
-                opacity: d.opacity,
-              }}
+        <View pointerEvents="none" style={styles.whaleTrailLayer}>
+          {WHALE_TRAIL_SPECS.map((spec) => (
+            <WhaleTrailParticle
+              key={spec.id}
+              spec={spec}
+              wavePhase={wavePhase}
+              facing={facing}
+              speedFactor={speedFactor}
             />
           ))}
         </View>
@@ -574,26 +810,49 @@ const WhaleSkyCameoActive = memo(function WhaleSkyCameoActive({
         >
           <Svg width={116} height={116} viewBox="0 0 100 100">
             <Path
-              d="M20 22 L21.4 25.6 L25 27 L21.4 28.4 L20 32 L18.6 28.4 L15 27 L18.6 25.6 Z"
+              d="M20 20 L21.5 24.5 L26 26 L21.5 27.5 L20 32 L18.5 27.5 L14 26 L18.5 24.5 Z"
               fill="#FDE68A"
             />
             <Path
-              d="M82 26 L83.1 28.9 L86 30 L83.1 31.1 L82 34 L80.9 31.1 L78 30 L80.9 28.9 Z"
+              d="M82 24 L83.2 27.4 L86.6 28.6 L83.2 29.8 L82 33.2 L80.8 29.8 L77.4 28.6 L80.8 27.4 Z"
               fill="#E0F2FE"
             />
             <Path
-              d="M78 76 L79.2 79.2 L82.4 80.4 L79.2 81.6 L78 84.8 L76.8 81.6 L73.6 80.4 L76.8 79.2 Z"
+              d="M78 78 L79.3 81.5 L82.8 82.8 L79.3 84.1 L78 87.6 L76.7 84.1 L73.2 82.8 L76.7 81.5 Z"
               fill="#FDE68A"
             />
           </Svg>
         </Animated.View>
 
-        <Image
-          source={WHALE_SKY_CAMEO}
-          resizeMode="contain"
-          fadeDuration={0}
-          style={styles.whaleImage}
-        />
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.whaleSparkleLayer, innerSparkleStyle]}
+        >
+          <Svg width={116} height={116} viewBox="0 0 100 100">
+            <Path
+              d="M22 72 L23 74.8 L25.8 75.8 L23 76.8 L22 79.6 L21 76.8 L18.2 75.8 L21 74.8 Z"
+              fill="#BAE6FD"
+            />
+            <Path
+              d="M52 10 L53 12.8 L55.8 13.8 L53 14.8 L52 17.6 L51 14.8 L48.2 13.8 L51 12.8 Z"
+              fill="#DDD6FE"
+            />
+          </Svg>
+        </Animated.View>
+
+        <Animated.View
+          style={[
+            { width: WHALE_SPRITE_W, height: WHALE_SPRITE_H },
+            facingStyle,
+          ]}
+        >
+          <PetAnimation
+            kind={petKind}
+            width={WHALE_SPRITE_W}
+            height={WHALE_SPRITE_H}
+            active={motion}
+          />
+        </Animated.View>
       </Pressable>
     </Animated.View>
   );
@@ -604,6 +863,10 @@ export const WhaleSkyCameo = memo(function WhaleSkyCameo({
   w,
   top,
   motion,
+  paused,
+  mood,
+  tapCount,
+  moonAvoidLeft,
   onTap,
   trackX,
   trackY,
@@ -614,6 +877,10 @@ export const WhaleSkyCameo = memo(function WhaleSkyCameo({
       w={w}
       top={top}
       motion={motion}
+      paused={paused}
+      mood={mood}
+      tapCount={tapCount}
+      moonAvoidLeft={moonAvoidLeft}
       onTap={onTap}
       trackX={trackX}
       trackY={trackY}
@@ -641,8 +908,8 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   whaleStage: {
-    width: 92,
-    height: 92,
+    width: WHALE_STAGE_W,
+    height: WHALE_STAGE_H,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -651,15 +918,25 @@ const styles = StyleSheet.create({
   },
   whaleAuraWrap: {
     position: "absolute",
-    width: 136,
-    height: 136,
+    width: 132,
+    height: 106,
+    bottom: -4,
     alignItems: "center",
     justifyContent: "center",
   },
-  whaleDustLayer: {
+  whaleTrailLayer: {
     position: "absolute",
-    width: 92,
-    height: 92,
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  whaleTrailAnchor: {
+    position: "absolute",
+    alignItems: "center",
+    justifyContent: "center",
   },
   whaleSparkleLayer: {
     position: "absolute",
@@ -667,9 +944,5 @@ const styles = StyleSheet.create({
     height: 116,
     alignItems: "center",
     justifyContent: "center",
-  },
-  whaleImage: {
-    width: 88,
-    height: 88,
   },
 });

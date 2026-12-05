@@ -1,6 +1,6 @@
-import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
+import { UNIFIED_SHEET_HEIGHT_RATIO, useSheetPresence } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
   Pressable,
@@ -12,9 +12,11 @@ import {
   useWindowDimensions,
   type ScrollViewInstance,
 } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 
 import { CourseExceptionForm } from "@/components/CourseExceptionForm";
 import { PrismColorSwatch } from "@/components/prism/PrismColorSwatch";
+import { CourseSelectionGrid } from "@/components/schedule/CourseSelectionGrid";
 import {
   prismAlert,
   PrismButton,
@@ -49,6 +51,7 @@ const COURSE_COLOR_LABELS: Record<CourseColor, string> = {
   rose: "玫瑰红",
   cyan: "青色",
 };
+const WEEKDAYS = WEEKDAY_LABELS.map((_, i) => i + 1);
 
 interface DeleteConfirmation {
   schedule: Schedule;
@@ -76,6 +79,7 @@ export interface CourseEditorPanelProps {
   onSave: (
     course: Omit<Course, "id"> & { id?: string },
     targetWeeks?: number[],
+    additionalWeekdays?: number[],
   ) => void;
   /** 传入 targetWeeks 只删指定周次；recordOnly=true 仅删本条记录；否则删除整门课全部记录。 */
   onDelete?: (
@@ -199,6 +203,8 @@ function CourseEditorPanelHost({
   const [creditText, setCreditText] = useState(() =>
     draft.credits != null ? String(draft.credits) : "",
   );
+  const [weekdays, setWeekdays] = useState(() => [draft.weekday]);
+  const setWeeks = useCallback((weeks: number[]) => setDraft((value) => ({ ...value, weeks })), []);
 
   const [scope, setScope] = useState<"record" | "selected">("record");
   const [exceptionOpen, setExceptionOpen] = useState(
@@ -206,6 +212,19 @@ function CourseEditorPanelHost({
   );
   const [deleteConfirmation, setDeleteConfirmation] =
     useState<DeleteConfirmation | null>(null);
+  const [lastDeleteConfirmation, setLastDeleteConfirmation] =
+    useState<DeleteConfirmation | null>(null);
+  if (deleteConfirmation && deleteConfirmation !== lastDeleteConfirmation) {
+    setLastDeleteConfirmation(deleteConfirmation);
+  }
+  const [lastCourse, setLastCourse] = useState(course);
+  if (course && course !== lastCourse) {
+    setLastCourse(course);
+  }
+  const deleteDialogOpen = Boolean(deleteConfirmation && course);
+  const deleteDialogSheet = useSheetPresence(deleteDialogOpen);
+  const dialogConfirmation = deleteConfirmation ?? lastDeleteConfirmation;
+  const dialogCourse = course ?? lastCourse;
   const [timePickerField, setTimePickerField] = useState<
     "startTime" | "endTime" | null
   >(null);
@@ -226,14 +245,6 @@ function CourseEditorPanelHost({
     key: K,
     value: Omit<Course, "id">[K],
   ) => setDraft((d) => ({ ...d, [key]: value }));
-
-  const toggleWeek = (w: number) =>
-    setDraft((d) => ({
-      ...d,
-      weeks: d.weeks.includes(w)
-        ? d.weeks.filter((x) => x !== w)
-        : [...d.weeks, w].sort((a, b) => a - b),
-    }));
 
   const { height: winH } = useWindowDimensions();
   const scrollRef = useRef<ScrollViewInstance>(null);
@@ -271,21 +282,21 @@ function CourseEditorPanelHost({
   const draftConflicts = useMemo(() => {
     if (!exceptionSchedule) return [];
     const activeWeeks = scope === "selected" ? targetWeeks : draft.weeks;
-    if (!activeWeeks.length) return [];
+    if (!activeWeeks.length || !weekdays.length) return [];
     const normalizedStart = draft.startTime
       ? normalizeClockInput(draft.startTime)
       : undefined;
     const normalizedEnd = draft.endTime
       ? normalizeClockInput(draft.endTime)
       : undefined;
-    const probeId = "__draft_probe__";
-    const probe: Course = {
+    const probes: Course[] = weekdays.map((weekday) => ({
       ...draft,
-      id: probeId,
+      id: `__draft_probe_${weekday}`,
+      weekday,
       weeks: activeWeeks,
       startTime: validClock(normalizedStart) ? normalizedStart : undefined,
       endTime: validClock(normalizedEnd) ? normalizedEnd : undefined,
-    };
+    }));
     const others = exceptionSchedule.courses
       .filter((c) => {
         if (!course || c.id !== course.id) return true;
@@ -300,9 +311,9 @@ function CourseEditorPanelHost({
         }
         return c;
       });
-    const map = findConflicts([...others, probe], undefined, periods);
-    return [...new Set(map.get(probeId) ?? [])];
-  }, [course, draft, exceptionSchedule, periods, scope, targetWeeks]);
+    const map = findConflicts([...others, ...probes], undefined, periods);
+    return [...new Set(probes.flatMap(({ id }) => map.get(id) ?? []))];
+  }, [course, draft, exceptionSchedule, periods, scope, targetWeeks, weekdays]);
 
   const openTimePicker = (field: "startTime" | "endTime") => {
     setTimePickerField(field);
@@ -361,8 +372,17 @@ function CourseEditorPanelHost({
   };
 
   const handleSavePress = () => {
+    const weekday = weekdays.includes(draft.weekday) ? draft.weekday : weekdays[0];
+    if (weekday === undefined) {
+      prismAlert("请至少选择一个星期");
+      return;
+    }
     if (scope === "selected" && !targetWeeks.length) {
       prismAlert("请选择修改周次");
+      return;
+    }
+    if (scope === "record" && !draft.weeks.length) {
+      prismAlert("请至少选择一个上课周次");
       return;
     }
     const trimmedCredit = creditText.trim();
@@ -377,6 +397,7 @@ function CourseEditorPanelHost({
     }
     const cleanedDraft: Omit<Course, "id"> = {
       ...draft,
+      weekday,
       name: draft.name.trim(),
       teacher: draft.teacher.trim(),
       classroom: draft.classroom.trim(),
@@ -398,6 +419,7 @@ function CourseEditorPanelHost({
           }
         : cleanedDraft,
       scope === "selected" ? targetWeeks : undefined,
+      weekdays.filter((day) => day !== weekday),
     );
   };
 
@@ -427,6 +449,9 @@ function CourseEditorPanelHost({
           currentWeek={currentWeek}
           onClose={onClose}
           draft={draft}
+          weekdays={weekdays}
+          setWeekdays={setWeekdays}
+          setWeeks={setWeeks}
           setDraft={setDraft}
           set={set}
           creditText={creditText}
@@ -441,7 +466,6 @@ function CourseEditorPanelHost({
           timePickerField={timePickerField}
           setTimePickerField={setTimePickerField}
           openTimePicker={openTimePicker}
-          toggleWeek={toggleWeek}
           applyWeekPreset={applyWeekPreset}
           draftConflicts={draftConflicts}
           focusTopField={focusTopField}
@@ -451,15 +475,16 @@ function CourseEditorPanelHost({
         />
       </PrismSheet>
 
-      {deleteConfirmation && course ? (
+      {deleteDialogSheet.present && dialogConfirmation && dialogCourse ? (
         <PrismDialog
-          visible
+          visible={deleteDialogOpen}
+          onExited={deleteDialogSheet.onExited}
           onClose={() => setDeleteConfirmation(null)}
           title="确认删除课程"
-          message={`${course.name} · ${
-            deleteConfirmation.weeks
+          message={`${dialogCourse.name} · ${
+            dialogConfirmation.weeks
               ? "指定周次"
-              : deleteConfirmation.recordOnly
+              : dialogConfirmation.recordOnly
                 ? "仅删除本条上课记录"
                 : "全部上课记录"
           }`}
@@ -477,7 +502,7 @@ function CourseEditorPanelHost({
           ]}
         >
           <DeleteDialogContent
-            deleteConfirmation={deleteConfirmation}
+            deleteConfirmation={dialogConfirmation}
             switchDeleteScope={switchDeleteScope}
             maxRowsHeight={winH * 0.28}
           />
@@ -554,6 +579,9 @@ interface EditorBodyProps {
   currentWeek: number;
   onClose: () => void;
   draft: Omit<Course, "id">;
+  weekdays: number[];
+  setWeekdays: (days: number[]) => void;
+  setWeeks: (weeks: number[]) => void;
   setDraft: React.Dispatch<React.SetStateAction<Omit<Course, "id">>>;
   set: <K extends keyof Omit<Course, "id">>(
     key: K,
@@ -571,7 +599,6 @@ interface EditorBodyProps {
   timePickerField: "startTime" | "endTime" | null;
   setTimePickerField: (f: "startTime" | "endTime" | null) => void;
   openTimePicker: (f: "startTime" | "endTime") => void;
-  toggleWeek: (w: number) => void;
   applyWeekPreset: (
     pool: number[],
     preset: "all" | "odd" | "even" | "firstHalf" | "secondHalf" | "clear",
@@ -593,6 +620,9 @@ function CourseEditorPanelBody({
   currentWeek,
   onClose,
   draft,
+  weekdays,
+  setWeekdays,
+  setWeeks,
   setDraft,
   set,
   creditText,
@@ -607,7 +637,6 @@ function CourseEditorPanelBody({
   timePickerField,
   setTimePickerField,
   openTimePicker,
-  toggleWeek,
   applyWeekPreset,
   draftConflicts,
   focusTopField,
@@ -617,8 +646,9 @@ function CourseEditorPanelBody({
 }: EditorBodyProps) {
   const { colorScheme } = usePrismTheme();
   const insetSurface = usePrismNestedFill("inset");
+  const scrollGesture = useMemo(() => Gesture.Native(), []);
 
-  return (
+  const scrollBody = (
     <ScrollView
       ref={scrollRef}
       style={styles.scrollBody}
@@ -750,23 +780,13 @@ function CourseEditorPanelBody({
                       />
                     ))}
                   </View>
-                  <View style={styles.presetsWrap}>
-                    {course.weeks.map((w) => (
-                      <PrismChip
-                        key={w}
-                        label={`第${w}周`}
-                        size="sm"
-                        selected={targetWeeks.includes(w)}
-                        onPress={() =>
-                          setTargetWeeks((prev) =>
-                            prev.includes(w)
-                              ? prev.filter((x) => x !== w)
-                              : [...prev, w].sort((a, b) => a - b),
-                          )
-                        }
-                      />
-                    ))}
-                  </View>
+                  <CourseSelectionGrid
+                    options={course.weeks}
+                    selected={targetWeeks}
+                    onChange={setTargetWeeks}
+                    scrollGesture={scrollGesture}
+                    columns={8}
+                  />
                 </>
               ) : null}
             </View>
@@ -777,36 +797,18 @@ function CourseEditorPanelBody({
           >
             星期
           </Text>
-          <View style={styles.weekdayRow}>
-            {WEEKDAY_LABELS.map((label, i) => {
-              const day = i + 1;
-              const sel = draft.weekday === day;
-              return (
-                <Pressable
-                  key={label}
-                  onPress={() => set("weekday", day)}
-                  style={[
-                    styles.weekdayPill,
-                    {
-                      backgroundColor: sel ? colorScheme.primary : insetSurface,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.weekdayPillText,
-                      {
-                        color: sel
-                          ? colorScheme.onPrimary
-                          : colorScheme.onSurfaceVariant,
-                      },
-                    ]}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
+          <View style={styles.weeksSection}>
+            <CourseSelectionGrid
+              options={WEEKDAYS}
+              labels={WEEKDAY_LABELS}
+              selected={weekdays}
+              onChange={setWeekdays}
+              scrollGesture={scrollGesture}
+              columns={7}
+            />
+            <Text style={[styles.scopeHint, { color: colorScheme.onSurfaceVariant }]}>
+              横向划过星期或周次可批量勾选或取消。所选星期共用下方节次和周次。
+            </Text>
           </View>
 
           <View style={styles.periodCols}>
@@ -988,46 +990,17 @@ function CourseEditorPanelBody({
                     label={title}
                     size="sm"
                     selected={false}
-                    onPress={() =>
-                      applyWeekPreset(weekOptions, preset, (next) =>
-                        set("weeks", next),
-                      )
-                    }
+                    onPress={() => applyWeekPreset(weekOptions, preset, setWeeks)}
                   />
                 ))}
               </View>
-              <View style={styles.presetsWrap}>
-                {weekOptions.map((w) => {
-                  const sel = draft.weeks.includes(w);
-                  return (
-                    <Pressable
-                      key={w}
-                      onPress={() => toggleWeek(w)}
-                      style={[
-                        styles.weekChipBtn,
-                        {
-                          backgroundColor: sel
-                            ? colorScheme.primary
-                            : insetSurface,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.weekChipText,
-                          {
-                            color: sel
-                              ? colorScheme.onPrimary
-                              : colorScheme.onSurfaceVariant,
-                          },
-                        ]}
-                      >
-                        {w}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <CourseSelectionGrid
+                options={weekOptions}
+                selected={draft.weeks}
+                onChange={setWeeks}
+                scrollGesture={scrollGesture}
+                columns={8}
+              />
             </View>
           ) : null}
 
@@ -1096,6 +1069,7 @@ function CourseEditorPanelBody({
       )}
     </ScrollView>
   );
+  return <GestureDetector gesture={scrollGesture}>{scrollBody}</GestureDetector>;
 }
 
 const styles = StyleSheet.create({
@@ -1160,21 +1134,6 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     gap: 6,
   },
-  weekdayRow: {
-    marginBottom: 14,
-    flexDirection: "row",
-    gap: 6,
-  },
-  weekdayPill: {
-    flex: 1,
-    alignItems: "center",
-    borderRadius: AppCorner.sm,
-    paddingVertical: 9,
-  },
-  weekdayPillText: {
-    fontSize: 11.5,
-    fontWeight: "600",
-  },
   periodCols: {
     marginBottom: 14,
     flexDirection: "row",
@@ -1196,17 +1155,6 @@ const styles = StyleSheet.create({
   weeksSection: {
     marginBottom: 14,
     gap: 8,
-  },
-  weekChipBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: AppCorner.sm,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  weekChipText: {
-    fontSize: 11.5,
-    fontWeight: "600",
   },
   colorsRow: {
     marginBottom: 16,

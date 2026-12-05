@@ -87,6 +87,10 @@ assert.equal(once.elapsed, 640); assert.equal(once.active, false, 'one-shot call
 const sleep = host(); sleep.render({ loopFrom: 4 });
 for (let i = 0; i < 8; i++) sleep.tick(80);
 assert.equal(sleep.elapsed, 320, 'intro does not replay in the breathing loop');
+const clamped = host(); clamped.render({ loopFrom: 2, loopTo: 5 });
+for (let i = 0; i < 6; i++) clamped.tick(80);
+assert.equal(clamped.elapsed, 160, 'loopTo wraps back to loopFrom before outro frames');
+assert.equal(clamped.pose, 2);
 const reduced = host(true); reduced.render(); assert.equal(reduced.active, false);
 const long = host(); long.render();
 for (let i = 0; i < 36000; i++) long.tick(1000/60);
@@ -94,7 +98,9 @@ assert.ok(Math.abs(long.elapsed - 320) < 0.001, 'ten minutes at 60Hz has no cumu
 assert.equal(long.renders, 1, 'frames never require React renders');
 
 const metrics = JSON.parse(fs.readFileSync(path.join(root, 'assets/animation-sources/atlas-metrics.json')));
+let totalCells = 0;
 for (const meta of metrics) {
+  totalCells += meta.columns * meta.rows;
   const im = PNG.sync.read(fs.readFileSync(path.join(root, meta.path)));
   assert.equal(im.width, meta.width); assert.equal(im.height, meta.height);
   assert.equal(im.width % meta.columns, 0); assert.equal(im.height % meta.rows, 0);
@@ -117,4 +123,4 @@ for (const meta of metrics) {
     assert.equal(unique.size, meta.columns, `${meta.path}: no duplicated bitmaps in a row`);
   }
 }
-console.log('PASS: timing validation, rerender stability, pause/resume, reduced motion, one-shot, sleep intro, ten-minute drift, and 224 unique transparent padded cells across seven atlases');
+console.log(`PASS: timing validation, rerender stability, pause/resume, reduced motion, one-shot, sleep intro/loopTo, ten-minute drift, and ${totalCells} unique transparent padded cells across ${metrics.length} atlases`);

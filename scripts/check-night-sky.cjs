@@ -775,13 +775,27 @@ async function main() {
     "NightSky.tsx must conditionally mount BloodMoonRealm",
   );
   assert.ok(
-    nightSkySrc.includes("{sky.whaleBubble ? (") && nightSkySrc.includes(">{sky.whaleBubble}</Text>"),
-    "NightSky.tsx must render the active whale bubble text",
+    nightSkySrc.includes("<WhaleSkyBubble") &&
+      nightSkySrc.includes("onExitComplete={sky.clearWhaleBubbleAfterExit}"),
+    "NightSky.tsx must render WhaleSkyBubble with exit cleanup",
   );
   assert.ok(
     !nightSkySrc.includes("whalePhrase"),
     "NightSky.tsx should not append whalePhrase in sky bubble",
   );
+
+  const whaleBubblePath = path.resolve(
+    __dirname,
+    "../src/components/nightSky/WhaleSkyBubble.tsx",
+  );
+  assert.ok(fs.existsSync(whaleBubblePath), "Missing WhaleSkyBubble.tsx");
+  const whaleBubbleSrc = fs.readFileSync(whaleBubblePath, "utf8");
+  for (const required of ["bubble.text", "onDismiss", "onExitComplete"]) {
+    assert.ok(
+      whaleBubbleSrc.includes(required),
+      `WhaleSkyBubble.tsx missing required contract: ${required}`,
+    );
+  }
 
   const bloodRealmPath = path.resolve(
     __dirname,
@@ -824,14 +838,17 @@ async function main() {
     "utf8",
   );
   assert.ok(
-    effectsSrc.includes("night-whale-cameo.webp"),
-    "NightSkyEffects.tsx must use night-whale-cameo.webp",
+    effectsSrc.includes("PetAnimation") &&
+      effectsSrc.includes("WHALE_ENTRY_DELAY_MS") &&
+      effectsSrc.includes("paused"),
+    "NightSkyEffects.tsx must use PetAnimation with delayed fade-in and hover pause",
   );
   assert.ok(
     !effectsSrc.includes("avatar-sheet.png") &&
       !effectsSrc.includes("whaleHalo") &&
-      !effectsSrc.includes("whaleInnerGlow"),
-    "NightSkyEffects.tsx must not reuse avatar-sheet.png or circular halo styles",
+      !effectsSrc.includes("whaleInnerGlow") &&
+      !effectsSrc.includes("WHALE_DUST_SPECS"),
+    "NightSkyEffects.tsx must not reuse avatar-sheet.png, circular halo styles, or static WHALE_DUST_SPECS",
   );
 
   for (const imgName of [

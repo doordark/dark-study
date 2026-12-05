@@ -1,8 +1,7 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
 import { useEffect, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScrollView, TextInput, View } from 'react-native';
 import { playSfx } from '@/services/soundEffects';
+import { selectHaptic } from '@/utils/haptics';
 import { RESIDENTS, RESIDENT_IDS, type ResidentId } from '@/utils/farmLife';
 import {
   COMPANION_STUDY_ACTIVITY,
@@ -14,7 +13,7 @@ import {
 } from '@/utils/farmFocus';
 import { FarmPropSprite, FarmToolSprite, FarmUiIcon } from './CropSprite';
 import { FarmPersonSprite } from './FarmPersonSprite';
-import { FARM_BODY_FONT, FarmButton, FarmIllustration, FarmParchmentCard, FarmSlotFrame, FarmText } from './FarmSkin';
+import { FARM_BODY_FONT, FarmButton, FarmCloseButton, FarmIconBadge, FarmIllustration, FarmModalFrame, FarmParchmentCard, FarmPressable, FarmText } from './FarmSkin';
 
 function formatTimer(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds));
@@ -34,7 +33,6 @@ export function FarmFocusModal({
   stats: FarmFocusStats;
   onComplete: (minutes: number, companions: ResidentId[], topic: string) => FocusNote;
 }) {
-  const insets = useSafeAreaInsets();
   const [preset, setPreset] = useState<FocusDurationMin>(25);
   const [companions, setCompanions] = useState<ResidentId[]>(['door', 'gu']);
   const [topic, setTopic] = useState('');
@@ -102,33 +100,30 @@ export function FarmFocusModal({
   const progressRatio = totalSec > 0 ? Math.min(1, elapsedSec / totalSec) : 0;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={handleClose} statusBarTranslucent>
-      <View style={{ flex: 1, backgroundColor: 'rgba(26, 20, 14, 0.72)', justifyContent: 'center', padding: 16, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }}>
-        <View style={{ maxHeight: '90%', borderRadius: 22, backgroundColor: '#FFF9EF', borderWidth: 1.5, borderColor: '#D6BE95', overflow: 'hidden' }}>
-          <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} showsVerticalScrollIndicator={false}>
-            <FarmIllustration theme="journal" />
+    <FarmModalFrame
+      visible={visible}
+      onClose={handleClose}
+      dismissible={phase !== 'running'}
+      backdropColor="rgba(26, 20, 14, 0.72)"
+      dismissLabel="关闭自习伴读钟"
+    >
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }} showsVerticalScrollIndicator={false}>
+        <FarmIllustration theme="journal" />
 
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-              <FarmSlotFrame size={40} rarity={2}>
-                <FarmPropSprite name="focus" size={28} />
-              </FarmSlotFrame>
-              <View style={{ flex: 1 }}>
-                <FarmText variant="title" style={{ color: '#533B24', fontSize: 17, fontWeight: '800' }}>
-                  农场自习伴读钟
-                </FarmText>
-                <FarmText style={{ color: '#867157', fontSize: 11, marginTop: 2 }}>
-                  累计伴读 {stats.totalSessions} 次 · {stats.totalMinutes} 分钟 · 连续 {stats.streakDays} 天
-                </FarmText>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="关闭自习伴读钟"
-                onPress={handleClose}
-                style={{ width: 30, height: 30, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#F3E6D0', borderWidth: 1, borderColor: '#DFCCA9' }}
-              >
-                <Ionicons name="close" size={16} color="#8B7254" />
-              </Pressable>
-            </View>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
+          <FarmIconBadge size={40} tone="blue">
+            <FarmPropSprite name="focus" size={28} />
+          </FarmIconBadge>
+          <View style={{ flex: 1 }}>
+            <FarmText variant="title" style={{ color: '#533B24', fontSize: 17, fontWeight: '800' }}>
+              农场自习伴读钟
+            </FarmText>
+            <FarmText style={{ color: '#867157', fontSize: 11, marginTop: 2 }}>
+              累计伴读 {stats.totalSessions} 次 · {stats.totalMinutes} 分钟 · 连续 {stats.streakDays} 天
+            </FarmText>
+          </View>
+          <FarmCloseButton onPress={handleClose} label="关闭自习伴读钟" />
+        </View>
 
             {phase === 'setup' ? (
               <>
@@ -138,9 +133,14 @@ export function FarmFocusModal({
                     {FOCUS_PRESETS.map(item => {
                       const active = preset === item.minutes;
                       return (
-                        <Pressable
+                        <FarmPressable
                           key={item.minutes}
-                          onPress={() => setPreset(item.minutes)}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => {
+                            selectHaptic();
+                            setPreset(item.minutes);
+                          }}
                           style={{
                             flex: 1,
                             paddingVertical: 9,
@@ -151,6 +151,7 @@ export function FarmFocusModal({
                             borderWidth: 1.2,
                             borderColor: active ? '#8FA86D' : '#E0CEB3',
                           }}
+                          pressedStyle={{ opacity: 0.78 }}
                         >
                           <FarmText style={{ color: active ? '#384D26' : '#5E4730', fontSize: 14, fontWeight: '800' }}>
                             {item.minutes} 分
@@ -158,7 +159,7 @@ export function FarmFocusModal({
                           <FarmText style={{ color: '#7F6A50', fontSize: 9.5, marginTop: 2 }}>
                             +{item.coins}币 · 促长{item.growthBoostMin}分
                           </FarmText>
-                        </Pressable>
+                        </FarmPressable>
                       );
                     })}
                   </View>
@@ -190,9 +191,14 @@ export function FarmFocusModal({
                     {RESIDENT_IDS.map(id => {
                       const active = companions.includes(id);
                       return (
-                        <Pressable
+                        <FarmPressable
                           key={id}
-                          onPress={() => toggleCompanion(id)}
+                          accessibilityRole="radio"
+                          accessibilityState={{ selected: active }}
+                          onPress={() => {
+                            selectHaptic();
+                            toggleCompanion(id);
+                          }}
                           style={{
                             width: '31%',
                             alignItems: 'center',
@@ -203,14 +209,15 @@ export function FarmFocusModal({
                             borderColor: active ? '#93AB71' : '#E3D3BC',
                             gap: 4,
                           }}
+                          pressedStyle={{ opacity: 0.78 }}
                         >
-                          <FarmSlotFrame size={42} rarity={active ? 4 : 1} selected={active}>
+                          <FarmIconBadge size={42} tone={active ? 'sage' : 'warm'} selected={active}>
                             <FarmPersonSprite who={id} size={27} active={false} centered />
-                          </FarmSlotFrame>
+                          </FarmIconBadge>
                           <FarmText style={{ color: '#523C27', fontSize: 11, fontWeight: active ? '800' : '600' }}>
                             {RESIDENTS[id].name}
                           </FarmText>
-                        </Pressable>
+                        </FarmPressable>
                       );
                     })}
                   </View>
@@ -257,9 +264,9 @@ export function FarmFocusModal({
                 <View style={{ width: '100%', gap: 8, marginTop: 4 }}>
                   {companions.map(id => (
                     <View key={id} style={{ flexDirection: 'row', alignItems: 'center', gap: 9, padding: 8, borderRadius: 12, backgroundColor: '#FFF9EE', borderWidth: 1, borderColor: '#E5D5BC' }}>
-                      <FarmSlotFrame size={42} rarity={4}>
+                      <FarmIconBadge size={42} tone="amber">
                         <FarmPersonSprite who={id} size={28} active centered />
-                      </FarmSlotFrame>
+                      </FarmIconBadge>
                       <View style={{ flex: 1 }}>
                         <FarmText style={{ color: '#4E3823', fontSize: 12.5, fontWeight: '800' }}>
                           {RESIDENTS[id].name} 正在陪读
@@ -290,9 +297,9 @@ export function FarmFocusModal({
 
             {phase === 'done' && settledNote ? (
               <FarmParchmentCard tone="sage" style={{ alignItems: 'center', gap: 10, paddingVertical: 16 }}>
-                <FarmSlotFrame size={56} rarity={5} selected>
+                <FarmIconBadge size={56} tone="sage" selected>
                   <FarmPersonSprite who={settledNote.companions[0]} size={36} active centered />
-                </FarmSlotFrame>
+                </FarmIconBadge>
                 <FarmText variant="title" style={{ color: '#3E532B', fontSize: 17, fontWeight: '800' }}>
                   本轮伴读完成！
                 </FarmText>
@@ -309,8 +316,6 @@ export function FarmFocusModal({
               </FarmParchmentCard>
             ) : null}
           </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    </FarmModalFrame>
   );
 }

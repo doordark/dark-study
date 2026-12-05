@@ -21,17 +21,18 @@ export function PrismPill({
   children, style, contentStyle, accessibilityLabel, onPress,
   radius = AppCorner.full, shadow = "none",
 }: PrismPillProps) {
-  const { colorScheme } = usePrismTheme();
+  const { colorScheme, minimalMode } = usePrismTheme();
   const isPage = useSurfaceLevel() === "page";
   const inSheet = useIsInSheet();
   const mode = usePrismGlassMode();
   const fill = usePrismNestedFill("block");
-  const useGlass = isPage && !inSheet && mode !== "none";
+  const minimal = Boolean(minimalMode) && isPage && !inSheet;
+  const useGlass = !minimal && isPage && !inSheet && mode !== "none";
 
   return (
     <View
       style={[
-        !useGlass && {
+        !useGlass && !minimal && {
           backgroundColor: fill,
           borderRadius: radius,
           borderCurve: "continuous",

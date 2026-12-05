@@ -386,7 +386,9 @@ def main():
         "hero-walk.png", "vendors.png",
         "farm-visitors-idle.png", "farm-visitors-walk.png", "farm-visitors-talk.png",
         "farm-house-interior-v2.png", "farm-house-interior-night-v2.png",
-        "pet-idle-v2.png", "pet-dance-v2.png", "pet-spin-v2.png", "pet-actions-v2.png", "pet-hurt-v1.png",
+        "pet-idle-v3.png", "pet-walk-v3.png", "pet-greet-v3.png", "pet-care-v3.png", "pet-rest-v3.png",
+        "pet-danceidol-v3.png", "pet-dancewiggle-v3.png", "pet-dancewaltz-v3.png",
+        "pet-spin-v3.png", "pet-emote-v3.png", "pet-chill-v3.png",
         "avatar-sheet.png",
         "icon.png", "android-icon-background.png", "android-icon-foreground.png", "android-icon-monochrome.png", "favicon.png",
     }

@@ -142,6 +142,32 @@ export interface PlacedSpeechBubble {
   tailOffset: number;
 }
 
+/** Carry the chosen slot with the rendered speaker between engine snapshots. */
+export function followFarmSpeechBubble(
+  placed: PlacedSpeechBubble,
+  bounds: { width: number; top: number; bottom: number },
+  height: number,
+  speaker: { x: number; headY: number; footY: number },
+  delta: FarmPoint,
+  maxGap: number,
+) {
+  'worklet';
+  const left = Math.max(6, Math.min(bounds.width - placed.width - 6, placed.left + delta.x));
+  const rawTop = placed.top + delta.y + (placed.tail === 'bottom' ? placed.height - height : 0);
+  const maxTop = bounds.bottom - height;
+  const top = Math.max(bounds.top, Math.min(maxTop, rawTop));
+  const horizontal = placed.tail === 'top' || placed.tail === 'bottom';
+  const tailOffset = horizontal
+    ? Math.max(16, Math.min(placed.width - 16, speaker.x - left))
+    : Math.max(9, Math.min(height - 9, speaker.headY - top));
+  const gap = placed.tail === 'top' ? top - speaker.footY
+    : placed.tail === 'bottom' ? speaker.headY - top - height
+    : placed.tail === 'left' ? left - speaker.x : speaker.x - left - placed.width;
+  const offsetFromSpeaker = horizontal ? Math.abs(left + tailOffset - speaker.x) : Math.abs(top + tailOffset - speaker.headY);
+  const attached = maxTop >= bounds.top && gap >= 0 && gap <= maxGap && offsetFromSpeaker <= 34;
+  return { left, top, tailOffset, attached };
+}
+
 function rectsOverlapArea(a: SpeechRect, b: SpeechRect, pad = 0): number {
   const ox = Math.max(0, Math.min(a.left + a.width + pad, b.left + b.width + pad) - Math.max(a.left - pad, b.left - pad));
   const oy = Math.max(0, Math.min(a.top + a.height + pad, b.top + b.height + pad) - Math.max(a.top - pad, b.top - pad));
@@ -156,7 +182,7 @@ function estimateBubbleHeight(text: string, cardWidth: number): number {
     units += /[\u0000-\u00ff]/.test(ch) ? 0.56 : 1;
   }
   const charsPerLine = Math.max(8, Math.floor(innerWidth / 12.8));
-  const lines = Math.max(1, Math.min(7, Math.ceil(units / charsPerLine)));
+  const lines = Math.max(1, Math.min(5, Math.ceil(units / charsPerLine)));
   return 38 + lines * 18.5;
 }
 
@@ -176,7 +202,7 @@ export function layoutFarmSpeechBubbles(
   const margin = 6;
   const topSafe = Math.max(margin, bounds.topSafe ?? 8);
   const bottomSafe = Math.max(margin, bounds.bottomSafe ?? 8);
-  const maxWidth = Math.min(cardWidth, Math.max(120, bounds.width - margin * 2));
+  const maxWidth = Math.min(cardWidth, bounds.width - margin * 2);
   const sorted = [...items].sort((a, b) => b.priority - a.priority);
   const placed: PlacedSpeechBubble[] = [];
   const usedRects: SpeechRect[] = [];
@@ -199,15 +225,10 @@ export function layoutFarmSpeechBubbles(
       // 3. 左侧 / 右侧（头顶挤满或贴顶时非常自然）
       { left: item.anchorX - spriteHalfW - maxWidth - 10, top: clampY(item.anchorY - height * 0.55), tail: 'right', baseCost: 24 },
       { left: item.anchorX + spriteHalfW + 10, top: clampY(item.anchorY - height * 0.55), tail: 'left', baseCost: 24 },
-      { left: item.anchorX + spriteHalfW + 10, top: minTop, tail: 'left', baseCost: 28 },
-      { left: item.anchorX - spriteHalfW - maxWidth - 10, top: minTop, tail: 'right', baseCost: 28 },
       // 4. 正下方 / 左下 / 右下（靠地图顶部小屋/上田时自动翻转到底部，绝不截断）
       { left: clampX(item.anchorX - maxWidth / 2), top: item.footY + 8, tail: 'top', baseCost: 32 },
       { left: clampX(item.anchorX - maxWidth * 0.82), top: item.footY + 8, tail: 'top', baseCost: 40 },
       { left: clampX(item.anchorX - maxWidth * 0.18), top: item.footY + 8, tail: 'top', baseCost: 40 },
-      // 5. 更高上方（双层错落，用于多人紧挨同时有气泡）
-      { left: clampX(item.anchorX - maxWidth / 2), top: item.anchorY - height * 2 - 22, tail: 'bottom', baseCost: 58 },
-      { left: clampX(item.anchorX - maxWidth / 2), top: item.footY + height + 18, tail: 'top', baseCost: 68 },
     ];
 
     let best: { rect: SpeechRect; tail: PlacedSpeechBubble['tail']; cost: number } | null = null;
@@ -239,23 +260,6 @@ export function layoutFarmSpeechBubbles(
 
       if (!best || cost < best.cost) {
         best = { rect, tail: cand.tail, cost };
-      }
-    }
-
-    // Last-resort clamped fallback if the scene is extraordinarily dense (still guarantees no bubble overlap)
-    if (!best) {
-      const fallback = placeFarmSpeech({ x: item.anchorX, y: item.anchorY }, bounds.width, bounds.height, maxWidth, height, usedRects);
-      if (fallback) {
-        const clampedTop = clampY(fallback.top);
-        const rect: SpeechRect = { left: fallback.left, top: clampedTop, width: maxWidth, height };
-        const clearOfSelf = !speakerBox || rectsOverlapArea(rect, speakerBox, 0) < speakerBox.width * speakerBox.height * 0.25;
-        if (clearOfSelf && usedRects.every(other => rectsOverlapArea(rect, other, 2) === 0)) {
-          const tail: PlacedSpeechBubble['tail'] =
-            rect.left >= item.anchorX + 4 ? 'left'
-              : rect.left + rect.width <= item.anchorX - 4 ? 'right'
-                : clampedTop >= item.anchorY ? 'top' : 'bottom';
-          best = { rect, tail, cost: 200 };
-        }
       }
     }
 

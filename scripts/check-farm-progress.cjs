@@ -15,7 +15,7 @@ assert.equal(p.claimGoal(journal, "harvest", today).reward, 0, "unfinished goals
 journal = p.recordActivity(journal, "harvest", 8, today);
 assert.equal(journal.counts.harvest, 3, "progress is capped at target");
 const claim = p.claimGoal(journal, "harvest", today);
-assert.equal(claim.reward, 30);
+assert.equal(claim.reward, 20);
 assert.equal(p.claimGoal(claim.journal, "harvest", today).reward, 0, "repeated claim cannot pay twice");
 assert.equal(p.claimGoal(journal, "harvest", tomorrow).reward, 0, "yesterday's progress cannot claim today's reward");
 assert.deepEqual(p.restoreJournal(claim.journal, tomorrow), p.emptyJournal(tomorrow));

@@ -2,73 +2,127 @@
   {
     "path": "assets/images/farm-people-walk-v2.png",
     "width": 1024,
-    "height": 1120,
+    "height": 160,
     "columns": 8,
-    "rows": 7,
-    "bytes": 1217955,
-    "rgbaMiB": 4.375
+    "rows": 1,
+    "bytes": 22079,
+    "rgbaMiB": 0.625
   },
   {
     "path": "assets/images/farm-people-idle-v2.png",
     "width": 768,
-    "height": 1120,
+    "height": 320,
     "columns": 6,
-    "rows": 7,
-    "bytes": 920496,
-    "rgbaMiB": 3.281
+    "rows": 2,
+    "bytes": 50328,
+    "rgbaMiB": 0.9375
   },
   {
     "path": "assets/images/farm-people-talk-v2.png",
     "width": 768,
-    "height": 1120,
+    "height": 320,
     "columns": 6,
-    "rows": 7,
-    "bytes": 1020376,
-    "rgbaMiB": 3.281
+    "rows": 2,
+    "bytes": 53080,
+    "rgbaMiB": 0.9375
   },
   {
-    "path": "assets/whale/pet-idle-v2.png",
-    "width": 768,
+    "path": "assets/whale/pet-idle-v3.png",
+    "width": 1152,
     "height": 768,
-    "columns": 4,
-    "rows": 3,
-    "bytes": 846740,
-    "rgbaMiB": 2.25
-  },
-  {
-    "path": "assets/whale/pet-dance-v2.png",
-    "width": 768,
-    "height": 1024,
-    "columns": 4,
-    "rows": 4,
-    "bytes": 1091060,
-    "rgbaMiB": 3.0
-  },
-  {
-    "path": "assets/whale/pet-spin-v2.png",
-    "width": 768,
-    "height": 1024,
-    "columns": 4,
-    "rows": 4,
-    "bytes": 1023500,
-    "rgbaMiB": 3.0
-  },
-  {
-    "path": "assets/whale/pet-actions-v2.png",
-    "width": 1536,
-    "height": 1280,
-    "columns": 8,
-    "rows": 5,
-    "bytes": 2660004,
-    "rgbaMiB": 7.5
-  },
-  {
-    "path": "assets/whale/pet-lively-v1.png",
-    "width": 1536,
-    "height": 1024,
     "columns": 8,
     "rows": 4,
-    "bytes": 1870041,
-    "rgbaMiB": 6.0
+    "bytes": 164655,
+    "rgbaMiB": 3.375
+  },
+  {
+    "path": "assets/whale/pet-walk-v3.png",
+    "width": 1152,
+    "height": 1152,
+    "columns": 8,
+    "rows": 6,
+    "bytes": 199956,
+    "rgbaMiB": 5.0625
+  },
+  {
+    "path": "assets/whale/pet-greet-v3.png",
+    "width": 1152,
+    "height": 1152,
+    "columns": 8,
+    "rows": 6,
+    "bytes": 209755,
+    "rgbaMiB": 5.0625
+  },
+  {
+    "path": "assets/whale/pet-care-v3.png",
+    "width": 1152,
+    "height": 1536,
+    "columns": 8,
+    "rows": 8,
+    "bytes": 295208,
+    "rgbaMiB": 6.75
+  },
+  {
+    "path": "assets/whale/pet-rest-v3.png",
+    "width": 1152,
+    "height": 1728,
+    "columns": 8,
+    "rows": 9,
+    "bytes": 299530,
+    "rgbaMiB": 7.5938
+  },
+  {
+    "path": "assets/whale/pet-danceidol-v3.png",
+    "width": 1296,
+    "height": 768,
+    "columns": 9,
+    "rows": 4,
+    "bytes": 167400,
+    "rgbaMiB": 3.7969
+  },
+  {
+    "path": "assets/whale/pet-dancewiggle-v3.png",
+    "width": 1296,
+    "height": 768,
+    "columns": 9,
+    "rows": 4,
+    "bytes": 162683,
+    "rgbaMiB": 3.7969
+  },
+  {
+    "path": "assets/whale/pet-dancewaltz-v3.png",
+    "width": 1296,
+    "height": 768,
+    "columns": 9,
+    "rows": 4,
+    "bytes": 169708,
+    "rgbaMiB": 3.7969
+  },
+  {
+    "path": "assets/whale/pet-spin-v3.png",
+    "width": 1152,
+    "height": 1152,
+    "columns": 8,
+    "rows": 6,
+    "bytes": 206572,
+    "rgbaMiB": 5.0625
+  },
+  {
+    "path": "assets/whale/pet-emote-v3.png",
+    "width": 1152,
+    "height": 1728,
+    "columns": 8,
+    "rows": 9,
+    "bytes": 335822,
+    "rgbaMiB": 7.5938
+  },
+  {
+    "path": "assets/whale/pet-chill-v3.png",
+    "width": 1584,
+    "height": 1536,
+    "columns": 11,
+    "rows": 8,
+    "bytes": 344259,
+    "rgbaMiB": 9.2812
   }
 ]

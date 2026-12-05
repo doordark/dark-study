@@ -71,7 +71,7 @@ export function PrismCard({
 }: PrismCardProps) {
   const { brightness, colorScheme } = usePrismTheme();
   const filledSelection = isSelected && fillsSelection;
-  const { useGlass, level: raisedLevel, fallbackStyle } = usePrismCardSurface(
+  const { useGlass, minimal, level: raisedLevel, fallbackStyle } = usePrismCardSurface(
     glass && !isError && !filledSelection && fill == null,
   );
   const backgroundColor = useGlass
@@ -86,7 +86,7 @@ export function PrismCard({
     ? rgba(colorScheme.onPrimary, 0.14)
     : rgba(colorScheme.onSurface, 0.1);
 
-  const shadowStyle = shadow && !useGlass && !filledSelection ? PrismShadows.card(brightness) : undefined;
+  const shadowStyle = shadow && !useGlass && !minimal && !filledSelection ? PrismShadows.card(brightness) : undefined;
   const interactive = Boolean(onPress || onLongPress) && !disabled;
   const surfaceStyle: ViewStyle = {
     ...(useGlass ? undefined : fallbackStyle),

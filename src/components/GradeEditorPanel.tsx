@@ -1,3 +1,4 @@
+import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React, { useRef, useState } from "react";
 import {
@@ -31,6 +32,7 @@ import { AppCorner } from "@/theme/prismTokens";
 import type {
   CustomGpaScaleConfig,
   GpaScaleId,
+  GradeGpaMode,
   GradeRecord,
   GradeRetakePolicy,
   GradeRule,
@@ -48,6 +50,7 @@ import {
   GRADE_SEMESTERS,
   normalizeCustomGpaScale,
   numericScoreToGpa,
+  resolveGradeGpa,
   resolveRetakePolicy,
   resolveRuleGpaScale,
 } from "@/utils/grades";
@@ -123,6 +126,7 @@ export interface GradeEditorPanelProps {
   /** 当前规则（用于按规则绑定的绩点制式自动换算） */
   activeRule?: GradeRule;
   onClose: () => void;
+  onExited?: () => void;
   onSave: (data: Omit<GradeRecord, "id"> & { id?: string }) => void;
   onDelete?: (id: string) => void;
 }
@@ -134,6 +138,7 @@ export function GradeEditorPanel({
   defaultSemester,
   activeRule,
   onClose,
+  onExited,
   onSave,
   onDelete,
 }: GradeEditorPanelProps) {
@@ -153,14 +158,10 @@ export function GradeEditorPanel({
   const scaleMeta = resolvedScale;
   const scrollRef = useRef<ScrollViewInstance>(null);
 
-  const initialDerived = grade
-    ? deriveGpa(grade.scoreType, grade.score, gpaScale, customScale)
+  const initialGpaMode: GradeGpaMode = grade?.gpaMode ?? "auto";
+  const initialResolvedGpa = grade
+    ? resolveGradeGpa(grade, gpaScale, customScale)
     : null;
-  const initialMatchesDerived =
-    !grade ||
-    (grade.gpa != null &&
-      initialDerived != null &&
-      Math.abs(grade.gpa - initialDerived) < 1e-6);
 
   const [name, setName] = useState(grade?.name ?? "");
   const [credit, setCredit] = useState(
@@ -170,13 +171,11 @@ export function GradeEditorPanel({
     grade?.scoreType ?? "numeric",
   );
   const [score, setScore] = useState(grade?.score ?? "");
-  const [gpa, setGpa] = useState(grade?.gpa != null ? String(grade.gpa) : "");
-  /** true 时改分数会按当前绩点制自动同步绩点；手动编辑绩点框后改为 false */
-  const [gpaAuto, setGpaAuto] = useState(initialMatchesDerived);
-  /** 用户是否主动清空过绩点框（支持显式设为「不计绩点」） */
-  const [gpaExplicitEmpty, setGpaExplicitEmpty] = useState(
-    Boolean(grade && grade.gpa == null),
+  const [gpa, setGpa] = useState(
+    initialResolvedGpa != null ? String(initialResolvedGpa) : "",
   );
+  /** auto 按当前制式由分数自动同步；manual 手动编辑锁定；none 清空显式不计绩点 */
+  const [gpaMode, setGpaMode] = useState<GradeGpaMode>(initialGpaMode);
   const [type, setType] = useState(
     grade?.type ?? types[0]?.id ?? "required",
   );
@@ -191,25 +190,22 @@ export function GradeEditorPanel({
   const fillGpa = (nextScoreType: GradeScoreType, nextScore: string) => {
     const derived = deriveGpa(nextScoreType, nextScore, gpaScale, customScale);
     setGpa(derived == null ? "" : String(derived));
-    setGpaAuto(true);
-    setGpaExplicitEmpty(false);
+    setGpaMode("auto");
   };
 
   const changeScore = (v: string) => {
     setScore(v);
-    if (gpaAuto) {
+    if (gpaMode === "auto") {
       const derived = deriveGpa(scoreType, v, gpaScale, customScale);
       setGpa(derived == null ? "" : String(derived));
-      setGpaExplicitEmpty(false);
     }
   };
 
   const changeScoreType = (next: GradeScoreType) => {
     setScoreType(next);
-    if (gpaAuto) {
+    if (gpaMode === "auto") {
       const derived = deriveGpa(next, score, gpaScale, customScale);
       setGpa(derived == null ? "" : String(derived));
-      setGpaExplicitEmpty(false);
     }
   };
 
@@ -278,15 +274,33 @@ export function GradeEditorPanel({
     }
 
     const maxAllowedGpa = Math.max(5, scaleMeta.maxGpa);
+    let finalGpaMode: GradeGpaMode = gpaMode;
     let gpaNum: number | null = null;
-    if (gpa.trim()) {
-      gpaNum = Number(gpa);
-      if (!Number.isFinite(gpaNum) || gpaNum < 0 || gpaNum > maxAllowedGpa) {
-        prismAlert("绩点格式不正确", `绩点需要在 0 ~ ${maxAllowedGpa} 之间`);
-        return;
+    const trimmedGpa = gpa.trim();
+    if (finalGpaMode === "none") {
+      gpaNum = null;
+    } else if (finalGpaMode === "manual") {
+      if (!trimmedGpa) {
+        finalGpaMode = "none";
+        gpaNum = null;
+      } else {
+        gpaNum = Number(trimmedGpa);
+        if (!Number.isFinite(gpaNum) || gpaNum < 0 || gpaNum > maxAllowedGpa) {
+          prismAlert("绩点格式不正确", `绩点需要在 0 ~ ${maxAllowedGpa} 之间`);
+          return;
+        }
       }
-    } else if (!gpaExplicitEmpty) {
-      gpaNum = deriveGpa(scoreType, trimmedScore, gpaScale, customScale);
+    } else {
+      const derived = deriveGpa(scoreType, trimmedScore, gpaScale, customScale);
+      if (derived != null) {
+        gpaNum = derived;
+      } else if (trimmedGpa) {
+        gpaNum = Number(trimmedGpa);
+        if (!Number.isFinite(gpaNum) || gpaNum < 0 || gpaNum > maxAllowedGpa) {
+          prismAlert("绩点格式不正确", `绩点需要在 0 ~ ${maxAllowedGpa} 之间`);
+          return;
+        }
+      }
     }
 
     if (!trimmedScore && gpaNum == null) {
@@ -301,6 +315,7 @@ export function GradeEditorPanel({
       scoreType,
       score: trimmedScore,
       gpa: gpaNum,
+      gpaMode: finalGpaMode,
       yearId,
       semester,
       type,
@@ -316,8 +331,9 @@ export function GradeEditorPanel({
     <PrismSheet
       visible={visible}
       onClose={onClose}
+      onExited={onExited}
       title={grade ? "编辑成绩" : "添加成绩"}
-      maxHeightRatio={0.88}
+      maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
     >
       <ScrollView
         ref={scrollRef}
@@ -398,8 +414,7 @@ export function GradeEditorPanel({
             value={gpa}
             onChangeText={(v) => {
               setGpa(v);
-              setGpaAuto(false);
-              setGpaExplicitEmpty(v.trim() === "");
+              setGpaMode(v.trim() === "" ? "none" : "manual");
             }}
             placeholder="可手动修改，清空即不计绩点"
             placeholderTextColor={colorScheme.onSurfaceVariant}
@@ -419,7 +434,11 @@ export function GradeEditorPanel({
               { fontSize: hintSize, color: colorScheme.onSurfaceVariant },
             ]}
           >
-            当前制式：{scaleMeta.label}（{scaleMeta.summary}）
+            {gpaMode === "none"
+              ? "已设为不计绩点（点击「按分数换算」恢复自动）"
+              : gpaMode === "manual"
+                ? `手动绩点 · 当前制式：${scaleMeta.label}（点击「按分数换算」恢复自动）`
+                : `当前制式：${scaleMeta.label}（${scaleMeta.summary}）`}
           </Text>
         </View>
 
@@ -595,6 +614,7 @@ export interface GradeYearEditorProps {
   canDelete: boolean;
   gradeCount: number;
   onClose: () => void;
+  onExited?: () => void;
   onSave: (name: string) => void;
   onDelete?: () => void;
 }
@@ -605,6 +625,7 @@ export function GradeYearEditor({
   canDelete,
   gradeCount,
   onClose,
+  onExited,
   onSave,
   onDelete,
 }: GradeYearEditorProps) {
@@ -646,6 +667,7 @@ export function GradeYearEditor({
     <PrismSheet
       visible={visible}
       onClose={onClose}
+      onExited={onExited}
       title={year ? "编辑学年" : "新建学年"}
     >
       <ScrollView
@@ -702,6 +724,7 @@ export interface GradeRuleEditorProps {
   canDelete: boolean;
   fallbackScale?: GpaScaleId;
   onClose: () => void;
+  onExited?: () => void;
   onSave: (data: {
     name: string;
     excludedTypes: string[];
@@ -725,6 +748,7 @@ export function GradeRuleEditor({
   canDelete,
   fallbackScale,
   onClose,
+  onExited,
   onSave,
   onDelete,
 }: GradeRuleEditorProps) {
@@ -910,8 +934,9 @@ export function GradeRuleEditor({
     <PrismSheet
       visible={visible}
       onClose={onClose}
+      onExited={onExited}
       title={rule ? "编辑计算规则" : "新建计算规则"}
-      maxHeightRatio={0.88}
+      maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
     >
       <ScrollView
         contentContainerStyle={styles.scrollContent}

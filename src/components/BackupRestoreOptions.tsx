@@ -11,7 +11,7 @@ export function BackupRestoreOptions({ mode, onChange, disabled }: BackupRestore
     <PrismListGroup>
       <PrismRow
         title="合并导入"
-        subtitle="追加不同 ID 的课表、成绩和记忆，同 ID 保留当前内容。已有农场进度与偏好继续使用当前数据。"
+        subtitle="加入新记录，同一条记录有差异时优先使用本机数据。本机已有的农场进度和偏好优先。"
         selected={mode === "merge"}
         accessibilityRole="radio"
         disabled={disabled}
@@ -19,7 +19,7 @@ export function BackupRestoreOptions({ mode, onChange, disabled }: BackupRestore
       />
       <PrismRow
         title="覆盖恢复"
-        subtitle="覆盖备份中包含的数据。当前 API 密钥、WebDAV 密码、自定义背景与联网用量保持不变。"
+        subtitle="用备份里的版本替换对应数据，适合换机或回到备份时的状态。"
         selected={mode === "replace"}
         accessibilityRole="radio"
         disabled={disabled}

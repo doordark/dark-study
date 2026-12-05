@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from "react-native";
 import Animated, {
   cancelAnimation,
@@ -20,8 +20,11 @@ import { PrismLiquidGlass, usePrismGlassMode, usePrismNestedFill } from "@/compo
 import { rgba } from "@/theme/hct";
 import { SheetScope, usePrismTheme } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
+import { tapHaptic } from "@/utils/haptics";
 
 const DIALOG_EASING = Easing.bezier(0.22, 1, 0.36, 1);
+const EXIT_DURATION_MS = 180;
+const EXIT_CALLBACK_GRACE_MS = 120;
 
 export function EasterEggGlassModal({
   children,
@@ -47,6 +50,19 @@ export function EasterEggGlassModal({
   const shakeX = useSharedValue(0);
   const shakeY = useSharedValue(0);
   const closing = useRef(false);
+  const closed = useRef(false);
+  const exitTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const onCloseRef = useRef(onClose);
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => () => {
+    if (exitTimeoutRef.current !== undefined) {
+      clearTimeout(exitTimeoutRef.current);
+      exitTimeoutRef.current = undefined;
+    }
+  }, []);
 
   useLayoutEffect(() => {
     progress.set(reduceMotion ? 1 : withTiming(1, { duration: 220, easing: DIALOG_EASING }));
@@ -79,15 +95,26 @@ export function EasterEggGlassModal({
     };
   }, [reduceMotion, shakeToken, shakeX, shakeY]);
 
+  const finishClose = useCallback(() => {
+    if (closed.current) return;
+    closed.current = true;
+    if (exitTimeoutRef.current !== undefined) {
+      clearTimeout(exitTimeoutRef.current);
+      exitTimeoutRef.current = undefined;
+    }
+    onCloseRef.current();
+  }, []);
+
   const close = () => {
     if (!dismissible || closing.current) return;
     closing.current = true;
     if (reduceMotion) {
-      onClose();
+      finishClose();
       return;
     }
-    progress.set(withTiming(0, { duration: 180, easing: Easing.out(Easing.cubic) }, (finished) => {
-      if (finished) scheduleOnRN(onClose);
+    exitTimeoutRef.current = setTimeout(finishClose, EXIT_DURATION_MS + EXIT_CALLBACK_GRACE_MS);
+    progress.set(withTiming(0, { duration: EXIT_DURATION_MS, easing: Easing.out(Easing.cubic) }, (finished) => {
+      if (finished) scheduleOnRN(finishClose);
     }));
   };
 
@@ -136,8 +163,15 @@ export function EasterEggGlassModal({
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="关闭并返回"
-                  style={[styles.close, { backgroundColor: closeFill }]}
-                  onPress={close}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    styles.close,
+                    { backgroundColor: closeFill, opacity: pressed ? 0.72 : 1 },
+                  ]}
+                  onPress={() => {
+                    tapHaptic();
+                    close();
+                  }}
                 >
                   <Ionicons name="close" size={20} color={colorScheme.onSurfaceVariant} />
                 </Pressable>

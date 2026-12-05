@@ -1,6 +1,8 @@
+import { PageHeader } from "@/components/PageHeader";
+import { Collapse } from "@/components/Collapse";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router } from "expo-router";
-import React, { type ReactNode } from "react";
+import React, { useEffect, type ReactNode } from "react";
 import {
   Pressable,
   ScrollView,
@@ -22,14 +24,12 @@ import {
   getDockBottomClearance,
   usePrismNestedFill,
 } from "@/components/prism";
-import { resolvePrismCardFallbackStyle } from "@/components/prism/PrismLiquidGlass";
 import { rgba } from "@/theme/hct";
 import {
   ElevatedSurfaceTheme,
   usePrismTheme,
-  useScaledFont,
 } from "@/theme/PrismThemeProvider";
-import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { AppCorner, PrismSpacing, resolveSurfaceColor } from "@/theme/prismTokens";
 import type { GradeRule, GradeType, GradeYear, SemesterKind } from "@/types";
 import {
   calcGradeStats,
@@ -152,16 +152,20 @@ export function GradesHeaderSection({
   filterKey,
   onChangeFilterKey,
 }: GradesHeaderSectionProps) {
-  const { isDark, colorScheme, liquidGlassMode } = usePrismTheme();
+  const { isDark, colorScheme } = usePrismTheme();
   const showBack = canGoBack ?? router.canGoBack();
 
-  const titleSize = useScaledFont(showBack ? 26 : 30);
+  useEffect(() => {
+    if (
+      (filterKey === "missingCredit" && stats.missingCredit === 0) ||
+      (filterKey === "missingGpa" && stats.missing === 0)
+    ) {
+      onChangeFilterKey("all");
+    }
+  }, [filterKey, stats.missingCredit, stats.missing, onChangeFilterKey]);
+
   const blockSurface = usePrismNestedFill("block");
   const insetSurface = usePrismNestedFill("inset");
-  const backButtonStyle = resolvePrismCardFallbackStyle(
-    colorScheme,
-    liquidGlassMode,
-  );
 
   const summaryInner = (
     <View style={styles.summaryInner}>
@@ -524,43 +528,20 @@ export function GradesHeaderSection({
   );
 
   return (
-    <View>
-      <TabEnterSection index={0}>
-        {/* 头部：Tab 根页自动省去返回占位，直接呈现大标题 + 绩点制式胶囊 */}
-        <View style={showBack ? styles.headerSubpage : styles.headerTabRoot}>
-          {showBack ? (
-            <Pressable
-              onPress={onBack}
-              accessibilityRole="button"
-              accessibilityLabel="返回"
-              style={[styles.backBtn, backButtonStyle]}
-            >
-              <Ionicons
-                name="chevron-back"
-                size={18}
-                color={colorScheme.onSurfaceVariant}
-              />
-            </Pressable>
-          ) : null}
-
-          <View style={styles.titleRow}>
-            <Text
-              style={[
-                styles.pageTitle,
-                { fontSize: titleSize, color: colorScheme.onSurface },
-              ]}
-            >
-              成绩
-            </Text>
-          </View>
-        </View>
-
-        {/* 学年切换 */}
+    <View style={styles.moduleStack}>
+      <TabEnterSection index={0} style={styles.moduleStack}>
         <View>
+          <PageHeader
+            title="成绩"
+            large={!showBack}
+            onBack={showBack ? onBack : undefined}
+            margin={0}
+            bottomGap={PrismSpacing.mainTabTitleGap}
+          />
+          {/* 学年切换 */}
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            style={styles.yearScroll}
             contentContainerStyle={styles.yearScrollContent}
           >
             <PrismChip
@@ -606,130 +587,121 @@ export function GradesHeaderSection({
 
         {/* 学期切换 */}
         {currentYear ? (
-          <View style={styles.semOuter}>
-            <PrismSegmentedControl
-              size="sm"
-              value={semTab}
-              onChange={onSwitchSem}
-              options={[
-                { key: "all" as SemTab, label: "学年总成绩" },
-                ...GRADE_SEMESTERS.map((s) => ({
-                  key: s.kind as SemTab,
-                  label: s.label,
-                })),
-              ]}
-            />
-          </View>
+          <PrismSegmentedControl
+            size="sm"
+            value={semTab}
+            onChange={onSwitchSem}
+            options={[
+              { key: "all" as SemTab, label: "学年总成绩" },
+              ...GRADE_SEMESTERS.map((s) => ({
+                key: s.kind as SemTab,
+                label: s.label,
+              })),
+            ]}
+          />
         ) : null}
 
         {/* 统计卡 */}
-        <View style={styles.summaryOuter}>
-          <PrismCard radius={AppCorner.listGroup}>{summaryInner}</PrismCard>
-        </View>
+        <PrismCard radius={AppCorner.listGroup}>{summaryInner}</PrismCard>
       </TabEnterSection>
-      <TabEnterSection index={1}>
+      <TabEnterSection index={1} style={styles.moduleStack}>
         {yearScope === "all" ? (
-          analyticsOpen ? (
-            analyticsSlot
-          ) : (
-            <View style={styles.chartCollapsedWrap}>
-              <PrismCard radius={AppCorner.listGroup}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: false }}
-                  onPress={onToggleAnalytics}
-                  style={styles.chartCollapsedRow}
+          <View>
+            <Collapse open={!analyticsOpen}>
+            <PrismCard radius={AppCorner.listGroup}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: false }}
+                onPress={onToggleAnalytics}
+                style={styles.chartCollapsedRow}
+              >
+                <View
+                  style={[
+                    styles.gradIconBox,
+                    {
+                      backgroundColor: rgba(
+                        colorScheme.primary,
+                        isDark ? 0.2 : 0.14,
+                      ),
+                    },
+                  ]}
                 >
-                  <View
-                    style={[
-                      styles.gradIconBox,
-                      {
-                        backgroundColor: rgba(
-                          colorScheme.primary,
-                          isDark ? 0.2 : 0.14,
-                        ),
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name="stats-chart-outline"
-                      size={17}
-                      color={colorScheme.primary}
-                    />
-                  </View>
-                  <Text
-                    style={[
-                      styles.gradTitle,
-                      styles.flexOne,
-                      { color: colorScheme.onSurface },
-                    ]}
-                  >
-                    成绩图表
-                  </Text>
-                  <View
-                    style={[
-                      styles.gradChevronBtn,
-                      { backgroundColor: blockSurface },
-                    ]}
-                  >
-                    <Ionicons
-                      name="chevron-down"
-                      size={14}
-                      color={colorScheme.onSurfaceVariant}
-                    />
-                  </View>
-                </Pressable>
-              </PrismCard>
-            </View>
-          )
+                  <Ionicons
+                    name="stats-chart-outline"
+                    size={17}
+                    color={colorScheme.primary}
+                  />
+                </View>
+                <Text
+                  style={[
+                    styles.gradTitle,
+                    styles.flexOne,
+                    { color: colorScheme.onSurface },
+                  ]}
+                >
+                  成绩图表
+                </Text>
+                <View
+                  style={[
+                    styles.gradChevronBtn,
+                    { backgroundColor: blockSurface },
+                  ]}
+                >
+                  <Ionicons
+                    name="chevron-down"
+                    size={14}
+                    color={colorScheme.onSurfaceVariant}
+                  />
+                </View>
+              </Pressable>
+            </PrismCard>
+            </Collapse>
+            <Collapse open={analyticsOpen}>{analyticsSlot}</Collapse>
+          </View>
         ) : null}
-        {graduationSlot}
+        <Collapse open>{graduationSlot}</Collapse>
       </TabEnterSection>
-      <TabEnterSection index={2}>
+      <TabEnterSection index={2} style={styles.moduleStack}>
         {/* 总览（PrismListGroup + PrismRow 分组列表） */}
         {semScope === "all" ? (
-          <View style={styles.overviewOuter}>
-            <PrismListGroup header={overviewTitle} atTop>
-              {overviewRows.length === 0 ? (
+          <PrismListGroup header={overviewTitle} atTop>
+            {overviewRows.length === 0 ? (
+              <PrismRow
+                title="还没有学年"
+                subtitle="点上方「+ 学年」新建一个"
+              />
+            ) : (
+              overviewRows.map((row) => (
                 <PrismRow
-                  title="还没有学年"
-                  subtitle="点上方「+ 学年」新建一个"
+                  key={row.key}
+                  title={row.label}
+                  subtitle={
+                    row.stats.total === 0
+                      ? "暂无成绩"
+                      : row.stats.credits > 0
+                        ? `${row.stats.count} 门 · ${row.stats.credits} 学分`
+                        : `${row.stats.total} 门 · 学分待补`
+                  }
+                  trailing={
+                    <Text
+                      style={[
+                        styles.overviewGpa,
+                        { color: colorScheme.primary },
+                      ]}
+                    >
+                      {formatGpa(row.stats.value)}
+                    </Text>
+                  }
+                  chevron
+                  onPress={row.onPress}
                 />
-              ) : (
-                overviewRows.map((row) => (
-                  <PrismRow
-                    key={row.key}
-                    title={row.label}
-                    subtitle={
-                      row.stats.total === 0
-                        ? "暂无成绩"
-                        : row.stats.credits > 0
-                          ? `${row.stats.count} 门 · ${row.stats.credits} 学分`
-                          : `${row.stats.total} 门 · 学分待补`
-                    }
-                    trailing={
-                      <Text
-                        style={[
-                          styles.overviewGpa,
-                          { color: colorScheme.primary },
-                        ]}
-                      >
-                        {formatGpa(row.stats.value)}
-                      </Text>
-                    }
-                    chevron
-                    onPress={row.onPress}
-                  />
-                ))
-              )}
-            </PrismListGroup>
-          </View>
+              ))
+            )}
+          </PrismListGroup>
         ) : null}
 
         {/* 成绩列表头与搜索筛选工具栏 */}
-        <View style={styles.filterOuter}>
-          <PrismCard radius={AppCorner.listGroup}>{filterCardInner}</PrismCard>
-        </View>
+        <PrismCard radius={AppCorner.listGroup}>{filterCardInner}</PrismCard>
       </TabEnterSection>
     </View>
   );
@@ -1017,28 +989,8 @@ const styles = StyleSheet.create({
   flexOne: {
     flex: 1,
   },
-  headerTabRoot: {
-    paddingTop: 14,
-  },
-  headerSubpage: {
-    paddingTop: 10,
-  },
-  backBtn: {
-    marginBottom: 10,
-    width: 36,
-    height: 36,
-    borderRadius: AppCorner.full,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  titleRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  pageTitle: {
-    fontWeight: "800",
-    letterSpacing: -0.3,
+  moduleStack: {
+    gap: PrismSpacing.mainTabSectionGap,
   },
   scalePill: {
     flexDirection: "row",
@@ -1051,9 +1003,6 @@ const styles = StyleSheet.create({
     marginLeft: 5,
     fontSize: 11.5,
     fontWeight: "600",
-  },
-  yearScroll: {
-    marginTop: 14,
   },
   yearScrollContent: {
     gap: 8,
@@ -1083,11 +1032,8 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   yearHint: {
-    marginTop: 6,
+    marginTop: 4,
     fontSize: 10,
-  },
-  semOuter: {
-    marginTop: 12,
   },
   semRow: {
     flexDirection: "row",
@@ -1102,9 +1048,6 @@ const styles = StyleSheet.create({
   semItemText: {
     fontSize: 11.5,
     fontWeight: "700",
-  },
-  summaryOuter: {
-    marginTop: 14,
   },
   summaryInner: {
     paddingHorizontal: 18,
@@ -1237,26 +1180,16 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
   },
-  chartCollapsedWrap: {
-    marginTop: 12,
-  },
   chartCollapsedRow: {
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: 16,
     paddingVertical: 13,
   },
-  overviewOuter: {
-    marginTop: 14,
-  },
   overviewGpa: {
     fontSize: 14,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
-  },
-  filterOuter: {
-    marginTop: 14,
-    marginBottom: 12,
   },
   filterInner: {
     paddingHorizontal: 16,

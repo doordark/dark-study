@@ -10,16 +10,12 @@ import {
 import { DEFAULT_GRADE_RULES, DEFAULT_GRADE_TYPES, DEFAULT_GRADE_YEARS, SAMPLE_SCHEDULE } from "@/constants/sample";
 import type {
   Course,
-  GpaScaleId,
   GradeRecord,
-  GradeRule,
-  GradeType,
   GradeYear,
   MergeReport,
   Period,
   PeriodPreset,
   Schedule,
-  SemesterKind,
 } from "@/types";
 import {
   addDays,
@@ -35,12 +31,11 @@ import {
   toIsoDate,
   weeksFromDates,
 } from "@/utils/time";
+import { buildFarmRewardForTask, normalizePendingFarmReward, type PendingFarmReward } from "@/utils/studyProgress";
+import { sha256String } from "@/utils/sha256";
 import { coordinatedJSONStorage } from "@/utils/storage";
-import {
-  deriveGpa,
-  gradeDuplicateKey,
-  normalizeGradeInput,
-} from "@/utils/grades";
+import { normalizeGradeInput } from "@/utils/grades";
+import { createGradeDefaults, createGradeState, type GradeState } from "./gradeState";
 
 import { editCourseWeeks, normalizeCoursePatch, sameCourseIdentity, validatePeriods } from "@/utils/courseEditing";
 
@@ -72,6 +67,15 @@ const SHARED_FIELDS = [
 ] as const;
 
 /** 从 patch 中挑出共享字段（时间字段 weekday/节次/周次 不同步，仅改本条；显式清空如 credits: undefined 也会同步） */
+function additionalCourseRows(course: Course, weekdays: number[] = []): Course[] {
+  if (weekdays.some((day) => !Number.isInteger(day) || day < 1 || day > 7)) {
+    throw new Error("星期必须为 1 到 7");
+  }
+  return [...new Set(weekdays)]
+    .filter((weekday) => weekday !== course.weekday)
+    .map((weekday) => ({ ...course, weekday, id: uid() }));
+}
+
 const pickShared = (patch: Partial<Course>): Partial<Course> => {
   const out: Partial<Course> = {};
   for (const k of SHARED_FIELDS) {
@@ -95,15 +99,20 @@ function minsToClock(total: number): string {
   return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
+const MAX_PERIOD_COUNT = 30;
+
 /** 若导入课程或兼容场景需要更多节次，沿最后一节规律自动顺延补齐，不覆盖原有自定义作息 */
 export function extendPeriodsToCount(
   periods: Period[],
   targetCount: number,
 ): Period[] {
   const base = periods.map((p, idx) => ({ ...p, index: idx + 1 }));
-  if (targetCount <= base.length) return base;
+  const cappedTarget = Number.isNaN(targetCount)
+    ? base.length
+    : Math.min(Math.floor(targetCount), MAX_PERIOD_COUNT);
+  if (cappedTarget <= base.length) return base;
   const out = [...base];
-  while (out.length < targetCount) {
+  while (out.length < cappedTarget) {
     const last = out[out.length - 1];
     let startMin = 8 * 60;
     let duration = 45;
@@ -329,30 +338,18 @@ export type ScheduleMetaPatch = Partial<
   Pick<Schedule, "name" | "kind" | "startDate" | "endDate">
 >;
 
-interface AppState {
+interface AppState extends GradeState {
   /** 全部课表（如 "大二下"、"大三上"），可自由命名、切换 */
   schedules: Schedule[];
   /** 课程作业、考试与复习待办 */
   courseTasks: CourseTask[];
+  taskFarmRewards: PendingFarmReward[];
   /** 当前选中的课表 id */
   activeScheduleId: string;
   /** 多套命名作息时间表方案 */
   periodPresets: PeriodPreset[];
   /** 所有学期默认作息方案 id */
   defaultPeriodPresetId: string;
-  grades: GradeRecord[];
-  /** 学年分组（如「大一」「大二」），可自由命名、删除，内部再分上 / 下 / 短 */
-  gradeYears: GradeYear[];
-  /** 当前选中的学年 id（导入成绩时作为默认归属学年） */
-  activeGradeYearId: string;
-  /** 课程类型（必修 / 选修 / 通识选修 / 自定义） */
-  gradeTypes: GradeType[];
-  /** 成绩计算规则（如「保研绩点」） */
-  gradeRules: GradeRule[];
-  /** 当前使用的计算规则 */
-  activeGradeRuleId: string;
-  /** 当前浏览的学期（总成绩页不写入，导入成绩时作为归属学期） */
-  activeGradeSemester: SemesterKind;
 
   /* ---------------- 课表管理 ---------------- */
   setActiveSchedule: (id: string) => void;
@@ -389,8 +386,8 @@ interface AppState {
   importSchedule: (schedule: Schedule, opts?: { replacePeriods?: boolean }) => void;
   /** 把识别出的课表存为一份新课表，并切换为当前 */
   addScheduleWithData: (incoming: Schedule) => string;
-  addCourse: (course: Omit<Course, "id">) => string;
-  updateCourse: (id: string, patch: Partial<Course>, targetWeeks?: number[]) => void;
+  addCourse: (course: Omit<Course, "id">, additionalWeekdays?: number[]) => string;
+  updateCourse: (id: string, patch: Partial<Course>, targetWeeks?: number[], additionalWeekdays?: number[]) => void;
   removeCourse: (id: string) => void;
   /** 删除当前记录的指定周次，省略周次时删除整条记录；保留同课程其他时段 */
   removeCourseOnce: (id: string, targetWeeks?: number[]) => void;
@@ -417,45 +414,17 @@ interface AppState {
   addCourseTask: (draft: CourseTaskDraft) => string;
   updateCourseTask: (id: string, patch: Partial<CourseTaskDraft>) => void;
   toggleCourseTask: (id: string) => void;
+  acknowledgeTaskFarmRewards: (ids: ReadonlySet<string>) => void;
   removeCourseTask: (id: string) => void;
   clearCompletedCourseTasks: () => void;
 
-  /* ---------------- 成绩与绩点 ---------------- */
-  addGrade: (grade: Omit<GradeRecord, "id">) => string;
-  /** 批量入库成绩，支持去重跳过或覆盖已有同名记录 */
-  upsertGrades: (
-    items: Omit<GradeRecord, "id">[],
-    mode?: "append" | "skipDuplicates" | "overwriteDuplicates",
-  ) => { added: number; updated: number; skipped: number };
-  /** 按指定绩点制重算所有可由原始分数换算的成绩绩点 */
-  recalculateGradesGpa: (scale: GpaScaleId) => number;
-  updateGrade: (id: string, patch: Partial<GradeRecord>) => void;
-  removeGrade: (id: string) => void;
-  /** 批量删除成绩（勾选删除 / 清空学期） */
-  removeGrades: (ids: string[]) => void;
-  /** 新建学年并切换为当前，返回学年 id */
-  addGradeYear: (name: string) => string;
-  /** 重命名学年 */
-  updateGradeYear: (id: string, name: string) => void;
-  /** 删除学年：该学年下的成绩一并移除，至少保留一个学年 */
-  removeGradeYear: (id: string) => void;
-  setActiveGradeYear: (id: string) => void;
-  /** 添加课程类型，返回类型 id（同名的直接复用） */
-  addGradeType: (name: string) => string;
-  /** 删除课程类型：相关成绩归入剩余的第一个类型，并从规则排除项中移除 */
-  removeGradeType: (id: string) => void;
-  /** 新建计算规则并切换为当前，返回规则 id */
-  addGradeRule: (name: string) => string;
-  updateGradeRule: (id: string, patch: Partial<GradeRule>) => void;
-  removeGradeRule: (id: string) => void;
-  setActiveGradeRule: (id: string) => void;
-  setActiveGradeSemester: (semester: SemesterKind) => void;
   resetToSample: () => void;
 }
 
 export const createAppState: StateCreator<AppState> = (set, get) => ({
       schedules: [{ ...SAMPLE_SCHEDULE, periodPresetId: DEFAULT_PERIOD_PRESET_ID }],
       courseTasks: [],
+      taskFarmRewards: [],
       activeScheduleId: SAMPLE_SCHEDULE.id,
       periodPresets: [
         {
@@ -465,13 +434,7 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
         },
       ],
       defaultPeriodPresetId: DEFAULT_PERIOD_PRESET_ID,
-      grades: [],
-      gradeYears: DEFAULT_GRADE_YEARS.map((y) => ({ ...y })),
-      activeGradeYearId: DEFAULT_GRADE_YEARS[0].id,
-      gradeTypes: DEFAULT_GRADE_TYPES,
-      gradeRules: DEFAULT_GRADE_RULES,
-      activeGradeRuleId: DEFAULT_GRADE_RULES[0].id,
-      activeGradeSemester: resolveSemester().kind,
+      ...createGradeState(set, get, uid),
 
       setActiveSchedule: (id) => set({ activeScheduleId: id }),
 
@@ -730,34 +693,38 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
         return id;
       },
 
-      addCourse: (course) => {
+      addCourse: (course, additionalWeekdays) => {
         const id = uid();
         set((s) =>
-          mapActive(s, (cur) => ({
-            ...cur,
-            courses: [...cur.courses, { ...course, ...normalizeCoursePatch({ ...course, id }, course, cur), id }],
-          })),
+          mapActive(s, (cur) => {
+            const row = { ...course, ...normalizeCoursePatch({ ...course, id }, course, cur), id };
+            return { ...cur, courses: [...cur.courses, row, ...additionalCourseRows(row, additionalWeekdays)] };
+          }),
         );
         return id;
       },
 
-      updateCourse: (id, patch, targetWeeks) =>
+      updateCourse: (id, patch, targetWeeks, additionalWeekdays) =>
         set((s) =>
           mapActive(s, (cur) => {
             const target = cur.courses.find((c) => c.id === id);
             if (!target) throw new Error("课程已不存在，请重新打开编辑");
             patch = normalizeCoursePatch(target, patch, cur, true);
-            if (targetWeeks) return { ...cur, courses: editCourseWeeks(cur.courses, id, patch, targetWeeks, uid()) };
+            const updated = { ...target, ...patch, weeks: patch.weeks ?? targetWeeks ?? target.weeks };
+            const extraRows = additionalCourseRows(updated, additionalWeekdays);
+            if (targetWeeks) {
+              return { ...cur, courses: [...editCourseWeeks(cur.courses, id, patch, targetWeeks, uid()), ...extraRows] };
+            }
             // 共享字段（名称/教师/教室/颜色/学分/备注）同步到同一门课的
             // 全部上课时间记录，保证日视图/周视图/AI 修改看到同一份数据；
             // 时间字段（星期/节次/周次）只改本条记录
             const shared = pickShared(patch);
             return {
               ...cur,
-              courses: cur.courses.map((c) => {
+              courses: [...cur.courses.map((c) => {
                 if (c.id === id) return { ...c, ...patch };
                 return sameCourseIdentity(c, target) ? { ...c, ...shared } : c;
-              }),
+              }), ...extraRows],
             };
           }),
         ),
@@ -942,6 +909,7 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
             ...normalized,
             id: target.id,
             ...(target.completedAt ? { completedAt: target.completedAt } : {}),
+            ...(target.farmRewardQueued ? { farmRewardQueued: true } : {}),
           };
           return {
             courseTasks: s.courseTasks.map((t) => (t.id === id ? updated : t)),
@@ -949,16 +917,34 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
         }),
 
       toggleCourseTask: (id) =>
-        set((s) => ({
-          courseTasks: s.courseTasks.map((t) => {
-            if (t.id !== id) return t;
-            if (t.completedAt) {
-              const { completedAt: _done, ...rest } = t;
-              return rest;
-            }
-            return { ...t, completedAt: Date.now() };
-          }),
-        })),
+        set((state) => {
+          const task = state.courseTasks.find(item => item.id === id);
+          if (!task) return state;
+          const { completedAt, ...rest } = task;
+          if (completedAt) {
+            return {
+              courseTasks: state.courseTasks.map(item => item.id === id
+                ? { ...rest, farmRewardQueued: true }
+                : item),
+            };
+          }
+          const at = Date.now();
+          const reward = task.farmRewardQueued ? null : {
+            ...buildFarmRewardForTask(task.type, task.title, at),
+            id: "course-task:" + sha256String(task.id),
+          };
+          return {
+            courseTasks: state.courseTasks.map(item => item.id === id
+              ? { ...item, completedAt: at, farmRewardQueued: true }
+              : item),
+            taskFarmRewards: reward ? [...state.taskFarmRewards, reward] : state.taskFarmRewards,
+          };
+        }),
+
+      acknowledgeTaskFarmRewards: ids =>
+        set(state => state.taskFarmRewards.some(reward => ids.has(reward.id))
+          ? { taskFarmRewards: state.taskFarmRewards.filter(reward => !ids.has(reward.id)) }
+          : state),
 
       removeCourseTask: (id) =>
         set((s) => ({
@@ -969,218 +955,6 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
         set((s) => ({
           courseTasks: s.courseTasks.filter((t) => !t.completedAt),
         })),
-
-      addGrade: (grade) => {
-        const id = uid();
-        set((s) => ({ grades: [...s.grades, { ...grade, id }] }));
-        return id;
-      },
-
-      upsertGrades: (items, mode = "skipDuplicates") => {
-        let added = 0;
-        let updated = 0;
-        let skipped = 0;
-        set((s) => {
-          const next = [...s.grades];
-          const indexByKey = new Map<string, number>();
-          next.forEach((g, idx) => {
-            const key = gradeDuplicateKey(g.yearId, g.semester, g.name);
-            if (!indexByKey.has(key)) indexByKey.set(key, idx);
-          });
-          for (const item of items) {
-            const key = gradeDuplicateKey(item.yearId, item.semester, item.name);
-            const existingIdx = indexByKey.get(key);
-            if (existingIdx !== undefined && mode !== "append") {
-              if (mode === "skipDuplicates") {
-                skipped += 1;
-                continue;
-              }
-              const existing = next[existingIdx];
-              next[existingIdx] = {
-                ...existing,
-                ...item,
-                credit: item.credit ?? existing.credit,
-                gpa: item.gpa ?? existing.gpa,
-                id: existing.id,
-              };
-              updated += 1;
-              continue;
-            }
-            const created: GradeRecord = { ...item, id: uid() };
-            indexByKey.set(key, next.length);
-            next.push(created);
-            added += 1;
-          }
-          return { grades: next };
-        });
-        return { added, updated, skipped };
-      },
-
-      recalculateGradesGpa: (scale) => {
-        let changed = 0;
-        set((s) => ({
-          grades: s.grades.map((g) => {
-            if (!g.score.trim()) return g;
-            const nextGpa = deriveGpa(g.scoreType, g.score, scale);
-            if (nextGpa === null || nextGpa === g.gpa) return g;
-            changed += 1;
-            return { ...g, gpa: nextGpa };
-          }),
-        }));
-        return changed;
-      },
-
-      updateGrade: (id, patch) =>
-        set((s) => ({
-          grades: s.grades.map((g) => (g.id === id ? { ...g, ...patch } : g)),
-        })),
-
-      removeGrade: (id) =>
-        set((s) => ({
-          grades: s.grades.filter((g) => g.id !== id),
-          gradeRules: s.gradeRules.map((r) =>
-            r.excludedCourseIds.includes(id)
-              ? {
-                  ...r,
-                  excludedCourseIds: r.excludedCourseIds.filter(
-                    (cid) => cid !== id,
-                  ),
-                }
-              : r,
-          ),
-        })),
-
-      removeGrades: (ids) =>
-        set((s) => {
-          const drop = new Set(ids);
-          return {
-            grades: s.grades.filter((g) => !drop.has(g.id)),
-            gradeRules: s.gradeRules.map((r) => ({
-              ...r,
-              excludedCourseIds: r.excludedCourseIds.filter(
-                (cid) => !drop.has(cid),
-              ),
-            })),
-          };
-        }),
-
-      addGradeYear: (name) => {
-        const id = `year-${uid()}`;
-        set((s) => ({
-          gradeYears: [
-            ...s.gradeYears,
-            { id, name: name.trim() || `学年 ${s.gradeYears.length + 1}` },
-          ],
-          activeGradeYearId: id,
-        }));
-        return id;
-      },
-
-      updateGradeYear: (id, name) =>
-        set((s) => ({
-          gradeYears: s.gradeYears.map((y) =>
-            y.id === id ? { ...y, name: name.trim() || y.name } : y,
-          ),
-        })),
-
-      removeGradeYear: (id) =>
-        set((s) => {
-          // 至少保留一个学年，避免成绩无处归属
-          if (s.gradeYears.length <= 1) return {};
-          const gradeYears = s.gradeYears.filter((y) => y.id !== id);
-          const removedIds = new Set(
-            s.grades.filter((g) => g.yearId === id).map((g) => g.id),
-          );
-          return {
-            gradeYears,
-            activeGradeYearId:
-              s.activeGradeYearId === id
-                ? gradeYears[0].id
-                : s.activeGradeYearId,
-            grades: s.grades.filter((g) => g.yearId !== id),
-            gradeRules: s.gradeRules.map((r) => ({
-              ...r,
-              excludedCourseIds: r.excludedCourseIds.filter(
-                (cid) => !removedIds.has(cid),
-              ),
-            })),
-          };
-        }),
-
-      setActiveGradeYear: (id) => set({ activeGradeYearId: id }),
-
-      addGradeType: (name) => {
-        const trimmed = name.trim();
-        if (!trimmed) return "";
-        const existing = get().gradeTypes.find((t) => t.name === trimmed);
-        if (existing) return existing.id;
-        const id = `type-${uid()}`;
-        set((s) => ({
-          gradeTypes: [...s.gradeTypes, { id, name: trimmed }],
-        }));
-        return id;
-      },
-
-      removeGradeType: (id) =>
-        set((s) => {
-          const gradeTypes = s.gradeTypes.filter((t) => t.id !== id);
-          // 至少保留一个类型
-          if (!gradeTypes.length) return {};
-          const fallbackId = gradeTypes[0].id;
-          return {
-            gradeTypes,
-            grades: s.grades.map((g) =>
-              g.type === id ? { ...g, type: fallbackId } : g,
-            ),
-            gradeRules: s.gradeRules.map((r) => ({
-              ...r,
-              excludedTypes: r.excludedTypes.filter((t) => t !== id),
-            })),
-          };
-        }),
-
-      addGradeRule: (name) => {
-        const id = uid();
-        set((s) => ({
-          gradeRules: [
-            ...s.gradeRules,
-            {
-              id,
-              name: name.trim() || `规则 ${s.gradeRules.length + 1}`,
-              excludedTypes: [],
-              excludedCourseIds: [],
-            },
-          ],
-          activeGradeRuleId: id,
-        }));
-        return id;
-      },
-
-      updateGradeRule: (id, patch) =>
-        set((s) => ({
-          gradeRules: s.gradeRules.map((r) =>
-            r.id === id ? { ...r, ...patch } : r,
-          ),
-        })),
-
-      removeGradeRule: (id) =>
-        set((s) => {
-          // 至少保留一条规则
-          if (s.gradeRules.length <= 1) return {};
-          const gradeRules = s.gradeRules.filter((r) => r.id !== id);
-          return {
-            gradeRules,
-            activeGradeRuleId:
-              s.activeGradeRuleId === id
-                ? gradeRules[0].id
-                : s.activeGradeRuleId,
-          };
-        }),
-
-      setActiveGradeRule: (id) => set({ activeGradeRuleId: id }),
-
-      setActiveGradeSemester: (semester) =>
-        set({ activeGradeSemester: semester }),
 
       resetToSample: () =>
         set({
@@ -1197,13 +971,7 @@ export const createAppState: StateCreator<AppState> = (set, get) => ({
             },
           ],
           defaultPeriodPresetId: DEFAULT_PERIOD_PRESET_ID,
-          grades: [],
-          gradeYears: DEFAULT_GRADE_YEARS.map((y) => ({ ...y })),
-          activeGradeYearId: DEFAULT_GRADE_YEARS[0].id,
-          gradeTypes: DEFAULT_GRADE_TYPES,
-          gradeRules: DEFAULT_GRADE_RULES,
-          activeGradeRuleId: DEFAULT_GRADE_RULES[0].id,
-          activeGradeSemester: resolveSemester().kind,
+          ...createGradeDefaults(),
         }),
     });
 
@@ -1231,6 +999,9 @@ export const useStore = create<AppState>()(
           periodPresets: normalizedPeriods.periodPresets,
           defaultPeriodPresetId: normalizedPeriods.defaultPeriodPresetId,
           courseTasks: normalizeCourseTasks(saved?.courseTasks),
+          taskFarmRewards: Array.isArray(saved?.taskFarmRewards)
+            ? saved.taskFarmRewards.map(normalizePendingFarmReward).filter(reward => reward !== null)
+            : current.taskFarmRewards,
         };
       },
       migrate: (persisted, version) => {

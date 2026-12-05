@@ -228,3 +228,25 @@ export function applyPendingRewardsToFarmCoins(
     summary,
   };
 }
+
+export function planStudyRewardSettlement(
+  appliedIds: readonly string[],
+  pending: readonly PendingFarmReward[],
+) {
+  const seen = new Set(appliedIds);
+  const additions = pending.filter(reward => {
+    if (seen.has(reward.id)) return false;
+    seen.add(reward.id);
+    return true;
+  });
+  return {
+    ...applyPendingRewardsToFarmCoins(0, additions),
+    appliedIds: additions.length ? [...seen] : appliedIds,
+  };
+}
+
+export function normalizeAppliedStudyRewardIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((id): id is string =>
+    typeof id === "string" && id.length > 0 && id.length <= 160))];
+}

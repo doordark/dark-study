@@ -53,6 +53,7 @@ export interface PrismThemeValue {
   floatingNavBar: boolean;
   tabAnimation: TabAnimationMode;
   liquidGlassMode: LiquidGlassMode;
+  minimalMode: boolean;
   textScale: number;
   useLegacyBackdrop: boolean;
   colorScheme: PrismColorScheme;
@@ -75,6 +76,7 @@ const PrismThemeContext = createContext<PrismThemeValue>({
   floatingNavBar: true,
   tabAnimation: "slide",
   liquidGlassMode: "ultra",
+  minimalMode: false,
   textScale: DEFAULT_TEXT_SCALE,
   useLegacyBackdrop: false,
   colorScheme: DEFAULT_LIGHT_SCHEME,
@@ -135,6 +137,7 @@ export function PrismThemeProvider({ children }: PropsWithChildren) {
   const floatingNavBar = useSettings((s) => s.floatingNavBar);
   const tabAnimation = useSettings((s) => s.tabAnimation);
   const liquidGlassMode = useSettings((s) => s.liquidGlassMode);
+  const minimalMode = useSettings((s) => s.minimalMode);
   const textScale = useSettings((s) => s.textScale);
   const useLegacyBackdrop = false;
 
@@ -164,6 +167,7 @@ export function PrismThemeProvider({ children }: PropsWithChildren) {
       floatingNavBar,
       tabAnimation,
       liquidGlassMode,
+      minimalMode,
       textScale,
       useLegacyBackdrop,
       colorScheme,
@@ -178,6 +182,7 @@ export function PrismThemeProvider({ children }: PropsWithChildren) {
       floatingNavBar,
       tabAnimation,
       liquidGlassMode,
+      minimalMode,
       textScale,
       useLegacyBackdrop,
       colorScheme,
@@ -256,7 +261,7 @@ export function runThemeCrossFade(apply: () => void, durationMs = 220): void {
  * 主题/主色切换时的轻量 UI 线程淡出遮罩（原生快照不可用时的兜底）。
  */
 export function ThemeCrossFade() {
-  const { brightness, primaryColor, effectiveColorStyle, backgroundMode, colorScheme, liquidGlassMode } =
+  const { brightness, primaryColor, effectiveColorStyle, backgroundMode, colorScheme, liquidGlassMode, minimalMode } =
     usePrismTheme();
   const backgroundTint = useSettings((s) => s.backgroundTint);
   const backgroundImage = useSettings((s) => s.backgroundImage);
@@ -264,7 +269,7 @@ export function ThemeCrossFade() {
   const canAnimate = !reducedMotion && appRenderQuality(liquidGlassMode).idleAnimation;
 
   const backgroundKey = backgroundMode === "gradient" ? backgroundTint : backgroundMode === "image" ? backgroundImage : "";
-  const signature = `${brightness}:${primaryColor}:${effectiveColorStyle}:${backgroundMode}:${backgroundKey}:${liquidGlassMode}`;
+  const signature = `${brightness}:${primaryColor}:${effectiveColorStyle}:${backgroundMode}:${backgroundKey}:${liquidGlassMode}:${minimalMode}`;
   const pageSurface = resolveSurfaceColor(colorScheme, "page");
 
   const prevThemeRef = useRef<{

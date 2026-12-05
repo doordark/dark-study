@@ -36,6 +36,8 @@ export const AppCorner = {
 } as const;
 
 export const PrismSpacing = {
+  mainTabTitleGap: 16,
+  mainTabSectionGap: 12,
   infoSectionSpacing: 16,
   infoSectionContentGap: 8,
   listHeaderGap: 6,

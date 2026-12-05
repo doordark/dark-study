@@ -1,3 +1,4 @@
+import { Collapse } from "@/components/Collapse";
 import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -685,7 +686,7 @@ function CourseStudyModalBody({
                 />
               </View>
 
-              {goalEditorOpen ? (
+              <Collapse open={goalEditorOpen}>
                 <View style={styles.goalEditorWrap}>
                   <View style={styles.goalChipsRow}>
                     {FOCUS_GOAL_PRESETS.map((mins) => (
@@ -721,7 +722,7 @@ function CourseStudyModalBody({
                     />
                   </View>
                 </View>
-              ) : null}
+              </Collapse>
             </PrismCard>
 
             <PrismCard radius={AppCorner.listGroup} padding={16}>

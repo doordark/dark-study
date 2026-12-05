@@ -4,13 +4,18 @@ import Animated, {
   Easing,
   FadeInDown,
   FadeOut,
+  cancelAnimation,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withDelay,
   withSequence,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+
+import { rgba } from "@/theme/hct";
+import { usePrismTheme } from "@/theme/PrismThemeProvider";
 
 /**
  * 失重卡片：触发后整列卡片依次缓缓浮起、轻微翻转，再弹回原位。
@@ -27,11 +32,18 @@ export function GravityCard({
   lift: number;
   children: React.ReactNode;
 }) {
+  const reducedMotion = useReducedMotion();
   const ty = useSharedValue(0);
   const rot = useSharedValue(0);
 
   useEffect(() => {
-    if (token <= 0) return;
+    if (reducedMotion || token <= 0) {
+      cancelAnimation(ty);
+      cancelAnimation(rot);
+      ty.value = 0;
+      rot.value = 0;
+      return;
+    }
     const dir = index % 2 === 0 ? 1 : -1;
     const float = -(lift + (index % 3) * 10);
     ty.value = 0;
@@ -59,7 +71,11 @@ export function GravityCard({
         withSpring(0, { damping: 9, stiffness: 90 }),
       ),
     );
-  }, [index, lift, token, rot, ty]);
+    return () => {
+      cancelAnimation(ty);
+      cancelAnimation(rot);
+    };
+  }, [index, lift, reducedMotion, rot, token, ty]);
 
   const style = useAnimatedStyle(() => ({
     transform: [{ translateY: ty.value }, { rotate: `${rot.value}deg` }],
@@ -70,10 +86,17 @@ export function GravityCard({
 
 /** 短暂浮现的失重提示 */
 export function GravityBadge() {
+  const { colorScheme } = usePrismTheme();
+  const reducedMotion = useReducedMotion();
+
   return (
     <Animated.View
-      entering={FadeInDown.springify()}
-      exiting={FadeOut.duration(220)}
+      entering={
+        reducedMotion
+          ? undefined
+          : FadeInDown.duration(200).easing(Easing.out(Easing.cubic))
+      }
+      exiting={reducedMotion ? undefined : FadeOut.duration(220)}
       pointerEvents="none"
       style={{
         position: "absolute",
@@ -90,8 +113,8 @@ export function GravityBadge() {
           alignItems: "center",
           borderRadius: 999,
           borderWidth: 1,
-          borderColor: "rgba(56,189,248,0.4)",
-          backgroundColor: "rgba(56,189,248,0.14)",
+          borderColor: rgba(colorScheme.primary, 0.4),
+          backgroundColor: rgba(colorScheme.primary, 0.14),
           paddingHorizontal: 12,
           paddingVertical: 5,
         }}
@@ -101,7 +124,7 @@ export function GravityBadge() {
             width: 5,
             height: 5,
             borderRadius: 3,
-            backgroundColor: "#38BDF8",
+            backgroundColor: colorScheme.primary,
             marginRight: 6,
           }}
         />
@@ -110,7 +133,7 @@ export function GravityBadge() {
             fontSize: 9,
             fontWeight: "700",
             letterSpacing: 2,
-            color: "#38BDF8",
+            color: colorScheme.primary,
           }}
         >
           ZERO-G · 9.8 → 0.0 m/s²

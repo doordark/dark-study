@@ -99,11 +99,15 @@ export function decodeEntities(input: string): string {
     .replace(/&apos;|&#39;/gi, "'")
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
       const cp = parseInt(hex, 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff
+        ? String.fromCodePoint(cp)
+        : "";
     })
     .replace(/&#(\d+);/g, (_, dec) => {
       const cp = parseInt(dec, 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+      return Number.isInteger(cp) && cp >= 0 && cp <= 0x10ffff
+        ? String.fromCodePoint(cp)
+        : "";
     });
 }
 
@@ -192,7 +196,14 @@ const FIXED_LIT = (() => {
 const FIXED_DIST = buildHuffman(new Array<number>(32).fill(5));
 
 /** 解压原始 DEFLATE 数据（ZIP method 8） */
-export function inflateRaw(src: Uint8Array): Uint8Array {
+export class DocumentSizeLimitError extends Error {
+  constructor() {
+    super("文档解压内容过大，请拆分后再导入");
+    this.name = "DocumentSizeLimitError";
+  }
+}
+
+export function inflateRaw(src: Uint8Array, maxBytes = 24_000_000): Uint8Array {
   let pos = 0;
   let bitBuf = 0;
   let bitCnt = 0;
@@ -229,12 +240,13 @@ export function inflateRaw(src: Uint8Array): Uint8Array {
     throw new Error("XLSX 哈夫曼编码无效");
   };
 
-  let cap = Math.max(256, src.length * 4);
+  let cap = Math.min(maxBytes, Math.max(256, src.length * 4));
   let out = new Uint8Array(cap);
   let outLen = 0;
   const ensure = (extra: number) => {
+    if (outLen + extra > maxBytes) throw new DocumentSizeLimitError();
     if (outLen + extra <= cap) return;
-    while (outLen + extra > cap) cap *= 2;
+    cap = Math.min(maxBytes, Math.max(outLen + extra, cap * 2));
     const grown = new Uint8Array(cap);
     grown.set(out.subarray(0, outLen));
     out = grown;
@@ -341,6 +353,7 @@ function readZipEntries(bytes: Uint8Array): Map<string, Uint8Array> {
   const cdCount = view.getUint16(eocd + 10, true);
   const cdOffset = view.getUint32(eocd + 16, true);
   const entries = new Map<string, Uint8Array>();
+  let remainingBytes = 40_000_000;
 
   let offset = cdOffset;
   for (let i = 0; i < cdCount; i++) {
@@ -349,6 +362,7 @@ function readZipEntries(bytes: Uint8Array): Map<string, Uint8Array> {
     }
     const method = view.getUint16(offset + 10, true);
     const compSize = view.getUint32(offset + 20, true);
+    const uncompressedSize = view.getUint32(offset + 24, true);
     const nameLen = view.getUint16(offset + 28, true);
     const extraLen = view.getUint16(offset + 30, true);
     const commentLen = view.getUint16(offset + 32, true);
@@ -372,11 +386,14 @@ function readZipEntries(bytes: Uint8Array): Map<string, Uint8Array> {
       const lExtraLen = view.getUint16(localHeaderOffset + 28, true);
       const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
       const slice = bytes.subarray(dataStart, dataStart + compSize);
-      if (method === 0) {
-        entries.set(name, slice);
-      } else if (method === 8) {
-        entries.set(name, inflateRaw(slice));
+      if (entries.has(name) || (method !== 0 && method !== 8)) continue;
+      const entryLimit = Math.min(24_000_000, remainingBytes);
+      if ((method === 0 ? slice.byteLength : uncompressedSize) > entryLimit) {
+        throw new DocumentSizeLimitError();
       }
+      const data = method === 0 ? slice : inflateRaw(slice, entryLimit);
+      remainingBytes -= data.byteLength;
+      entries.set(name, data);
     }
   }
   return entries;
@@ -400,6 +417,8 @@ function extractXmlTextRuns(xml: string): string {
   }
   return parts.join("");
 }
+
+const MAX_SHEET_COLUMNS = 1024;
 
 /** 读取 .xlsx 字节并展开为 TSV 文本（多工作表按序拼接） */
 export function parseXlsxToTsv(bytes: Uint8Array): string {
@@ -443,6 +462,14 @@ export function parseXlsxToTsv(bytes: Uint8Array): string {
         const refMatch = attrs.match(/\br="([A-Za-z]+\d+)"/);
         const typeMatch = attrs.match(/\bt="([^"]+)"/);
         const colIdx = refMatch ? colRefToIndex(refMatch[1]) : nextCol;
+        if (
+          !Number.isSafeInteger(colIdx) ||
+          colIdx < 0 ||
+          colIdx >= MAX_SHEET_COLUMNS
+        ) {
+          nextCol = MAX_SHEET_COLUMNS;
+          continue;
+        }
         nextCol = colIdx + 1;
 
         let val = "";

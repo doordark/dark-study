@@ -22,9 +22,13 @@ import {
   LazyHolidayShiftModal,
 } from "@/components/schedule/lazyScheduleModals";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
-import { useScheduleTools } from "@/store/useScheduleTools";
+import {
+  commitHolidayShift,
+  recordManualCourseChange,
+} from "@/services/assistantSchedule";
 import { useActiveSchedule, useStore } from "@/store/useStore";
 import { rgba } from "@/theme/hct";
+import { beginOverlayRouteHandoff, handoffOverlayToRoute } from "@/theme/navigationMotion";
 import { usePrismTheme, useScaledFont, type PrismThemeValue } from "@/theme/PrismThemeProvider";
 import type { Course } from "@/types";
 import { selectHaptic } from "@/utils/haptics";
@@ -118,6 +122,7 @@ function ScheduleEditSheetContent({
           chevron
           onPress={() => {
             selectHaptic();
+            beginOverlayRouteHandoff();
             onClose();
             onOpenEditor();
           }}
@@ -128,8 +133,7 @@ function ScheduleEditSheetContent({
           chevron
           onPress={() => {
             selectHaptic();
-            onClose();
-            router.push("/import");
+            handoffOverlayToRoute(onClose, () => router.push("/import"));
           }}
         />
         <PrismRow
@@ -141,6 +145,7 @@ function ScheduleEditSheetContent({
           chevron
           onPress={() => {
             selectHaptic();
+            beginOverlayRouteHandoff();
             onClose();
             onOpenHoliday();
           }}
@@ -195,8 +200,7 @@ function ScheduleEditSheetContent({
           size="md"
           fullWidth
           onPress={() => {
-            onClose();
-            router.push("/settings/schedule");
+            handoffOverlayToRoute(onClose, () => router.push("/settings/schedule"));
           }}
         />
       </View>
@@ -223,14 +227,14 @@ function ScheduleEditDialogs({
 }) {
   const schedule = useActiveSchedule();
   const addCourse = useStore((s) => s.addCourse);
-  const replaceActiveCourses = useStore((s) => s.replaceActiveCourses);
-  const setHolidayUndo = useScheduleTools((s) => s.setHolidayUndo);
   const now = useForegroundClock(30_000, editorOpen);
   const { clampedWeek, totalWeeks } = getSemesterStatus(schedule, now);
 
-  const handleSaveCourse = (draft: Omit<Course, "id"> & { id?: string }) => {
+  const handleSaveCourse = (draft: Omit<Course, "id"> & { id?: string }, _targetWeeks?: number[], additionalWeekdays?: number[]) => {
     try {
-      addCourse(draft);
+      const scheduleBefore = schedule;
+      addCourse(draft, additionalWeekdays);
+      recordManualCourseChange(scheduleBefore, `添加课程 · ${draft.name}`);
       onCloseEditor();
     } catch (error) {
       prismAlert(
@@ -241,16 +245,7 @@ function ScheduleEditDialogs({
   };
 
   const handleApplyHolidayShift = (nextCourses: Course[], summary: string) => {
-    const prevCourses = schedule.courses.map((c) => ({
-      ...c,
-      weeks: [...c.weeks],
-    }));
-    replaceActiveCourses(nextCourses);
-    setHolidayUndo({
-      scheduleId: schedule.id,
-      prevCourses,
-      summary,
-    });
+    commitHolidayShift(schedule, nextCourses, summary);
     onCloseHoliday();
   };
 
@@ -265,6 +260,7 @@ function ScheduleEditDialogs({
             periods={schedule.periods}
             currentWeek={clampedWeek}
             totalWeeks={totalWeeks}
+            exceptionSchedule={schedule}
             onClose={onCloseEditor}
             onSave={handleSaveCourse}
           />

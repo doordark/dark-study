@@ -6,9 +6,9 @@ import { appendEpisode } from './farmPersonaMemory';
 export type FocusDurationMin = 15 | 25 | 45;
 
 export const FOCUS_PRESETS: { minutes: FocusDurationMin; label: string; coins: number; growthBoostMin: number }[] = [
-  { minutes: 15, label: '15 分钟小憩专注', coins: 22, growthBoostMin: 18 },
-  { minutes: 25, label: '25 分钟番茄自习', coins: 40, growthBoostMin: 35 },
-  { minutes: 45, label: '45 分钟深度沉浸', coins: 78, growthBoostMin: 70 },
+  { minutes: 15, label: '15 分钟小憩专注', coins: 10, growthBoostMin: 20 },
+  { minutes: 25, label: '25 分钟番茄自习', coins: 20, growthBoostMin: 40 },
+  { minutes: 45, label: '45 分钟深度沉浸', coins: 38, growthBoostMin: 75 },
 ];
 
 export interface FocusNote {
@@ -86,8 +86,8 @@ export function settleFocusSession(options: {
   const lead = picked[0];
 
   const preset = FOCUS_PRESETS.find(p => p.minutes === minutes);
-  const rewardCoins = preset ? preset.coins : Math.max(12, Math.round(minutes * 1.6));
-  const growthBoostMin = preset ? preset.growthBoostMin : Math.max(10, Math.round(minutes * 1.4));
+  const rewardCoins = preset ? preset.coins : Math.max(6, Math.round(minutes * 0.8));
+  const growthBoostMin = preset ? preset.growthBoostMin : Math.max(12, Math.round(minutes * 1.6));
   const rewardCompost = minutes >= 25 ? 1 : 0;
 
   const date = realDate(at);

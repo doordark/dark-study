@@ -81,6 +81,7 @@ export interface StudyProgressState extends StudyProgressSnapshot {
   ) => PendingFarmReward;
   /** 原子化取出并清空所有待结算的doordoor农场学习奖励 */
   claimPendingFarmRewards: () => PendingFarmReward[];
+  acknowledgeFarmRewards: (ids: ReadonlySet<string>) => void;
   /** 启动一轮持久化番茄专注或 5 分钟短休 */
   startFocusSession: (options: StartFocusSessionOptions) => ActiveFocusSession;
   /** 暂停当前专注/短休会话，保留精准剩余秒数 */
@@ -275,6 +276,11 @@ export const useStudyProgress = create<StudyProgressState>()(
         return claimed;
       },
 
+      acknowledgeFarmRewards: ids =>
+        set(state => state.pendingFarmRewards.some(reward => ids.has(reward.id))
+          ? { pendingFarmRewards: state.pendingFarmRewards.filter(reward => !ids.has(reward.id)) }
+          : state),
+
       startFocusSession: (options) => {
         const now =
           typeof options.now === "number" && Number.isFinite(options.now)
@@ -417,7 +423,10 @@ export const useStudyProgress = create<StudyProgressState>()(
         }
 
         const safeMin = Math.max(1, Math.min(240, settledMinutes));
-        const reward = buildFarmRewardForFocus(safeMin, current.courseName, ts);
+        const reward = {
+          ...buildFarmRewardForFocus(safeMin, current.courseName, ts),
+          id: "focus-session:" + current.id,
+        };
         const log: CourseFocusLog = {
           id: makeProgressId("foc", ts),
           courseKey: current.courseKey,

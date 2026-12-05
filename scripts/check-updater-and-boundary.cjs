@@ -370,7 +370,7 @@ async function testVerifyAndDownloadAndStore() {
   assert.equal(await updaterLegacyOnly.verifyApk('file:///cache/large.apk', largeHash), true);
   assert.equal(legacyReads[1].position, legacyReads[0].length, 'legacy reads advance by offset');
 
-  // Path C: minimal mock (only getInfoAsync) gracefully skips magic check when no hash required
+  // Path C: metadata alone is insufficient when the file cannot be read.
   const updaterMinimal = createLoader({
     'expo-constants': {},
     'expo-file-system/legacy': {
@@ -379,7 +379,7 @@ async function testVerifyAndDownloadAndStore() {
     'expo-intent-launcher': {},
     'react-native': { Platform: { OS: 'android' } },
   })('src/services/updater.ts');
-  assert.equal(await updaterMinimal.verifyApk('file:///cache/stub.apk'), true, 'minimal stub skips magic check cleanly');
+  assert.equal(await updaterMinimal.verifyApk('file:///cache/stub.apk'), false, 'verification requires readable bytes');
   assert.equal(await updaterMinimal.verifyApk('file:///cache/stub.apk', validSha256), false, 'minimal stub rejects when SHA-256 is required but unreadable');
 
   // Test createApkDownload: mirror fallback + SHA-256 check + delete on mismatch
@@ -618,6 +618,8 @@ async function testVerifyAndDownloadAndStore() {
   // Test useUpdateTask automatic route detection in check() & download() + sha256 wiring
   const recordedCalls = { downloadOpts: null, verifyArgs: null, fetchOpts: null, probedUrls: [] };
   const storeMod = createLoader({
+    'react-native': {},
+    '@/services/nativeUpdater': { nativeUpdater: null },
     '@/services/updater': {
       detectFastestUpdateRoute: async (probeUrl) => {
         recordedCalls.probedUrls.push(probeUrl ?? 'default');
@@ -696,6 +698,66 @@ async function testVerifyAndDownloadAndStore() {
     'SettingsScreen/SettingsShared must remove UPDATE_MIRRORS references',
   );
   assert.ok(settingsSrc.includes('自动择优选择最快线路检查与下载'), 'SettingsShared UpdateCard must show automatic route hint');
+}
+
+async function testNativeUpdateRestoration() {
+  const release = {
+    version: '4.0.0',
+    apkUrl: 'https://github.com/doordark/dark-study/releases/download/v4.0.0/app-release.apk',
+    apkSize: 100,
+    sha256: 'a'.repeat(64),
+  };
+  const initial = {
+    id: 'persisted-job', release: JSON.stringify(release),
+    phase: 'downloading', bytes: 42, size: 100, message: '',
+  };
+  let current = initial;
+  let onAppState;
+  let resumes = 0;
+  let reads = 0;
+  const installer = [];
+  const nativeUpdater = {
+    getState: async () => { reads++; return current; },
+    resume: async () => { resumes++; },
+    prepareInstall: async (id) => {
+      assert.equal(id, initial.id);
+      return 'content://test/verified';
+    },
+  };
+  const { useUpdateTask, watchNativeUpdate } = createLoader({
+    'react-native': { AppState: {
+      currentState: 'active',
+      addEventListener: (_event, listener) => {
+        onAppState = listener;
+        return { remove: () => {} };
+      },
+    } },
+    '@/services/nativeUpdater': { nativeUpdater },
+    '@/services/updater': {
+      isNewer: () => true,
+      verifyApk: () => { assert.fail('the verified APK must not be hashed again in JS'); },
+      installApk: async (uri) => { installer.push(uri); },
+    },
+  })('src/store/useUpdateTask.ts');
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const stop = watchNativeUpdate();
+  try {
+    await tick();
+    assert.equal(useUpdateTask.getState().progress, .42);
+    assert.equal(resumes, 1);
+    onAppState('background');
+    const before = reads;
+    current = { ...initial, phase: 'downloaded', bytes: 100 };
+    await tick();
+    assert.equal(reads, before);
+    onAppState('active');
+    await tick();
+    assert.equal(useUpdateTask.getState().phase, 'downloaded');
+    await useUpdateTask.getState().install();
+    assert.deepEqual(installer, ['content://test/verified']);
+  } finally {
+    stop();
+  }
 }
 
 async function testErrorBoundaryAndLayout() {
@@ -805,8 +867,8 @@ async function testErrorBoundaryAndLayout() {
   assert.match(layoutSrc, /import\s+\{\s*AppErrorBoundary\s*\}\s+from\s+["']@\/components\/AppErrorBoundary["']/);
   assert.match(
     layoutSrc,
-    /<AppErrorBoundary\s+isDark=\{isDark\}\s+onGoHome=\{\(\)\s*=>\s*router\.replace\(["']\/["']\)\}>[\s\S]*<Stack[\s\S]*<\/Stack>[\s\S]*<\/AppErrorBoundary>/,
-    '_layout.tsx must wrap <Stack> with <AppErrorBoundary isDark={isDark} onGoHome={() => router.replace("/")}>',
+    /<AppErrorBoundary\s+isDark=\{isDark\}(?:\s+primaryColor=\{primaryColor\})?\s+onGoHome=\{\(\)\s*=>\s*router\.replace\(["']\/["']\)\}>[\s\S]*<Stack[\s\S]*<\/Stack>[\s\S]*<\/AppErrorBoundary>/,
+    '_layout.tsx must wrap <Stack> with <AppErrorBoundary isDark={isDark} primaryColor={primaryColor} onGoHome={() => router.replace("/")}>',
   );
   for (const requiredToken of [
     'key={`navigation-${dataRevision}`}',
@@ -824,6 +886,7 @@ async function run() {
   await testSha256();
   await testUpdateConfigAndExtract();
   await testVerifyAndDownloadAndStore();
+  await testNativeUpdateRestoration();
   await testErrorBoundaryAndLayout();
   console.log(
     'Updater & ErrorBoundary checks passed: NIST/chunked SHA-256, checksum extraction, mirror URL/fallback, APK ZIP+SHA-256 verification, AppErrorBoundary dark/light recovery & _layout integration.',

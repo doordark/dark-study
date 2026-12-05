@@ -11,7 +11,7 @@ import {
 import { PrismButton } from "@/components/prism/PrismButton";
 import { PrismChip } from "@/components/prism/PrismChip";
 import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
-import { PrismSheet } from "@/components/prism/PrismSheet";
+import { PrismSheet, useSheetPresence } from "@/components/prism/PrismSheet";
 import { rgba } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
@@ -46,13 +46,20 @@ function pad2(n: number): string {
  * 主题同款液态玻璃时间选择器：
  * 双栏小时/分钟滚动列表 + 常用整 5 分钟快捷点选，风格与课程主题一致。
  */
-export function PrismTimePickerSheet({
+export function PrismTimePickerSheet(props: PrismTimePickerSheetProps) {
+  const sheet = useSheetPresence(props.visible);
+  if (!sheet.present) return null;
+  return <PrismTimePickerSheetBody {...props} onExited={sheet.onExited} />;
+}
+
+function PrismTimePickerSheetBody({
   visible,
   value,
   title = "选择时间",
   onConfirm,
   onClose,
-}: PrismTimePickerSheetProps) {
+  onExited,
+}: PrismTimePickerSheetProps & { onExited: () => void }) {
   const { isDark, colorScheme } = usePrismTheme();
   const blockFill = usePrismNestedFill("block");
   const insetFill = usePrismNestedFill("inset");
@@ -101,7 +108,7 @@ export function PrismTimePickerSheet({
   };
 
   return (
-    <PrismSheet visible={visible} onClose={onClose} title={title}>
+    <PrismSheet visible={visible} onClose={onClose} onExited={onExited} title={title}>
       <View style={styles.root}>
         {/* 当前选择时刻预览 */}
         <View

@@ -40,15 +40,19 @@ import {
 } from "@/utils/grades";
 
 export interface ScheduleGradeImportModalProps {
+  visible?: boolean;
   defaultYearId: string;
   defaultSemester: SemesterKind;
   onClose: () => void;
+  onExited?: () => void;
 }
 
 export function ScheduleGradeImportModal({
+  visible = true,
   defaultYearId,
   defaultSemester,
   onClose,
+  onExited,
 }: ScheduleGradeImportModalProps) {
   const { isDark, colorScheme } = usePrismTheme();
   const subSize = useScaledFont(12);
@@ -250,8 +254,9 @@ export function ScheduleGradeImportModal({
 
   return (
     <PrismSheet
-      visible
+      visible={visible}
       onClose={onClose}
+      onExited={onExited}
       title="从课表一键结课导入"
       maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
     >

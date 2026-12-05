@@ -6,6 +6,7 @@ import { Image, Modal, Platform, Pressable, StyleSheet, Text, View } from "react
 import Animated, {
   FadeIn,
   useAnimatedStyle,
+  useReducedMotion,
   type SharedValue,
 } from "react-native-reanimated";
 
@@ -23,6 +24,7 @@ import {
   useScaledFont,
 } from "@/theme/PrismThemeProvider";
 import { AppCorner, resolveSurfaceColor } from "@/theme/prismTokens";
+import { handoffOverlayToRoute } from "@/theme/navigationMotion";
 import { tapHaptic } from "@/utils/haptics";
 import type { WhaleAgentConfig, WhaleThinkingMode } from "@/utils/whalePersona";
 
@@ -240,6 +242,7 @@ function AssistantCompanionPopoverInner({
   onFeed,
 }: AssistantCompanionPopoverProps) {
   const { colorScheme, useLegacyBackdrop } = usePrismTheme();
+  const reducedMotion = useReducedMotion();
   const nameSize = useScaledFont(15.5);
   const lineSize = useScaledFont(11.5);
   const pageSurface = resolveSurfaceColor(colorScheme, "page");
@@ -469,7 +472,7 @@ function AssistantCompanionPopoverInner({
           {/* 2. 柔光角色台词反馈条（点头像/摸头/喂饭实时互动，告别生硬黑框） */}
           <Animated.View
             key={popoverLineKey}
-            entering={FadeIn.duration(180)}
+            entering={reducedMotion ? undefined : FadeIn.duration(180)}
             style={{
               marginTop: 11,
               borderRadius: AppCorner.md,
@@ -728,7 +731,7 @@ function AssistantCompanionPopoverInner({
               <TactilePressable
                 accessibilityRole="switch"
                 accessibilityState={{ checked: whaleAgent.webSearchEnabled }}
-                accessibilityLabel="DeepSeek 官方联网搜索"
+                accessibilityLabel="联网搜索"
                 onPress={() => {
                   tapHaptic();
                   onUpdateWhaleAgent({
@@ -768,7 +771,7 @@ function AssistantCompanionPopoverInner({
                       : colorScheme.onSurfaceVariant,
                   }}
                 >
-                  官方联网 {whaleAgent.webSearchEnabled ? "开" : "关"}
+                  联网搜索 {whaleAgent.webSearchEnabled ? "开" : "关"}
                 </Text>
               </TactilePressable>
 
@@ -862,8 +865,7 @@ function AssistantCompanionPopoverInner({
               accent={colorScheme.primary}
               isDark={isDark}
               onPress={() => {
-                onClose();
-                router.push("/whale-settings");
+                handoffOverlayToRoute(onClose, () => router.push("/whale-settings"));
               }}
             />
           </View>
@@ -900,6 +902,8 @@ export function AssistantOverlays({
   preview,
   onClosePreview,
 }: AssistantOverlaysProps) {
+  const reducedMotion = useReducedMotion();
+
   return (
     <>
       {/* 召唤动效：闪亮登场 + 施法变身 */}
@@ -908,20 +912,19 @@ export function AssistantOverlays({
       {/* 退场动效：摆尾钻回水里，结束后收回鲸鱼人格 */}
       {leaveFx ? <WhaleLeaveFX onDone={onLeaveDone} /> : null}
 
-      {scheduleChange ? (
-        <ScheduleChangeDialog
-          preview={scheduleChange.preview}
-          onClose={onCloseScheduleChange}
-          onApplied={onAppliedScheduleChange}
-        />
-      ) : null}
+      <ScheduleChangeDialog
+        visible={Boolean(scheduleChange)}
+        preview={scheduleChange?.preview ?? null}
+        onClose={onCloseScheduleChange}
+        onApplied={onAppliedScheduleChange}
+      />
 
       {/* 生成图全屏预览（仅在打开预览时挂载 Modal） */}
       {preview ? (
         <Modal
           visible
           transparent
-          animationType="fade"
+          animationType={reducedMotion ? "none" : "fade"}
           statusBarTranslucent
           onRequestClose={onClosePreview}
         >

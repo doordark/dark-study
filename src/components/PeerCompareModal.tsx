@@ -1,5 +1,8 @@
+import { Collapse } from "@/components/Collapse";
+import { PeerScheduleScanner } from "@/components/PeerScheduleScanner";
 import { UNIFIED_SHEET_HEIGHT_RATIO } from "@/components/prism/PrismSheet";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import * as Clipboard from "expo-clipboard";
 import React, { useMemo, useState } from "react";
 import {
   Pressable,
@@ -10,7 +13,7 @@ import {
   TextInput,
   View,
 } from "react-native";
-import Svg, { Rect } from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 
 import {
   PrismButton,
@@ -34,7 +37,6 @@ import {
 } from "@/utils/haptics";
 import { generateQrMatrix, type QrMatrix } from "@/utils/qrMatrix";
 import {
-  buildCompactQrSummary,
   computeCommonFreeSlots,
   encodeScheduleShareCode,
   slotCellKey,
@@ -53,61 +55,40 @@ export interface PeerCompareModalProps {
 
 type ModalTab = "radar" | "share";
 
-interface QrRunRect {
-  key: string;
-  x: number;
-  y: number;
-  w: number;
-}
-
 const QR_QUIET_ZONE = 4;
-const QR_DISPLAY_SIZE = 204;
+const QR_DISPLAY_SIZE = 236;
 
-function buildQrRunRects(matrix: QrMatrix): QrRunRect[] {
-  const rects: QrRunRect[] = [];
-  for (let r = 0; r < matrix.size; r++) {
-    const row = matrix.modules[r];
-    let c = 0;
-    while (c < matrix.size) {
-      if (!row[c]) {
-        c++;
+function buildQrPath(matrix: QrMatrix): string {
+  const runs: string[] = [];
+  for (const [y, row] of matrix.modules.entries()) {
+    let x = 0;
+    while (x < row.length) {
+      if (!row[x]) {
+        x++;
         continue;
       }
-      const start = c;
-      while (c < matrix.size && row[c]) c++;
-      rects.push({
-        key: `${r}-${start}`,
-        x: QR_QUIET_ZONE + start,
-        y: QR_QUIET_ZONE + r,
-        w: c - start,
-      });
+      const start = x;
+      while (row[x]) x++;
+      const width = x - start;
+      runs.push(`M${start + QR_QUIET_ZONE} ${y + QR_QUIET_ZONE}h${width}v1h-${width}z`);
     }
   }
-  return rects;
+  return runs.join("");
 }
 
 function QrCodeSvg({ matrix }: { matrix: QrMatrix }) {
   const viewSize = matrix.size + QR_QUIET_ZONE * 2;
-  const rects = useMemo(() => buildQrRunRects(matrix), [matrix]);
+  const path = useMemo(() => buildQrPath(matrix), [matrix]);
 
   return (
-    <View style={styles.qrFrame}>
-      <Svg
-        width={QR_DISPLAY_SIZE}
-        height={QR_DISPLAY_SIZE}
-        viewBox={`0 0 ${viewSize} ${viewSize}`}
-      >
-        <Rect x={0} y={0} width={viewSize} height={viewSize} fill="#FFFFFF" />
-        {rects.map((item) => (
-          <Rect
-            key={item.key}
-            x={item.x}
-            y={item.y}
-            width={item.w + 0.03}
-            height={1.04}
-            fill="#0F172A"
-          />
-        ))}
+    <View
+      style={styles.qrFrame}
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel="整学期课表二维码"
+    >
+      <Svg width="100%" height="100%" viewBox={`0 0 ${viewSize} ${viewSize}`}>
+        <Path d={path} fill="#0F172A" />
       </Svg>
     </View>
   );
@@ -129,15 +110,16 @@ export function PeerCompareModal({
       title="好友课表 · 空课雷达"
       maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
     >
-      <PeerCompareModalBody schedule={schedule} currentWeek={currentWeek} />
+      <PeerCompareModalBody visible={visible} schedule={schedule} currentWeek={currentWeek} />
     </PrismSheet>
   );
 }
 
 function PeerCompareModalBody({
+  visible,
   schedule,
   currentWeek,
-}: Pick<PeerCompareModalProps, "schedule" | "currentWeek">) {
+}: Pick<PeerCompareModalProps, "visible" | "schedule" | "currentWeek">) {
   const { isDark, colorScheme } = usePrismTheme();
   const blockSurface = usePrismNestedFill("block");
   const insetSurface = usePrismNestedFill("inset");
@@ -164,6 +146,7 @@ function PeerCompareModalBody({
   const [selectedCellKey, setSelectedCellKey] = useState<string | null>(null);
   const [myShareNickname, setMyShareNickname] = useState("");
   const [shareFeedback, setShareFeedback] = useState("");
+  const [showFullCode, setShowFullCode] = useState(false);
 
   const radar = useMemo(
     () =>
@@ -181,23 +164,13 @@ function PeerCompareModalBody({
   }, [selectedCellKey, radar.cellMap]);
 
   const fullShareCode = useMemo(
-    () =>
-      encodeScheduleShareCode(schedule, myShareNickname.trim() || undefined),
-    [schedule, myShareNickname],
+    () => tab === "share" ? encodeScheduleShareCode(schedule, myShareNickname) : "",
+    [tab, schedule, myShareNickname],
   );
-
-  const qrPayload = useMemo(
-    () =>
-      buildCompactQrSummary(
-        schedule,
-        selectedWeek,
-        myShareNickname.trim() || undefined,
-      ),
-    [schedule, selectedWeek, myShareNickname],
+  const qrMatrix = useMemo(
+    () => fullShareCode ? generateQrMatrix(fullShareCode) : null,
+    [fullShareCode],
   );
-
-  const qrMatrix = useMemo(() => generateQrMatrix(qrPayload), [qrPayload]);
-  const qrIsFullSemester = qrPayload === fullShareCode;
 
   const activePeers = useMemo(() => peers.filter((p) => p.active), [peers]);
   const hasStartDateMismatch = useMemo(
@@ -209,11 +182,11 @@ function PeerCompareModalBody({
     [activePeers, schedule.startDate],
   );
 
-  const handleImport = () => {
+  const importCode = (code: string): string | null => {
     setImportError("");
     setImportSuccess("");
     try {
-      const added = importPeerFromCode(codeInput, nicknameInput);
+      const added = importPeerFromCode(code, nicknameInput);
       successHaptic();
       setCodeInput("");
       setNicknameInput("");
@@ -221,11 +194,23 @@ function PeerCompareModalBody({
       setImportSuccess(
         `已导入「${added.nickname}」的课表（${added.courses.length} 条排课）`,
       );
+      return null;
     } catch (error) {
       warnHaptic();
-      setImportError(
-        error instanceof Error ? error.message : "口令解析失败，请检查后重试",
-      );
+      return error instanceof Error ? error.message : "口令解析失败，请检查后重试";
+    }
+  };
+
+  const handleCopyCode = async () => {
+    try {
+      if (!await Clipboard.setStringAsync(fullShareCode)) {
+        throw new Error("Clipboard unavailable");
+      }
+      successHaptic();
+      setShareFeedback("已复制整学期口令");
+    } catch {
+      setShowFullCode(true);
+      setShareFeedback("请长按口令复制");
     }
   };
 
@@ -250,16 +235,15 @@ function PeerCompareModalBody({
     const nickLabel = myShareNickname.trim()
       ? `${myShareNickname.trim()}的`
       : "我的";
-    const message = `这是${nickLabel} Dark Study 课表（${schedule.name}），复制整段到 Dark Study「空课对比」粘贴即可对比共同空课：\n${fullShareCode}`;
+    const message = `${nickLabel}课表 · ${schedule.name}\n复制到 Dark Study「好友课表」导入\n${fullShareCode}`;
     try {
       await Share.share({
         title: `${schedule.name} 课表口令`,
         message,
       });
-      setShareFeedback("已调起系统分享面板，可发送给微信 / QQ 好友");
     } catch {
       warnHaptic();
-      setShareFeedback("未能打开系统分享，长按上方口令即可手动复制");
+      setShareFeedback("未能打开系统分享，可复制口令发送");
     }
   };
 
@@ -307,7 +291,7 @@ function PeerCompareModalBody({
         {schedule.name} ·{" "}
         {activePeers.length > 0
           ? `共 ${radar.totalPeople} 人参与第 ${selectedWeek} 周比对`
-          : "导入好友 DS1 口令，一键找出共同空课"}
+          : "扫码或粘贴口令，查看共同空课"}
       </Text>
 
       <PrismSegmentedControl
@@ -337,7 +321,7 @@ function PeerCompareModalBody({
                 比对成员（点击切换参与）
               </Text>
               <PrismChip
-                label={showImportForm ? "收起导入" : "导入好友口令"}
+                label={showImportForm ? "收起导入" : "导入好友课表"}
                 icon={showImportForm ? "chevron-up" : "add"}
                 size="sm"
                 selected={showImportForm}
@@ -485,12 +469,12 @@ function PeerCompareModalBody({
               </View>
             ) : null}
 
-            {showImportForm ? (
+            <Collapse open={showImportForm}>
               <View style={styles.importForm}>
                 <TextInput
                   value={nicknameInput}
                   onChangeText={setNicknameInput}
-                  placeholder="好友昵称（可选，如：对象 / 室友A）"
+                  placeholder="好友昵称（可选）"
                   placeholderTextColor={colorScheme.onSurfaceVariant}
                   maxLength={24}
                   style={[
@@ -501,13 +485,14 @@ function PeerCompareModalBody({
                     },
                   ]}
                 />
+                {visible ? <PeerScheduleScanner onImport={importCode} /> : null}
                 <TextInput
                   value={codeInput}
                   onChangeText={(v) => {
                     setCodeInput(v);
                     if (importError) setImportError("");
                   }}
-                  placeholder="粘贴好友发来的 DS1:... 课表口令（可直接粘贴整段微信/QQ消息）"
+                  placeholder="粘贴课表口令或好友发来的整段消息"
                   placeholderTextColor={colorScheme.onSurfaceVariant}
                   multiline
                   numberOfLines={3}
@@ -522,15 +507,15 @@ function PeerCompareModalBody({
                   ]}
                 />
                 <PrismButton
-                  label="解析口令并加入空课比对"
+                  label="导入口令"
                   icon="sparkles-outline"
                   variant="filled"
                   size="section"
                   fullWidth
-                  onPress={handleImport}
+                  onPress={() => setImportError(importCode(codeInput) ?? "")}
                 />
               </View>
-            ) : null}
+            </Collapse>
 
             {importError ? (
               <Text
@@ -1022,8 +1007,11 @@ function PeerCompareModalBody({
             </Text>
             <TextInput
               value={myShareNickname}
-              onChangeText={setMyShareNickname}
-              placeholder="如：小明（好友导入时自动显示此称呼）"
+              onChangeText={(value) => {
+                setMyShareNickname(value);
+                setShareFeedback("");
+              }}
+              placeholder="好友导入时显示此昵称"
               placeholderTextColor={colorScheme.onSurfaceVariant}
               maxLength={24}
               style={[
@@ -1042,73 +1030,21 @@ function PeerCompareModalBody({
             padding={16}
             contentStyle={styles.qrCardInner}
           >
-            <View
-              style={[
-                styles.qrBadge,
-                {
-                  backgroundColor: qrIsFullSemester
-                    ? colorScheme.successContainer
-                    : colorScheme.primaryContainer,
-                },
-              ]}
-            >
-              <Ionicons
-                name="qr-code-outline"
-                size={13}
-                color={
-                  qrIsFullSemester
-                    ? colorScheme.onSuccessContainer
-                    : colorScheme.onPrimaryContainer
-                }
-              />
-              <Text
-                style={[
-                  styles.qrBadgeText,
-                  {
-                    color: qrIsFullSemester
-                      ? colorScheme.onSuccessContainer
-                      : colorScheme.onPrimaryContainer,
-                  },
-                ]}
-              >
-                {qrIsFullSemester
-                  ? "整学期完整课表二维码"
-                  : `第 ${selectedWeek} 周精简课表二维码`}
-              </Text>
-            </View>
-
-            {qrMatrix ? (
-              <QrCodeSvg matrix={qrMatrix} />
-            ) : (
-              <View
-                style={[styles.qrFallback, { backgroundColor: insetSurface }]}
-              >
-                <Ionicons
-                  name="alert-circle-outline"
-                  size={28}
-                  color={colorScheme.onSurfaceVariant}
-                />
-                <Text
-                  style={[
-                    styles.qrFallbackText,
-                    { color: colorScheme.onSurfaceVariant },
-                  ]}
-                >
-                  当前课表内容超出二维码容量，请直接使用下方课表口令分享
-                </Text>
-              </View>
-            )}
-
-            <Text
-              style={[
-                styles.qrHint,
-                { color: colorScheme.onSurfaceVariant },
-              ]}
-            >
-              {qrIsFullSemester
-                ? `QR Version ${qrMatrix?.version ?? "-"} · 扫码可获得完整整学期 DS1 口令`
-                : `整学期排课较多，二维码已自动压缩为第 ${selectedWeek} 周版本（QR V${qrMatrix?.version ?? "-"}）；分享整学期请使用下方口令`}
+            <Text style={[styles.sectionTitle, { color: colorScheme.onSurface }]}>
+              整学期课表二维码
             </Text>
+            {qrMatrix ? (
+              <>
+                <QrCodeSvg matrix={qrMatrix} />
+                <Text style={[styles.qrHint, { color: colorScheme.onSurfaceVariant }]}>
+                  让好友在 Dark Study 的「好友课表」里扫码
+                </Text>
+              </>
+            ) : (
+              <Text style={[styles.qrHint, { color: colorScheme.onSurfaceVariant }]}>
+                这份课表超出二维码容量，可复制或分享下方口令。
+              </Text>
+            )}
           </PrismCard>
 
           <PrismCard radius={AppCorner.listGroup} padding={14}>
@@ -1116,7 +1052,7 @@ function PeerCompareModalBody({
               <Text
                 style={[styles.sectionTitle, { color: colorScheme.onSurface }]}
               >
-                整学期课表口令（长按可选中复制）
+                整学期课表口令
               </Text>
               <Text
                 style={[
@@ -1124,35 +1060,38 @@ function PeerCompareModalBody({
                   { color: colorScheme.onSurfaceVariant },
                 ]}
               >
-                {schedule.courses.length} 条排课 · {fullShareCode.length} 字
+                {fullShareCode.length} 字符
               </Text>
             </View>
 
-            <View
-              style={[styles.shareCodeBox, { backgroundColor: insetSurface }]}
-            >
-              <ScrollView nestedScrollEnabled showsVerticalScrollIndicator>
-                <Text
-                  selectable
-                  style={[
-                    styles.shareCodeText,
-                    { color: colorScheme.onSurfaceVariant },
-                  ]}
-                >
-                  {fullShareCode}
-                </Text>
-              </ScrollView>
-            </View>
+            {showFullCode ? (
+              <View style={[styles.shareCodeBox, { backgroundColor: insetSurface }]}>
+                <ScrollView nestedScrollEnabled>
+                  <Text selectable style={[styles.shareCodeText, { color: colorScheme.onSurface }]}>
+                    {fullShareCode}
+                  </Text>
+                </ScrollView>
+              </View>
+            ) : null}
 
-            <PrismButton
-              label="发送课表口令给微信 / QQ 好友"
-              icon="share-social-outline"
-              variant="filled"
-              size="md"
-              fullWidth
-              onPress={handleShareCode}
-              style={styles.shareBtn}
-            />
+            <View style={styles.shareActions}>
+              <PrismButton
+                label="复制口令"
+                icon="copy-outline"
+                variant="tonal"
+                size="section"
+                style={styles.flexOne}
+                onPress={handleCopyCode}
+              />
+              <PrismButton
+                label="分享口令"
+                icon="share-social-outline"
+                variant="filled"
+                size="section"
+                style={styles.flexOne}
+                onPress={handleShareCode}
+              />
+            </View>
 
             {shareFeedback ? (
               <Text
@@ -1492,40 +1431,16 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   qrFrame: {
-    padding: 12,
-    borderRadius: 20,
+    marginTop: 12,
+    width: QR_DISPLAY_SIZE,
+    maxWidth: "100%",
+    aspectRatio: 1,
+    borderRadius: AppCorner.md,
+    overflow: "hidden",
     backgroundColor: "#FFFFFF",
-    alignItems: "center",
-    justifyContent: "center",
   },
   qrCardInner: {
     alignItems: "center",
-  },
-  qrBadge: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    borderRadius: AppCorner.full,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    marginBottom: 12,
-  },
-  qrBadgeText: {
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  qrFallback: {
-    width: QR_DISPLAY_SIZE,
-    height: QR_DISPLAY_SIZE,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 16,
-  },
-  qrFallbackText: {
-    marginTop: 8,
-    textAlign: "center",
-    fontSize: 11.5,
   },
   qrHint: {
     marginTop: 10,
@@ -1546,7 +1461,9 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 16,
   },
-  shareBtn: {
+  shareActions: {
+    flexDirection: "row",
+    gap: 8,
     marginTop: 12,
   },
   shareFeedback: {

@@ -147,22 +147,22 @@ async function run() {
   const r15 = progress.buildFarmRewardForFocus(15, "高等数学", baseAt);
   const r25 = progress.buildFarmRewardForFocus(25, "高等数学", baseAt);
   const r45 = progress.buildFarmRewardForFocus(45, "高等数学", baseAt);
-  assert.equal(r15.coins, 18);
+  assert.equal(r15.coins, 9);
   assert.equal(r15.growthBoostMin, 15);
   assert.equal(r15.source, "focus");
-  assert.equal(r25.coins, 32);
+  assert.equal(r25.coins, 16);
   assert.equal(r25.growthBoostMin, 25);
-  assert.equal(r45.coins, 60);
+  assert.equal(r45.coins, 30);
   assert.equal(r45.growthBoostMin, 45);
 
   const hwReward = progress.buildFarmRewardForTask("homework", "第三章习题", baseAt);
   const revReward = progress.buildFarmRewardForTask("review", "期中复习", baseAt);
   const examReward = progress.buildFarmRewardForTask("exam", "高数期末", baseAt);
-  assert.equal(hwReward.coins, 15);
+  assert.equal(hwReward.coins, 8);
   assert.equal(hwReward.source, "task");
-  assert.equal(revReward.coins, 20);
+  assert.equal(revReward.coins, 10);
   assert.equal(revReward.source, "task");
-  assert.equal(examReward.coins, 50);
+  assert.equal(examReward.coins, 25);
   assert.equal(examReward.source, "exam");
 
   /* 2. useStudyProgress Zustand store & atomic reward claiming */
@@ -195,7 +195,7 @@ async function run() {
     .getState()
     .recordCourseFocus(mathMon, 25, { at: baseAt });
   assert.equal(focusRes.log.minutes, 25);
-  assert.equal(focusRes.reward.coins, 32);
+  assert.equal(focusRes.reward.coins, 16);
   assert.equal(useStudyProgress.getState().focusLogs.length, 1);
 
   useStudyProgress.getState().queueTaskReward("homework", "线代习题", baseAt + 500);
@@ -255,10 +255,10 @@ async function run() {
 
   // Settlement math
   const settlement = farmStudyLink.applyPendingRewardsToFarmCoins(100, claimed);
-  assert.equal(settlement.totalCoins, 32 + 15 + 50);
-  assert.equal(settlement.nextCoins, 197);
+  assert.equal(settlement.totalCoins, 16 + 8 + 25);
+  assert.equal(settlement.nextCoins, 149);
   assert.equal(settlement.totalGrowthMin, 25 + 10 + 40);
-  assert.match(settlement.summary, /\+97 dark币/);
+  assert.match(settlement.summary, /\+49 dark币/);
   const emptySettle = farmStudyLink.applyPendingRewardsToFarmCoins(100, []);
   assert.equal(emptySettle.nextCoins, 100);
   assert.equal(emptySettle.totalCoins, 0);
@@ -464,6 +464,39 @@ async function run() {
   const reCollected = await backupSvc.collectBackup();
   assert.equal(reCollected.data["dark-study-study-progress"].state.focusLogs.length, 1);
   assert.equal(reCollected.data["dark-study-peer-schedules"].state.peers.length, 1);
+
+  const { useStore: tasks } = load("src/store/useStore.ts");
+  await tasks.persist.rehydrate();
+  const taskId = tasks.getState().addCourseTask({ title: "存档验收", type: "homework", dueAt: Date.now() + 3600000, reminder: 0 });
+  tasks.getState().toggleCourseTask(taskId);
+  const { flushPendingWrites } = load("src/utils/coalescedWriter.ts");
+  await flushPendingWrites();
+  const persisted = JSON.parse(disk.get("dark-study-storage")).state;
+  assert(persisted.courseTasks.find(task => task.id === taskId).completedAt);
+  assert.equal(persisted.taskFarmRewards.length, 1, "completion and reward share a single store write");
+  const pending = tasks.getState().taskFarmRewards;
+  const { planStudyRewardSettlement } = load("src/utils/farmStudyLink.ts");
+  const taskSettlement = planStudyRewardSettlement([], pending);
+  const replay = planStudyRewardSettlement(taskSettlement.appliedIds, pending);
+  assert.equal(replay.totalCoins, 0);
+  const writer = load("src/services/farmSaveStorage.ts").createFarmSaveWriter("dark-study-farm");
+  const originalSet = storage.setItem;
+  let resume;
+  const blocked = new Promise(resolve => { resume = resolve; });
+  storage.setItem = async (key, value) => {
+    if (key === "dark-study-farm") await blocked;
+    await originalSet(key, value);
+  };
+  writer.save({ v: 4, coins: taskSettlement.totalCoins, appliedStudyRewardIds: taskSettlement.appliedIds }, pending);
+  assert.equal(tasks.getState().taskFarmRewards.length, 1);
+  resume();
+  await writer.flush();
+  await flushPendingWrites();
+  assert.equal(tasks.getState().taskFarmRewards.length, 0);
+  assert.equal(JSON.parse(disk.get("dark-study-farm")).coins, taskSettlement.totalCoins);
+  tasks.getState().toggleCourseTask(taskId);
+  tasks.getState().toggleCourseTask(taskId);
+  assert.equal(tasks.getState().taskFarmRewards.length, 0, "reopening and completing the same task cannot duplicate its reward");
 
   console.log(
     "PASS: studyProgress redline/rewards, useStudyProgress atomic claims, farmStudyLink progress & coin settlement, and backup/rehydration of P2 modules & settings",

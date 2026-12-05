@@ -10,6 +10,7 @@ import {
 } from "react-native";
 
 import { PrismButton, PrismSheet, PrismTextField } from "@/components/prism";
+import { useSheetPresence } from "@/components/prism/PrismSheet";
 import { hexToRgb, normalizeHexColor, rgbToHex } from "@/theme/hct";
 import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
@@ -63,8 +64,10 @@ export function ColorPickerSheet({
   onClose,
   ...picker
 }: ColorPickerSheetProps) {
+  const sheet = useSheetPresence(visible);
+  if (!sheet.present) return null;
   return (
-    <PrismSheet visible={visible} title={title} onClose={onClose}>
+    <PrismSheet visible={visible} title={title} onClose={onClose} onExited={sheet.onExited}>
       <ColorPicker key={picker.initialColor} {...picker} />
     </PrismSheet>
   );

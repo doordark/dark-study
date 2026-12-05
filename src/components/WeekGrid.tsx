@@ -1,3 +1,4 @@
+import { LinearGradient } from "expo-linear-gradient";
 import React, { useMemo, useState } from "react";
 import {
   Pressable,
@@ -31,6 +32,7 @@ import { getDockBottomClearance } from "@/components/prism";
 import { PrismPill } from "@/components/prism/PrismPill";
 import { PrismSelectionTrack } from "@/components/prism/PrismSelectionTrack";
 import { coursePalette, WEEKDAY_LABELS } from "@/constants/palette";
+import { useSettings } from "@/store/useSettings";
 import { getColorTone, hctToHex, hexToHct, rgba } from "@/theme/hct";
 import { usePrismTheme } from "@/theme/PrismThemeProvider";
 import type { Course, Period } from "@/types";
@@ -125,7 +127,9 @@ export const WeekGrid = React.memo(function WeekGrid({
   onPickEmptySlot,
   onWeekChange,
 }: WeekGridProps) {
-  const { isDark, colorScheme, floatingNavBar } = usePrismTheme();
+  const { isDark, colorScheme, floatingNavBar, minimalMode } = usePrismTheme();
+  const material = useSettings((s) => s.material);
+  const showCourseAccentBar = useSettings((s) => s.showCourseAccentBar);
   const insets = useSafeAreaInsets();
   const bottomClearance = getDockBottomClearance(floatingNavBar, insets.bottom);
   const winW = useWindowDimensions().width;
@@ -826,9 +830,44 @@ export const WeekGrid = React.memo(function WeekGrid({
                           Math.min(7, Math.floor((contentH - metaH) / nameLineH)),
                         );
 
-                        const blockBg = isLive
+                        const isSolidBlock = isLive || (!minimalMode && material === "flat");
+                        const blockBg = isSolidBlock
                           ? resolveLiveBlockFill(palette.solid)
-                          : rgba(palette.solid, isDark ? 0.24 : 0.16);
+                          : minimalMode
+                            ? rgba(palette.solid, isDark ? 0.14 : 0.09)
+                            : material === "frosted"
+                              ? isDark
+                                ? "rgba(24,33,49,0.68)"
+                                : "rgba(255,255,255,0.68)"
+                              : material === "glass"
+                                ? rgba(palette.solid, isDark ? 0.26 : 0.18)
+                                : rgba(palette.solid, isDark ? 0.15 : 0.1);
+                        const blockBorderWidth = isConflict
+                          ? 1.2
+                          : isLive
+                            ? 1
+                            : minimalMode || material === "flat"
+                              ? 0
+                              : 0.9;
+                        const blockBorderColor = isConflict
+                          ? colorScheme.warning
+                          : isLive
+                            ? "#FFFFFF"
+                            : material === "frosted"
+                              ? isDark
+                                ? "rgba(255,255,255,0.22)"
+                                : "rgba(255,255,255,0.84)"
+                              : material === "glass"
+                                ? rgba(palette.solid, isDark ? 0.52 : 0.44)
+                                : rgba("#FFFFFF", isDark ? 0.24 : 0.7);
+                        const padLeft = showCourseAccentBar
+                          ? narrow
+                            ? 6.5
+                            : 8
+                          : narrow
+                            ? 3
+                            : 5;
+                        const padRight = narrow ? 2.5 : 4.5;
 
                         return (
                           <Pressable
@@ -851,25 +890,117 @@ export const WeekGrid = React.memo(function WeekGrid({
                               width: Math.max(12, laneW - 4),
                               height,
                               borderRadius: 12,
+                              borderCurve: "continuous",
                               overflow: "hidden",
                               backgroundColor: blockBg,
-                              borderLeftWidth: 3,
-                              borderLeftColor: isLive ? "#FFFFFF" : palette.solid,
-                              paddingHorizontal: (narrow ? 2.5 : 4.5),
+                              paddingLeft: padLeft,
+                              paddingRight: padRight,
                               paddingVertical: padY,
-                              borderWidth: isConflict ? 1.2 : isLive ? 1 : 0,
-                              borderColor: isConflict
-                                ? colorScheme.warning
-                                : "#FFFFFF",
+                              borderWidth: blockBorderWidth,
+                              borderColor: blockBorderColor,
                             }}
                           >
+                            {!isSolidBlock && !minimalMode && material === "frosted" ? (
+                              <LinearGradient
+                                pointerEvents="none"
+                                colors={[
+                                  rgba(palette.solid, isDark ? 0.28 : 0.18),
+                                  rgba(palette.solid, isDark ? 0.14 : 0.09),
+                                ]}
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 1, y: 1 }}
+                                style={StyleSheet.absoluteFill}
+                              />
+                            ) : !isSolidBlock && !minimalMode && material === "glass" ? (
+                              <>
+                                <LinearGradient
+                                  pointerEvents="none"
+                                  colors={[
+                                    isDark
+                                      ? "rgba(255,255,255,0.34)"
+                                      : "rgba(255,255,255,0.74)",
+                                    isDark
+                                      ? "rgba(255,255,255,0.06)"
+                                      : "rgba(255,255,255,0.14)",
+                                    "rgba(255,255,255,0)",
+                                  ]}
+                                  locations={[0, 0.45, 1]}
+                                  start={{ x: 0.5, y: 0 }}
+                                  end={{ x: 0.5, y: 1 }}
+                                  style={{
+                                    position: "absolute",
+                                    top: 0.5,
+                                    left: 1.5,
+                                    right: 1.5,
+                                    height: "46%",
+                                    borderTopLeftRadius: 10,
+                                    borderTopRightRadius: 10,
+                                    borderBottomLeftRadius: 12,
+                                    borderBottomRightRadius: 12,
+                                  }}
+                                />
+                                <LinearGradient
+                                  pointerEvents="none"
+                                  colors={[
+                                    "rgba(255,255,255,0)",
+                                    isDark
+                                      ? "rgba(255,255,255,0.14)"
+                                      : "rgba(255,255,255,0.44)",
+                                  ]}
+                                  start={{ x: 0.5, y: 0 }}
+                                  end={{ x: 0.5, y: 1 }}
+                                  style={{
+                                    position: "absolute",
+                                    bottom: 0.5,
+                                    left: 3,
+                                    right: 3,
+                                    height: "22%",
+                                    borderBottomLeftRadius: 10,
+                                    borderBottomRightRadius: 10,
+                                  }}
+                                />
+                              </>
+                            ) : !isSolidBlock && !minimalMode && material === "prism" ? (
+                              <LinearGradient
+                                pointerEvents="none"
+                                colors={[
+                                  isDark
+                                    ? "rgba(255,255,255,0.16)"
+                                    : "rgba(255,255,255,0.52)",
+                                  "rgba(255,255,255,0)",
+                                ]}
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 0.9, y: 0.9 }}
+                                style={StyleSheet.absoluteFill}
+                              />
+                            ) : null}
+
+                            {showCourseAccentBar ? (
+                              <View
+                                pointerEvents="none"
+                                style={{
+                                  position: "absolute",
+                                  left: 2.5,
+                                  top: 4,
+                                  bottom: 4,
+                                  width: narrow ? 2.5 : 3,
+                                  borderRadius: 1.5,
+                                  backgroundColor: isSolidBlock
+                                    ? "rgba(255,255,255,0.74)"
+                                    : palette.solid,
+                                }}
+                              />
+                            ) : null}
+
                             <Text
                               numberOfLines={nameLines}
                               style={{
                                 fontSize: nameSize,
                                 fontWeight: "700",
                                 includeFontPadding: false,
-                                color: isLive ? "#FFFFFF" : colorScheme.onSurface,
+                                color: isSolidBlock
+                                  ? "#FFFFFF"
+                                  : colorScheme.onSurface,
                               }}
                             >
                               {course.name}
@@ -881,7 +1012,9 @@ export const WeekGrid = React.memo(function WeekGrid({
                                   fontSize: 7.5,
                                   fontWeight: "700",
                                   marginTop: 2,
-                                  color: isLive ? "#FEF3C7" : colorScheme.warning,
+                                  color: isSolidBlock
+                                    ? "#FEF3C7"
+                                    : colorScheme.warning,
                                 }}
                               >
                                 {narrow ? "⚠" : "⚠ 冲突"}
@@ -893,7 +1026,7 @@ export const WeekGrid = React.memo(function WeekGrid({
                                 style={{
                                   fontSize: 8,
                                   marginTop: 2,
-                                  color: isLive
+                                  color: isSolidBlock
                                     ? "rgba(255,255,255,0.92)"
                                     : colorScheme.onSurfaceVariant,
                                 }}
@@ -907,7 +1040,7 @@ export const WeekGrid = React.memo(function WeekGrid({
                                 style={{
                                   fontSize: 7.5,
                                   marginTop: 1,
-                                  color: isLive
+                                  color: isSolidBlock
                                     ? "rgba(255,255,255,0.82)"
                                     : colorScheme.onSurfaceVariant,
                                 }}

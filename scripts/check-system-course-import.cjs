@@ -66,10 +66,12 @@ async function run() {
   assert.equal(events[0].alarms[0].relativeOffset, -30);
   await api.importCourseCalendar([course], 15, 'other-term');
   assert.equal(events.length, 4, 'same record ID in another schedule remains independent');
-  // Same-day rescheduled lesson (different hours, same occurrence id) updates in place without duplicating.
-  const sameDayStart = new Date(course.start);
-  sameDayStart.setHours(Math.min(22, sameDayStart.getHours() + 2));
-  const shifted = { ...course, start: sameDayStart.getTime(), end: sameDayStart.getTime() + 3600000 };
+  // Same-day rescheduled lesson (different time on the same calendar day, same occurrence id) updates in place without duplicating.
+  const shiftedStart =
+    new Date(course.start + 1800000).toDateString() === new Date(course.start).toDateString()
+      ? course.start + 1800000
+      : course.start - 1800000;
+  const shifted = { ...course, start: shiftedStart, end: shiftedStart + 3600000 };
   result = await api.importCourseCalendar([shifted], 15, 'term');
   assert.equal(result.completed, 1);
   assert.equal(events.length, 4, 'same-day time shift updates existing event instead of duplicating');

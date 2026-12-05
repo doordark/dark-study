@@ -130,6 +130,12 @@ export function ScheduleSemesterSettings() {
     mode: "create" | "rename";
     id?: string;
   } | null>(null);
+  const [retainedNameModal, setRetainedNameModal] = useState<{
+    mode: "create" | "rename";
+    id?: string;
+  } | null>(null);
+  if (nameModal !== null && nameModal !== retainedNameModal) setRetainedNameModal(nameModal);
+  const activeNameModal = nameModal ?? retainedNameModal;
   const [nameInput, setNameInput] = useState("");
 
   const openCreate = () => {
@@ -549,7 +555,8 @@ export function ScheduleSemesterSettings() {
       <PrismSheet
         visible={nameModal !== null}
         onClose={() => setNameModal(null)}
-        title={nameModal?.mode === "create" ? "新建课程表" : "重命名"}
+        onExited={() => setRetainedNameModal(null)}
+        title={activeNameModal?.mode === "create" ? "新建课程表" : "重命名"}
       >
         <View style={styles.sheetBody}>
           <PrismTextField
@@ -584,7 +591,15 @@ const WEEK_GAP = 4;
 const WEEK_EDGE_PADDING = 4;
 const WEEK_OPTIONS = Array.from({ length: 30 }, (_, index) => index + 1);
 
-function SemesterWeekTrack({
+function computeWeekScrollX(selected: number, viewportWidth: number): number {
+  const pitch = WEEK_WIDTH + WEEK_GAP;
+  const contentWidth = WEEK_EDGE_PADDING * 2 + WEEK_OPTIONS.length * pitch - WEEK_GAP;
+  const center = WEEK_EDGE_PADDING + (selected - 1) * pitch + WEEK_WIDTH / 2;
+  const maxOffset = Math.max(0, contentWidth - viewportWidth);
+  return Math.max(0, Math.min(maxOffset, center - viewportWidth / 2));
+}
+
+export function SemesterWeekTrack({
   totalWeeks,
   onSelect,
 }: {
@@ -593,25 +608,69 @@ function SemesterWeekTrack({
 }) {
   const scroll = useRef<ScrollViewInstance>(null);
   const [width, setWidth] = useState(0);
+  const widthRef = useRef(0);
+  const contentWidthRef = useRef(0);
+  const initialContentSnapDoneRef = useRef(false);
+  const hasInitialLayoutRef = useRef(false);
+  const prevWidthRef = useRef(0);
   const nativeScroll = useMemo(() => Gesture.Native(), []);
   const reducedMotion = useReducedMotion();
   const { colorScheme } = usePrismTheme();
-  const selected = Math.max(1, Math.min(30, totalWeeks));
+  const selected = Number.isFinite(totalWeeks)
+    ? Math.max(1, Math.min(30, Math.round(totalWeeks)))
+    : 20;
+  const prevSelectedRef = useRef(selected);
 
   useEffect(() => {
-    if (!width) return;
-    const pitch = WEEK_WIDTH + WEEK_GAP;
-    const contentWidth = WEEK_EDGE_PADDING * 2 + WEEK_OPTIONS.length * pitch - WEEK_GAP;
-    const center = WEEK_EDGE_PADDING + (selected - 1) * pitch + WEEK_WIDTH / 2;
-    const maxOffset = Math.max(0, contentWidth - width);
+    if (!width) {
+      prevSelectedRef.current = selected;
+      return;
+    }
+    if (prevWidthRef.current === width && prevSelectedRef.current === selected) {
+      return;
+    }
+    const targetX = computeWeekScrollX(selected, width);
+    const shouldAnimate =
+      hasInitialLayoutRef.current &&
+      prevSelectedRef.current !== selected &&
+      !reducedMotion;
+    hasInitialLayoutRef.current = true;
+    prevWidthRef.current = width;
+    prevSelectedRef.current = selected;
+    if (!shouldAnimate) {
+      scroll.current?.scrollTo({ x: targetX, animated: false });
+    }
     const frame = requestAnimationFrame(() => {
       scroll.current?.scrollTo({
-        x: Math.max(0, Math.min(maxOffset, center - width / 2)),
-        animated: !reducedMotion,
+        x: targetX,
+        animated: shouldAnimate,
       });
     });
     return () => cancelAnimationFrame(frame);
   }, [reducedMotion, selected, width]);
+
+  const weekOptions = useMemo(
+    () =>
+      WEEK_OPTIONS.map((week) => ({
+        label: "第 " + week + " 周",
+        content: (
+          <Text
+            numberOfLines={1}
+            style={{
+              color:
+                week === selected
+                  ? colorScheme.primary
+                  : colorScheme.onSurfaceVariant,
+              fontWeight: week === selected ? "700" : "500",
+              fontSize: 12,
+            }}
+          >
+            {week}周
+          </Text>
+        ),
+      })),
+    [colorScheme.onSurfaceVariant, colorScheme.primary, selected],
+  );
 
   return (
     <PrismPill style={styles.weekPill}>
@@ -622,7 +681,32 @@ function SemesterWeekTrack({
           showsHorizontalScrollIndicator={false}
           bounces={false}
           overScrollMode="never"
-          onLayout={({ nativeEvent }) => setWidth(nativeEvent.layout.width)}
+          onLayout={({ nativeEvent }) => {
+            const nextWidth = nativeEvent.layout.width;
+            if (nextWidth <= 0) return;
+            widthRef.current = nextWidth;
+            if (!hasInitialLayoutRef.current || !initialContentSnapDoneRef.current) {
+              if (contentWidthRef.current > 0) {
+                initialContentSnapDoneRef.current = true;
+              }
+              scroll.current?.scrollTo({
+                x: computeWeekScrollX(selected, nextWidth),
+                animated: false,
+              });
+            }
+            setWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+          }}
+          onContentSizeChange={(contentWidth) => {
+            if (contentWidth <= 0) return;
+            contentWidthRef.current = contentWidth;
+            if (!initialContentSnapDoneRef.current && widthRef.current > 0) {
+              initialContentSnapDoneRef.current = true;
+              scroll.current?.scrollTo({
+                x: computeWeekScrollX(selected, widthRef.current),
+                animated: false,
+              });
+            }
+          }}
           contentContainerStyle={styles.weekScrollContent}
         >
           <PrismSelectionTrack
@@ -633,24 +717,7 @@ function SemesterWeekTrack({
             draggable
             scrollGesture={nativeScroll}
             onSelect={(index) => onSelect(index + 1)}
-            options={WEEK_OPTIONS.map((week) => ({
-              label: "第 " + week + " 周",
-              content: (
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color:
-                      week === selected
-                        ? colorScheme.primary
-                        : colorScheme.onSurfaceVariant,
-                    fontWeight: week === selected ? "700" : "500",
-                    fontSize: 12,
-                  }}
-                >
-                  {week}周
-                </Text>
-              ),
-            }))}
+            options={weekOptions}
           />
         </ScrollView>
       </GestureDetector>

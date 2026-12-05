@@ -214,7 +214,7 @@ export function computeAttendanceSummary(
   };
 }
 
-/** 计算学科专注完成后对应的doordoor农场奖励（15m->18 dark币, 25m->32 dark币, 45m->60 dark币） */
+/** 计算学科专注完成后对应的doordoor农场奖励（15m->9 dark币, 25m->16 dark币, 45m->30 dark币） */
 export function buildFarmRewardForFocus(
   minutes: number,
   courseName: string,
@@ -224,12 +224,12 @@ export function buildFarmRewardForFocus(
     ? Math.max(1, Math.min(240, Math.round(minutes)))
     : 25;
   let coins: number;
-  if (safeMin === 15) coins = 18;
-  else if (safeMin === 25) coins = 32;
-  else if (safeMin === 45) coins = 60;
+  if (safeMin === 15) coins = 9;
+  else if (safeMin === 25) coins = 16;
+  else if (safeMin === 45) coins = 30;
   else {
-    const rate = safeMin >= 40 ? 1.33 : safeMin >= 20 ? 1.28 : 1.2;
-    coins = Math.max(2, Math.round(safeMin * rate));
+    const rate = safeMin >= 40 ? 0.66 : safeMin >= 20 ? 0.64 : 0.6;
+    coins = Math.max(1, Math.round(safeMin * rate));
   }
   const cleanName = courseName.trim().slice(0, 48);
   const title = cleanName
@@ -245,7 +245,7 @@ export function buildFarmRewardForFocus(
   };
 }
 
-/** 计算完成课程作业/复习/考试后对应的doordoor农场奖励（作业15 dark币、复习20 dark币、考试50 dark币） */
+/** 计算完成课程作业/复习/考试后对应的doordoor农场奖励（作业8 dark币、复习10 dark币、考试25 dark币） */
 export function buildFarmRewardForTask(
   type: CourseTaskType,
   title: string,
@@ -257,7 +257,7 @@ export function buildFarmRewardForTask(
       id: makeProgressId("rew_exam", at),
       source: "exam",
       title: `完成考试「${cleanTitle}」`,
-      coins: 50,
+      coins: 25,
       growthBoostMin: 40,
       at,
     };
@@ -267,7 +267,7 @@ export function buildFarmRewardForTask(
       id: makeProgressId("rew_review", at),
       source: "task",
       title: `完成复习「${cleanTitle}」`,
-      coins: 20,
+      coins: 10,
       growthBoostMin: 15,
       at,
     };
@@ -276,7 +276,7 @@ export function buildFarmRewardForTask(
     id: makeProgressId("rew_task", at),
     source: "task",
     title: `完成作业「${cleanTitle}」`,
-    coins: 15,
+    coins: 8,
     growthBoostMin: 10,
     at,
   };

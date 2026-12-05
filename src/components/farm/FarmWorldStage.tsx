@@ -4,12 +4,16 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { Image, Pressable, ScrollView, View, type ViewStyle } from "react-native";
 import Animated, { type AnimatedStyle } from "react-native-reanimated";
 
+import type { FarmResetSummary } from "@/components/farm/FarmResetModal";
 import { FarmCropLayer } from "@/components/farm/FarmCropLayer";
 import { FarmLifeLayer } from "@/components/farm/FarmLifeLayer";
 import { FarmPersonSprite } from "@/components/farm/FarmPersonSprite";
+import { FarmText } from "@/components/farm/FarmSkin";
+import { FARM_ACTOR_WIDTH } from "@/components/farm/farmWorldSpriteGeometry";
 import { FarmRain } from "@/components/farm/FarmRain";
 import {
   FarmBottomSkirt,
@@ -21,6 +25,7 @@ import {
 } from "@/components/farm/FarmSceneHelpers";
 import { LazyFarmMarket } from "@/components/farm/FarmSheetsHost";
 import { FarmVisitorActor } from "@/components/farm/FarmVisitorActor";
+import { FarmRandomEventWorldSpot } from "@/components/farm/events/FarmRandomEventWorldSpot";
 import {
   MOTES,
   VENDOR_MEMORY_KEYS,
@@ -28,9 +33,9 @@ import {
   type Speaker,
 } from "@/components/farm/farmScreenConstants";
 import { farmScreenStyles as st } from "@/components/farm/farmScreenStyles";
-import { getFarmSceneTexture } from "@/components/farm/sceneTextures";
+import { getFarmSceneTexture, type SceneVariant } from "@/components/farm/sceneTextures";
 import type { FarmPersistence } from "@/components/farm/useFarmPersistence";
-import { COOP, HOUSE, INTERACTION_ZONES, MARKET, POND } from "@/constants/farmMap";
+import { COOP, HOUSE, INTERACTION_ZONES, MARKET, PLAZA, POND, WAYPOINTS } from "@/constants/farmMap";
 import type { useFarmResidents } from "@/hooks/useFarmResidents";
 import { playSfx } from "@/services/soundEffects";
 import { coopComfort } from "@/utils/farmCoop";
@@ -58,15 +63,18 @@ export interface FarmWorldStageProps {
   skirtTileCount: number;
   farmScrollRef: RefObject<ComponentRef<typeof ScrollView> | null>;
   onMapHeightChange: (height: number) => void;
-  onTerrainPainted: () => void;
+  onTerrainSettled: (variant: SceneVariant) => void;
   focused: boolean;
   quality: RenderQuality;
   now: number;
   decorReady: boolean;
   folkReady: boolean;
   shopOpen: boolean;
+  marketPresent: boolean;
+  marketPresented: boolean;
   marketOrders: boolean;
   bagOpen: boolean;
+  plantingHighlight?: boolean;
   lifeOpen: boolean;
   houseOpen: boolean;
   gameOpen: boolean;
@@ -83,6 +91,8 @@ export interface FarmWorldStageProps {
   apiKey: string;
   farmWebSearch: boolean;
   onCloseShop: () => void;
+  onMarketPresented: () => void;
+  onMarketExited: () => void;
   renderShop: (
     vendor: Vendor,
     section: "trade" | "requests" | "sell" | "guide" | "craft",
@@ -131,6 +141,8 @@ export interface FarmWorldStageProps {
     position?: { x: number; y: number },
   ) => void;
   onOpenRandomEventModal: () => void;
+  resetSummary?: FarmResetSummary;
+  onRequestReset?: () => void;
   mapOverlay: ReactNode;
 }
 
@@ -146,15 +158,18 @@ export function FarmWorldStage({
   skirtTileCount,
   farmScrollRef,
   onMapHeightChange,
-  onTerrainPainted,
+  onTerrainSettled,
   focused,
   quality,
   now,
   decorReady,
   folkReady,
   shopOpen,
+  marketPresent,
+  marketPresented,
   marketOrders,
   bagOpen,
+  plantingHighlight = false,
   lifeOpen,
   houseOpen,
   gameOpen,
@@ -171,6 +186,8 @@ export function FarmWorldStage({
   apiKey,
   farmWebSearch,
   onCloseShop,
+  onMarketPresented,
+  onMarketExited,
   renderShop,
   pondNeedsWater,
   weigangAtPond,
@@ -206,6 +223,8 @@ export function FarmWorldStage({
   onFollowUp,
   onOpenVisitorTalk,
   onOpenRandomEventModal,
+  resetSummary,
+  onRequestReset,
   mapOverlay,
 }: FarmWorldStageProps) {
   const visitorActive =
@@ -230,10 +249,13 @@ export function FarmWorldStage({
         { backgroundColor: farm.night ? "#122134" : "#3E5D38" },
       ]}
     >
-      {shopOpen && focused ? (
+      {marketPresent ? (
         <Suspense fallback={null}>
           <LazyFarmMarket
-            visible
+            visible={shopOpen}
+            presented={marketPresented}
+            onPresented={onMarketPresented}
+            onExited={onMarketExited}
             initialOrders={marketOrders}
             onClose={onCloseShop}
             coins={farm.coins}
@@ -243,6 +265,7 @@ export function FarmWorldStage({
             webSearch={farmWebSearch}
             priceDeals={farm.gear.priceDeals}
             onDiscount={farm.agreeVendorDiscount}
+            stallContextFor={farm.stallContextFor}
             vendorMemories={{
               smith: farm.vendorMemories[VENDOR_MEMORY_KEYS.smith],
               farmer: farm.vendorMemories[VENDOR_MEMORY_KEYS.farmer],
@@ -260,7 +283,10 @@ export function FarmWorldStage({
 
       <ScrollView
         ref={farmScrollRef}
-        style={{ display: shopOpen ? "none" : "flex" }}
+        style={{ opacity: shopOpen && marketPresented ? 0 : 1 }}
+        pointerEvents={marketPresent ? "none" : "auto"}
+        accessibilityElementsHidden={marketPresent}
+        importantForAccessibility={marketPresent ? "no-hide-descendants" : "auto"}
         showsVerticalScrollIndicator={false}
         bounces={false}
         keyboardShouldPersistTaps="handled"
@@ -268,18 +294,20 @@ export function FarmWorldStage({
         <View style={{ width: sceneW }}>
           <View style={sceneFrameStyle}>
             <Image
+              key={farm.sceneVariant}
               pointerEvents="none"
               source={getFarmSceneTexture(farm.sceneVariant)}
               style={sceneFrameStyle}
               resizeMode="cover"
               fadeDuration={0}
-              onLoadEnd={onTerrainPainted}
+              onLoadEnd={() => onTerrainSettled(farm.sceneVariant)}
             />
             <FarmCropLayer
               plots={farm.plots}
               scale={scale}
               timeShift={farm.timeShift}
               active={focused && !shopOpen}
+              plantingHighlight={plantingHighlight}
               onBug={onOpenBugGame}
             />
 
@@ -327,6 +355,50 @@ export function FarmWorldStage({
                 zIndex: HOUSE.footY,
               }}
             />
+
+            <Pressable
+              onPress={onEnterHouse}
+              accessibilityRole="button"
+              accessibilityLabel={`进入小屋：${farm.worldPresenceSummary.porchBadgeText}`}
+              hitSlop={4}
+              style={{
+                position: "absolute",
+                left: Math.max(4, (HOUSE.x - 1) * scale),
+                top: (HOUSE.footY - 12) * scale,
+                maxWidth: (HOUSE.w + 18) * scale,
+                zIndex: HOUSE.footY + 4,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 4,
+                paddingHorizontal: 7,
+                paddingVertical: 3,
+                borderRadius: 99,
+                backgroundColor: "rgba(28, 22, 16, 0.84)",
+                borderWidth: 1,
+                borderColor:
+                  farm.worldPresenceSummary.indoorIds.length > 0
+                    ? "rgba(235, 198, 130, 0.78)"
+                    : "rgba(214, 200, 174, 0.45)",
+              }}
+            >
+              <Ionicons
+                name="home"
+                size={10}
+                color={
+                  farm.worldPresenceSummary.indoorIds.length > 0 ? "#FFE29C" : "#C9C0AF"
+                }
+              />
+              <FarmText
+                numberOfLines={1}
+                style={{
+                  color: "#FAF0DC",
+                  fontSize: 9.5,
+                  fontWeight: "800",
+                }}
+              >
+                {farm.worldPresenceSummary.porchBadgeText}
+              </FarmText>
+            </Pressable>
 
             {farm.plots.map((_, i) => {
               const pos = plotPos(i);
@@ -413,14 +485,16 @@ export function FarmWorldStage({
               }}
             />
 
-            <FarmDecorOverlay
-              placed={farm.decorState.placed}
-              scale={scale}
-              night={farm.night}
-              period={farm.period}
-              onOpenFestival={onOpenFestival}
-              onShowToast={onShowToast}
-            />
+            {decorReady ? (
+              <FarmDecorOverlay
+                placed={farm.decorState.placed}
+                scale={scale}
+                night={farm.night}
+                period={farm.period}
+                onOpenFestival={onOpenFestival}
+                onShowToast={onShowToast}
+              />
+            ) : null}
 
             <FarmPondActionBar
               scale={scale}
@@ -476,6 +550,10 @@ export function FarmWorldStage({
                 followedId={followedId}
                 sleepingResidents={sleepingResidents}
                 sleepDeprived={farm.sleepDeprived}
+                sleepStatus={farm.sleepStatus}
+                visitorState={farm.visitorState}
+                worldPresence={farm.worldPresence}
+                day={farm.day}
                 nightSoloEvent={nightSoloEvent}
                 memories={farm.memories}
                 whaleSyncEnabled={farm.whaleSyncEnabled}
@@ -559,6 +637,8 @@ export function FarmWorldStage({
                   if (!farm.loaded || farm.loadFailed) return;
                   onFollowUp(record);
                 }}
+                resetSummary={resetSummary}
+                onRequestReset={onRequestReset}
               />
             ) : null}
 
@@ -615,14 +695,14 @@ export function FarmWorldStage({
                 accent="#9E7338"
                 scale={scale}
                 hit
-                center={7}
+                center={FARM_ACTOR_WIDTH / 2}
               />
               <View
                 style={[
                   st.playerShadow,
                   {
-                    left: 2 * scale,
-                    top: 19 * scale,
+                    left: ((FARM_ACTOR_WIDTH - 10) / 2) * scale,
+                    top: 22.5 * scale,
                     width: 10 * scale,
                     height: 2 * scale,
                   },
@@ -635,18 +715,66 @@ export function FarmWorldStage({
                   emotionPose={
                     farm.emotionSpritesEnabled ? heroEmotionPose : "neutral"
                   }
-                  size={20 * scale}
+                  size={FARM_ACTOR_WIDTH * scale}
+                  world
                   active={focused && !shopOpen}
                   walkSpeed={1000 / 18}
                 />
               </Animated.View>
             </Animated.View>
 
+            {farm.activeRandomEvent ? (
+              <FarmRandomEventWorldSpot
+                event={farm.activeRandomEvent}
+                scale={scale}
+                active={focused && !shopOpen && !randomEventModalOpen}
+                onPress={() => {
+                  const ev = farm.activeRandomEvent;
+                  if (!ev) return;
+                  const pt = WAYPOINTS[ev.hotspot];
+                  onMoveTo(pt.x, pt.y, { showRipple: true, faceTowardX: pt.x });
+                  onOpenRandomEventModal();
+                }}
+              />
+            ) : null}
+
             {farm.activeRandomEvent && !randomEventModalOpen ? (
               <FarmRandomEventBanner
                 event={farm.activeRandomEvent}
                 onOpen={onOpenRandomEventModal}
               />
+            ) : null}
+
+            {farm.yardFeastActive && !randomEventModalOpen ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="院子广场聚餐进行中"
+                onPress={() => {
+                  onMoveTo(PLAZA.center.x, PLAZA.center.y, { showRipple: true });
+                  onShowToast("大家正在院子广场围桌聚餐，点任一家人或去群聊畅聊吧！");
+                }}
+                style={[
+                  st.randomEventBanner,
+                  {
+                    top: farm.activeRandomEvent ? 52 : 10,
+                    backgroundColor: "rgba(255, 244, 224, 0.96)",
+                    borderColor: "#E09A58",
+                  },
+                ]}
+              >
+                <Ionicons name="bonfire" size={14} color="#C66224" />
+                <FarmText style={st.randomEventText}>
+                  院子广场聚餐中 · 全员围坐畅聊
+                </FarmText>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="加入聚餐群聊"
+                  onPress={() => onJoinGroup(RESIDENT_IDS.slice(0, 5))}
+                  style={[st.randomEventCta, { backgroundColor: "#E07A3F" }]}
+                >
+                  <FarmText style={st.randomEventCtaText}>一起聊</FarmText>
+                </Pressable>
+              </Pressable>
             ) : null}
           </View>
 

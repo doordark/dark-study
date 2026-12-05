@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BackHandler,
   Modal,
@@ -18,13 +18,14 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { PrismLiquidGlass } from "@/components/prism/PrismLiquidGlass";
 import { GlassTargetProvider } from "@/components/prism/GlassTargetContext";
 import { PrismButton } from "@/components/prism/PrismButton";
 import { ElevatedSurfaceTheme, SheetScope, usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
+import { isOverlayRouteHandoffActive } from "@/theme/navigationMotion";
 import { AppCorner } from "@/theme/prismTokens";
-import { appRenderQuality } from "@/utils/renderQuality";
 
 export type PrismDialogActionRole = "default" | "cancel" | "destructive";
 
@@ -38,6 +39,7 @@ export interface PrismDialogAction {
 export interface PrismDialogProps {
   visible: boolean;
   onClose: () => void;
+  onExited?: () => void;
   title: string;
   message?: string;
   actions?: PrismDialogAction[];
@@ -46,6 +48,9 @@ export interface PrismDialogProps {
   contentStyle?: StyleProp<ViewStyle>;
   children?: React.ReactNode;
 }
+
+const DIALOG_EXIT_DURATION = 180;
+const EXIT_CALLBACK_GRACE_MS = 120;
 
 // iOS 27 UIAlertController 实测临界阻尼弹簧：mass 1, stiffness 522.35, damping 45.71
 const ALERT_ENTRY_SPRING = {
@@ -61,6 +66,7 @@ const ALERT_ENTRY_SPRING = {
 function PrismDialogInner({
   visible,
   onClose,
+  onExited,
   title,
   message,
   actions = [],
@@ -69,9 +75,9 @@ function PrismDialogInner({
   contentStyle,
   children,
 }: PrismDialogProps) {
-  const { colorScheme, liquidGlassMode } = usePrismTheme();
+  const { colorScheme } = usePrismTheme();
   const reducedMotion = useReducedMotion();
-  const canAnimate = !reducedMotion && appRenderQuality(liquidGlassMode).idleAnimation;
+  const canAnimate = !reducedMotion;
 
   const titleSize = useScaledFont(17);
   const messageSize = useScaledFont(15);
@@ -82,15 +88,31 @@ function PrismDialogInner({
     setPrevVisible(visible);
     if (visible) {
       setMounted(true);
-    } else if (!canAnimate) {
-      setMounted(false);
+    } else if (!canAnimate || isOverlayRouteHandoffActive()) {
+      if (mounted) setMounted(false);
     }
   }
   const isExiting = useSharedValue(false);
   const progress = useSharedValue(visible ? 1 : 0);
+  const onExitedRef = useRef(onExited);
+  const wasVisibleRef = useRef(visible);
+  useLayoutEffect(() => {
+    onExitedRef.current = onExited;
+  }, [onExited]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const wasVisible = wasVisibleRef.current;
+    wasVisibleRef.current = visible;
+    let active = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = () => {
+      if (!active) return;
+      active = false;
+      if (timer) clearTimeout(timer);
+      setMounted(false);
+      isExiting.set(false);
+      onExitedRef.current?.();
+    };
     if (visible) {
       isExiting.set(false);
       if (canAnimate) {
@@ -101,33 +123,34 @@ function PrismDialogInner({
       }
     } else if (mounted) {
       isExiting.set(true);
-      if (canAnimate) {
+      if (canAnimate && !isOverlayRouteHandoffActive()) {
+        timer = setTimeout(finish, DIALOG_EXIT_DURATION + EXIT_CALLBACK_GRACE_MS);
         progress.set(
-          withTiming(0, {
-            duration: 180,
-            easing: Easing.out(Easing.cubic),
-          }),
+          withTiming(
+            0,
+            {
+              duration: DIALOG_EXIT_DURATION,
+              easing: Easing.out(Easing.cubic),
+            },
+            (finished) => {
+              if (finished) scheduleOnRN(finish);
+            },
+          ),
         );
-        timer = setTimeout(() => {
-          setMounted(false);
-          isExiting.set(false);
-        }, 185);
       } else {
         progress.set(0);
-        isExiting.set(false);
+        finish();
       }
+    } else if (wasVisible) {
+      progress.set(0);
+      finish();
     }
     return () => {
+      active = false;
       if (timer) clearTimeout(timer);
+      cancelAnimation(progress);
     };
   }, [visible, mounted, canAnimate, isExiting, progress]);
-
-  useEffect(
-    () => () => {
-      cancelAnimation(progress);
-    },
-    [progress],
-  );
 
   useEffect(() => {
     if (!inline || !mounted) return;

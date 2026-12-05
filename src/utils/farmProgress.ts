@@ -5,9 +5,9 @@ export interface FarmJournal {
   claimed: FarmActivity[];
 }
 export const DAILY_GOALS: Record<FarmActivity, { label: string; target: number; coins: number }> = {
-  plant: { label: "播种 4 株作物", target: 4, coins: 18 },
-  water: { label: "照料 4 块田地", target: 4, coins: 16 },
-  harvest: { label: "收获 3 株作物", target: 3, coins: 30 },
+  plant: { label: "播种 4 株作物", target: 4, coins: 12 },
+  water: { label: "照料 4 块田地", target: 4, coins: 10 },
+  harvest: { label: "收获 3 株作物", target: 3, coins: 20 },
 };
 export function realDate(at: number): string {
   const d = new Date(at);

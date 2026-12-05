@@ -1,3 +1,4 @@
+import { HOUSE_ZONES } from '@/constants/farmHouseMap';
 import { farmChat, FarmChatError } from '@/services/farmChat';
 import {
   extractJsonObjectText,
@@ -24,6 +25,92 @@ import {
 } from './farmPersonaMemory';
 import { describeFarmWeather, PERIOD_LABELS, type FarmPeriod, type FarmWeather } from './farmTown';
 import { detectOpenAddressivity, resolveAddressedMember } from './farmDiscussion';
+import { isYardFeastActive, TV_CHANNELS, type FarmHouseState } from './farmHouseState';
+import type { SleepDeprivationStatus } from './farmVisitors';
+import type { ResidentWorldPresence } from './farmWorldPresence';
+
+const OUTDOOR_SPOT_LABELS: Record<string, string> = {
+  houseDoor: '小屋门口',
+  housePath: '屋前小路',
+  farmLeft: '菜地西侧',
+  farmTop: '菜地北侧',
+  farmNorthEast: '东北田埂',
+  farmCenter: '菜地中央',
+  farmBottom: '菜地南边',
+  farmSouthEast: '东南田埂',
+  farmRight: '鸡窝旁田埂',
+  coop: '鸡窝',
+  market: '集市路口',
+  marketDoor: '集市入口',
+  plazaNorth: '广场北口',
+  plaza: '院子广场',
+  pondBench: '池塘长椅',
+  pond: '池塘边',
+  pondWest: '池塘西岸',
+  pondSouth: '南岸草坡',
+  gate: '南门入口',
+};
+
+export interface FarmSceneAwarenessContext {
+  worldPresence?: Partial<Record<ResidentId, ResidentWorldPresence>>;
+  houseState?: FarmHouseState;
+  sleepStatus?: SleepDeprivationStatus;
+  yardFeastActive?: boolean;
+  mealLabel?: string;
+  at?: number;
+}
+
+/** 将实时空间存在感（室内房间/户外点位、当前动作、电视节目、玉洁衣物数、聚餐/开饭与睡眠剥夺程度）格式化为轻量提示词。 */
+export function formatWorldSceneAwareness(options: {
+  focusResidents?: readonly ResidentId[];
+  context?: FarmSceneAwarenessContext;
+}): string {
+  const ctx = options.context;
+  if (!ctx) return '';
+  const parts: string[] = [];
+  const { worldPresence, houseState, sleepStatus, yardFeastActive, mealLabel, at = 0 } = ctx;
+
+  if (worldPresence && options.focusResidents?.length) {
+    const locLines: string[] = [];
+    for (const id of options.focusResidents) {
+      const p = worldPresence[id];
+      if (!p) continue;
+      const where =
+        p.location === 'indoor'
+          ? `屋内「${HOUSE_ZONES[p.houseZone ?? 'living']?.name ?? '屋里'}」`
+          : `户外「${OUTDOOR_SPOT_LABELS[p.outdoorWaypoint ?? 'plaza'] ?? '院子里'}」`;
+      locLines.push(`${RESIDENTS[id].name}在${where}（${p.activityLabel}）`);
+    }
+    if (locLines.length) parts.push(`当前位置与动作：${locLines.join('；')}`);
+  }
+
+  const feast = yardFeastActive ?? (houseState ? isYardFeastActive(houseState, at) : false);
+  if (feast) {
+    parts.push('院子状态：全家人此刻正在院子广场围桌热闹聚餐');
+  } else if (mealLabel) {
+    parts.push(`开饭时段：正值${mealLabel}时间，大家在餐厨区围桌吃饭`);
+  }
+
+  if (houseState) {
+    const tvDesc = houseState.tv.on
+      ? `客厅电视正播「${TV_CHANNELS[houseState.tv.channel].label}」`
+      : '客厅电视已关闭';
+    const clutterCount = houseState.yujieClutter.items.length;
+    const clutterDesc =
+      clutterCount > 0
+        ? `玉洁房间地上还散着 ${clutterCount} 件衣服没收`
+        : '玉洁房间已收拾干净';
+    parts.push(`屋里动态：${tvDesc}；${clutterDesc}`);
+  }
+
+  if (sleepStatus?.active) {
+    parts.push(
+      `睡眠状态：${sleepStatus.label}（${sleepStatus.severity === 'severe' ? '严重' : '轻度'}，${sleepStatus.recoveryHint}）`,
+    );
+  }
+
+  return parts.join('。');
+}
 
 export interface FarmGroupMessage {
   id: string;
@@ -189,10 +276,31 @@ export function buildGroupChatMessages(options: {
   };
   studyBrief?: string;
   sleepDeprivedNote?: string;
+  worldPresence?: Partial<Record<ResidentId, ResidentWorldPresence>>;
+  houseState?: FarmHouseState;
+  sleepStatus?: SleepDeprivationStatus;
+  yardFeastActive?: boolean;
+  mealLabel?: string;
   at: number;
   banterOnly?: boolean;
 }) {
-  const { text, members, responders, memories, recentMessages, scene, studyBrief, sleepDeprivedNote, at, banterOnly } = options;
+  const {
+    text,
+    members,
+    responders,
+    memories,
+    recentMessages,
+    scene,
+    studyBrief,
+    sleepDeprivedNote,
+    worldPresence,
+    houseState,
+    sleepStatus,
+    yardFeastActive,
+    mealLabel,
+    at,
+    banterOnly,
+  } = options;
   const profiles = members.map(id => {
     const p = PERSONALITIES[id];
     const mem = memories[id];
@@ -235,6 +343,15 @@ export function buildGroupChatMessages(options: {
 
   const periodNow: FarmPeriod = scene.period ?? (scene.night ? 'night' : 'noon');
   const weatherInfo = describeFarmWeather(scene.weather ?? 'clear', scene.rainbow === true, periodNow);
+  const sceneAwareness = formatWorldSceneAwareness({
+    focusResidents: members,
+    context: { worldPresence, houseState, sleepStatus, yardFeastActive, mealLabel, at },
+  });
+  const effectiveSleepNote =
+    sleepDeprivedNote ||
+    (sleepStatus?.active
+      ? `昨晚恐怖徐睡阴打瓦吵闹导致全员${sleepStatus.label}（${sleepStatus.severity === 'severe' ? '严重困倦' : '轻度困倦'}），${sleepStatus.recoveryHint}`
+      : '');
   const system = `你是像素农场「doordoor农场」家庭微信群/院子茶桌的多角色活人对话导演。请写出像真正中国一家人围坐唠嗑、互相接梗拌嘴一样的鲜活口语对话！
 ${FARM_FAMILY_CONTEXT}
 ${pairDynamicContext(members)}
@@ -242,7 +359,7 @@ ${FARM_NATURAL_VOICE_RULES}
 ${FARM_REAL_GIFT_BOUNDARY}
 当前在场成员（只能由以下 ID 发言）：${members.join('、')}。不在场的家人此刻听不到，不要替不在场的人发言。
 ${profiles}
-当前环境（仅自然相关时顺嘴带过，勿每轮播报）：第 ${scene.day} 天（${scene.season} · ${PERIOD_LABELS[periodNow]}），${weatherInfo.label}（${weatherInfo.promptText}），田里 ${scene.growing} 株在长、${scene.ripe} 株可收。${studyBrief ? `\n现实学习轻感知（自然关心即可，勿说教）：${studyBrief}` : ''}${sleepDeprivedNote ? `\n昨夜全员突发状况：${sleepDeprivedNote}` : ''}
+当前环境（仅自然相关时顺嘴带过，勿每轮播报）：第 ${scene.day} 天（${scene.season} · ${PERIOD_LABELS[periodNow]}），${weatherInfo.label}（${weatherInfo.promptText}），田里 ${scene.growing} 株在长、${scene.ripe} 株可收。${sceneAwareness ? `\n实时场景与去向：${sceneAwareness}` : ''}${studyBrief ? `\n现实学习轻感知（自然关心即可，勿说教）：${studyBrief}` : ''}${effectiveSleepNote ? `\n昨夜全员突发状况：${effectiveSleepNote}` : ''}
 
 群聊导演铁律：
 1. 【玩家话头绝对优先】客人刚说话时，第 1 条回复必须正面直击客人这句话的真实意思、语气与潜台词（比如客人调侃“我在说你们乐乐/你们真逗”是在笑话你们好笑，要直接反应过来接梗、吐槽或反呛，绝不能无视客人自顾自聊旧话题，更严禁“前半句应付客人+后半句硬拐去聊浮漂/地图岔路”的缝合怪！）。
@@ -593,6 +710,11 @@ export async function runFarmGroupTurn(options: {
   };
   studyBrief?: string;
   sleepDeprivedNote?: string;
+  worldPresence?: Partial<Record<ResidentId, ResidentWorldPresence>>;
+  houseState?: FarmHouseState;
+  sleepStatus?: SleepDeprivationStatus;
+  yardFeastActive?: boolean;
+  mealLabel?: string;
   apiKey: string;
   signal: AbortSignal;
   at: number;
@@ -608,6 +730,11 @@ export async function runFarmGroupTurn(options: {
     scene,
     studyBrief,
     sleepDeprivedNote,
+    worldPresence,
+    houseState,
+    sleepStatus,
+    yardFeastActive,
+    mealLabel,
     apiKey,
     signal,
     at,
@@ -644,6 +771,11 @@ export async function runFarmGroupTurn(options: {
     scene,
     studyBrief,
     sleepDeprivedNote,
+    worldPresence,
+    houseState,
+    sleepStatus,
+    yardFeastActive,
+    mealLabel,
     at,
     banterOnly,
   });
@@ -748,6 +880,11 @@ export async function runFarmGroupTurn(options: {
         scene,
         studyBrief,
         sleepDeprivedNote,
+        worldPresence,
+        houseState,
+        sleepStatus,
+        yardFeastActive,
+        mealLabel,
         at: at + (round + 1) * 1000,
         banterOnly: true,
       });

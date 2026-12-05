@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
@@ -80,7 +81,10 @@ async function run() {
   assert.equal(current.courses.length, 0, 'later actions use current data and preserve course IDs');
 
   const jobs = [];
-  const task = loader({ '@/services/updater': {
+  const task = loader({
+    'react-native': {},
+    '@/services/nativeUpdater': { nativeUpdater: null },
+    '@/services/updater': {
     fetchLatestRelease: async () => ({ apkUrl: 'https://example.invalid/app.apk' }), isNewer: () => true,
     createApkDownload: (_, progress) => { const job = { ...deferred(), progress, cancelled: false }; jobs.push(job); return { promise: job.promise, cancel: () => { job.cancelled = true; } }; },
   } })('src/store/useUpdateTask.ts').useUpdateTask;
@@ -97,12 +101,18 @@ async function run() {
   jobs[2].resolve('new.apk'); await c;
   assert.equal(task.getState().fileUri, 'new.apk');
 
-  let mkdir = deferred(), nativeDownloads = 0, status = 200, size = 10;
+  const apkBytes = Uint8Array.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x41, 0x42]);
+  const apkSha256 = crypto.createHash('sha256').update(apkBytes).digest('hex');
+  const secureApkUrl = 'https://example.invalid/app.apk';
+  let mkdir = deferred(), nativeDownloads = 0, status = 200, size = apkBytes.length;
   const destinations = [], removed = [];
   const nativeFs = {
     cacheDirectory: 'file:///cache/', makeDirectoryAsync: () => mkdir.promise,
+    EncodingType: { Base64: 'base64' },
     readDirectoryAsync: async () => [],
     getInfoAsync: async () => ({ exists: true, isDirectory: false, size }),
+    readAsStringAsync: async (_uri, { position, length }) =>
+      Buffer.from(apkBytes.subarray(position, position + length)).toString('base64'),
     deleteAsync: async (uri) => { removed.push(uri); },
     createDownloadResumable: (_, uri) => { nativeDownloads++; destinations.push(uri); return {
       downloadAsync: async () => ({ uri, status }), cancelAsync: async () => {},
@@ -111,13 +121,18 @@ async function run() {
   const updater = loader({ 'expo-constants': {}, 'expo-file-system/legacy': nativeFs,
     'expo-intent-launcher': {}, 'react-native': { Platform: { OS: 'android' } }, '@/config/update': { GITHUB_REPO: 'test/test' },
   })('src/services/updater.ts');
-  const early = updater.createApkDownload('url', () => {}); early.cancel(); mkdir.resolve();
+  const early = updater.createApkDownload(secureApkUrl, () => {}, { expectedSha256: apkSha256 }); early.cancel(); mkdir.resolve();
   await assert.rejects(early.promise, /取消/); assert.equal(nativeDownloads, 0);
-  status = 404; await assert.rejects(updater.createApkDownload('url', () => {}).promise, /404/);
-  status = 200; size = 0; await assert.rejects(updater.createApkDownload('url', () => {}).promise, /为空/);
-  size = 10; await updater.createApkDownload('url', () => {}).promise;
+  status = 404; await assert.rejects(updater.createApkDownload(secureApkUrl, () => {}, { expectedSha256: apkSha256 }).promise, /404/);
+  status = 200; size = 0; await assert.rejects(updater.createApkDownload(secureApkUrl, () => {}, { expectedSha256: apkSha256 }).promise, /为空/);
+  size = apkBytes.length; await updater.createApkDownload(secureApkUrl, () => {}, { expectedSha256: apkSha256 }).promise;
   assert.equal(new Set(destinations).size, destinations.length);
   assert.equal(removed.length, 3);
+  const downloadsBeforePolicy = nativeDownloads;
+  await assert.rejects(updater.createApkDownload(secureApkUrl, () => {}).promise, /SHA-256/);
+  await assert.rejects(updater.createApkDownload(secureApkUrl, () => {}, { expectedSha256: 'invalid-hash' }).promise, /SHA-256/);
+  await assert.rejects(updater.createApkDownload('http://example.invalid/app.apk', () => {}, { expectedSha256: apkSha256 }).promise, /HTTPS/);
+  assert.equal(nativeDownloads, downloadsBeforePolicy, 'insecure URLs or missing SHA-256 must fail before starting download');
 
   let focus, listener, off = 0;
   const intervals = new Set();

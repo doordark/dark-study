@@ -53,6 +53,7 @@ function createTestEnv(options = {}) {
 
   const load = createLoader({
     "@react-native-async-storage/async-storage": asyncStorage,
+    "@/services/nativeUpdater": { nativeUpdater: null },
     "react-native": { Platform: { OS: options.os ?? "android" } },
     "expo-secure-store": secureStore,
     "@/services/updater": updaterStub,
@@ -515,6 +516,21 @@ async function testDynamicDeepSeekRouting() {
     assert.equal(customReq.url, "https://my-gw.example.com/v1/chat/completions");
     assert.equal(customReq.body.model, "my-text-model");
 
+    const { farmChat } = env.load("src/services/farmChat.ts");
+    await useSettings.getState().setApiKey("sk-custom");
+    await farmChat([{ role: "user", content: "hi" }], "sk-custom", { jsonMode: false });
+    assert.equal(calls.at(-1).url, "https://my-gw.example.com/v1/chat/completions");
+    assert.equal(calls.at(-1).headers.Authorization, "Bearer sk-custom");
+    const beforeSwitch = calls.length;
+    await assert.rejects(farmChat([{ role: "user", content: "hi" }], "sk-custom", {
+      jsonMode: false,
+      beforeStart: async () => { useSettings.getState().setAiProvider("deepseek"); },
+    }), /已更改/);
+    assert.equal(calls.length, beforeSwitch, "switching provider before dispatch never forwards the old key");
+    useSettings.getState().setAiProvider("custom");
+    useSettings.getState().setAiBaseUrl("https://my-gw.example.com/v1/");
+    useSettings.getState().setAiTextModel("my-text-model");
+
     // Explicit non-sentinel model passed by caller is honored verbatim
     await ds.chat([{ role: "user", content: "hi" }], "sk-custom", {
       model: "explicit-override-model",
@@ -562,9 +578,9 @@ function testSettingsAndVoiceUiCleanup() {
   );
   assert(
     settingsSrc.includes('title="联网搜索"') &&
-      settingsSrc.includes('aiProvider === "deepseek"') &&
+      !settingsSrc.includes('aiProvider === "deepseek"') &&
       settingsSrc.includes("webSearchEnabled"),
-    "AiPetSettings must render DeepSeek 联网搜索 secondary switch only when aiProvider === deepseek",
+    "AiPetSettings must render 联网搜索 switch across all fallback-capable providers",
   );
 
   const whaleSettingsSrc = fs.readFileSync(path.join(root, "src/screens/WhaleSettingsScreen.tsx"), "utf8");

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
@@ -63,6 +64,84 @@ for (const file of ['farm-visitors-idle.png', 'farm-visitors-walk.png', 'farm-vi
 }
 assert.equal(checkedCells, 192);
 
+// Match the roommates' visible height to the residents while keeping all eight frames.
+function readSpriteRow(image, row) {
+  const size = 144;
+  return Array.from({ length: 8 }, (_, col) => {
+    let top = size;
+    let bottom = 0;
+    const hash = createHash('sha256');
+    for (let y = 0; y < size; y++) {
+      const start = ((row * size + y) * image.width + col * size) * 4;
+      const line = image.data.subarray(start, start + size * 4);
+      hash.update(line);
+      for (let x = 0; x < size; x++) {
+        if (line[x * 4 + 3] < 128) continue;
+        top = Math.min(top, y);
+        bottom = y + 1;
+      }
+    }
+    return { height: bottom - top, bottom, hash: hash.digest('hex') };
+  });
+}
+
+function medianHeight(frames) {
+  const heights = frames.map(frame => frame.height).sort((a, b) => a - b);
+  return (heights[heights.length / 2 - 1] + heights[heights.length / 2]) / 2;
+}
+
+for (const [action, suffix] of [['idle', '-idle'], ['walk', ''], ['talk', '-talk']]) {
+  const residentAtlas = PNG.sync.read(fs.readFileSync(path.join(root, `assets/images/farm-runtime/farm-people-family${suffix}-v3.png`)));
+  const visitorAtlas = PNG.sync.read(fs.readFileSync(path.join(root, `assets/images/farm-visitors-${action}.png`)));
+  const reference = medianHeight(Array.from({ length: 5 }, (_, row) => readSpriteRow(residentAtlas, row)).flat());
+  for (const id of ['huboqi', 'xushuiyin', 'huangbingqi']) {
+    const frames = readSpriteRow(visitorAtlas, visitors.VISITORS[id].row);
+    assert.ok(Math.abs(medianHeight(frames) - reference) <= 2, `${id} ${action} should match the resident median height`);
+    assert.ok(frames.every(frame => Math.abs(frame.bottom - 140) <= 1), `${id} ${action} should keep its footline`);
+    assert.equal(new Set(frames.map(frame => frame.hash)).size, 8, `${id} ${action} should retain all eight frames`);
+  }
+}
+
+const redrawnAtlases = [
+  ['farm-visitors-idle.png', 144, 139, 115],
+  ['farm-visitors-walk.png', 144, 139, 115],
+  ['farm-visitors-talk.png', 144, 139, 115],
+  ['farm-runtime/visitors-emotions-pos.png', 112, 108, 87],
+  ['farm-runtime/visitors-emotions-neg.png', 112, 108, 87],
+];
+for (const [file, cellSize, footline, figureHeight] of redrawnAtlases) {
+  const image = PNG.sync.read(fs.readFileSync(path.join(root, 'assets/images', file)));
+  assert.equal(image.width, cellSize * 8);
+  assert.equal(image.height, cellSize * 8);
+  for (let row = 5; row < 8; row++) {
+    const frames = new Set();
+    for (let col = 0; col < 8; col++) {
+      const hash = createHash('sha256');
+      let top = cellSize;
+      let bottom = 0;
+      for (let y = 0; y < cellSize; y++) {
+        const start = ((row * cellSize + y) * image.width + col * cellSize) * 4;
+        const line = image.data.subarray(start, start + cellSize * 4);
+        hash.update(line);
+        for (let x = 0; x < cellSize; x++) {
+          const alpha = line[x * 4 + 3];
+          if (x === 0 || x === cellSize - 1 || y === 0 || y === cellSize - 1) {
+            assert.equal(alpha, 0, file + ' requires a transparent border');
+          }
+          if (alpha < 128) continue;
+          top = Math.min(top, y);
+          bottom = y + 1;
+        }
+      }
+      assert.equal(bottom, footline, file + ' requires a consistent footline');
+      assert.ok(Math.abs(bottom - top - figureHeight) <= 7, file + ' requires a consistent figure height');
+      frames.add(hash.digest('hex'));
+    }
+    assert.equal(frames.size, 8, file + ' has a duplicated frame');
+  }
+}
+console.log('PASS: 120 redrawn visitor cells preserve dimensions, transparent borders, footline and distinct frames');
+
 // 2. Normal visitors: profiles, gifting, offline dialogue (including Claude, GPT, Gemini)
 const at = new Date(2026, 10, 25, 21, 30).getTime();
 const vState = visitors.emptyVisitorState();
@@ -106,16 +185,16 @@ assert.equal(
 );
 
 const introRes = visitors.resolveHorrorBanish('introduce_foreign_girl', at);
-assert.equal(introRes.rewardCoins, 35);
+assert.equal(introRes.rewardCoins, 0);
 assert.ok(introRes.reply.includes('外国洋妞'));
 assert.ok(introRes.rumor.title.includes('外国洋妞'));
 
 const trickRes = visitors.resolveHorrorBanish('trick_foreign_girl', at);
-assert.equal(trickRes.rewardCoins, 35);
+assert.equal(trickRes.rewardCoins, -12);
 assert.ok(trickRes.reply.includes('集市口'));
 
 const unplugRes = visitors.resolveHorrorBanish('unplug', at);
-assert.equal(unplugRes.rewardCoins, 35);
+assert.equal(unplugRes.rewardCoins, -8);
 
 const baseMem = memory.restoreFarmMemories(null);
 const aftermath = visitors.recordHorrorAftermathToFamily(baseMem, at);
@@ -126,6 +205,40 @@ const tiredState = { ...vState, sleepDeprivedDay: 5, lastHorrorDay: 5, horrorBan
 assert.equal(visitors.isFarmSleepDeprived(tiredState, 5), true, 'sleep deprived on same night');
 assert.equal(visitors.isFarmSleepDeprived(tiredState, 6), true, 'sleep deprived on following day');
 assert.equal(visitors.isFarmSleepDeprived(tiredState, 7), false, 'recovers after two days');
+
+// 3b. Graded sleep deprivation (mild <=3m banish vs severe >3m/ignored), recovery & anti-48h lock
+const mildOutcome = visitors.computeHorrorSleepDeprivation({ triggeredAt: at, banishedAt: at + 90_000, day: 5 });
+assert.equal(mildOutcome.sleepDeprivedSeverity, 'mild', 'banishing within 3 minutes yields mild deprivation');
+const mildState = { ...vState, ...mildOutcome };
+const mildStatus = visitors.resolveSleepDeprivationStatus(mildState, at + 95_000, 5);
+assert.equal(mildStatus.active, true);
+assert.equal(mildStatus.severity, 'mild');
+assert.equal(
+  visitors.resolveSleepDeprivationStatus(mildState, at + 4 * 3_600_000, 6).active,
+  false,
+  'mild sleep deprivation decays naturally within a few hours',
+);
+
+const severeOutcome = visitors.computeHorrorSleepDeprivation({ triggeredAt: at, banishedAt: at + 5 * 60_000, day: 5 });
+assert.equal(severeOutcome.sleepDeprivedSeverity, 'severe', 'banishing after 3 minutes yields severe deprivation');
+const severeState = { ...vState, ...severeOutcome };
+assert.equal(visitors.resolveSleepDeprivationStatus(severeState, at + 6 * 60_000, 5).severity, 'severe');
+assert.equal(
+  visitors.resolveSleepDeprivationStatus(severeState, at + 6 * 60_000, 7).active,
+  false,
+  'sleep deprivation never locks across 48h (day + 2 forced clear)',
+);
+assert.equal(
+  visitors.resolveSleepDeprivationStatus(severeState, at + 6 * 60_000, 5, 80).active,
+  false,
+  'individual resident with energy >= 78 recovers early',
+);
+const recoveredBySoup = visitors.applySleepDeprivationRecovery(severeState, 'soup', at + 10 * 60_000);
+assert.equal(visitors.resolveSleepDeprivationStatus(recoveredBySoup, at + 10 * 60_000, 5).active, false, 'calming soup clears severe deprivation');
+const recoveredByMeal = visitors.applySleepDeprivationRecovery(mildState, 'meal', at + 10 * 60_000);
+assert.equal(visitors.resolveSleepDeprivationStatus(recoveredByMeal, at + 10 * 60_000, 5).active, false, 'meal clears mild deprivation');
+const shortenedByTuck = visitors.applySleepDeprivationRecovery(severeState, 'tuck_in', at + 10 * 60_000);
+assert.ok(shortenedByTuck.sleepDeprivedUntil < severeState.sleepDeprivedUntil, 'tuck-in shortens remaining deprivation');
 
 const gazette = town.compileFarmGazette({
   day: 6,
@@ -167,6 +280,25 @@ const wokenRes = sleep.computeSleepingResidents({
   wokenIds: [foundSoloDay.res.sleeping[0]],
 });
 assert.equal(wokenRes.sleeping.length, 3, 'waking a sleeping resident removes them from indoor sleepers');
+
+const eventExcluded = sleep.computeSleepingResidents({
+  night: true,
+  day: foundSoloDay.d,
+  wokenIds: [],
+  hour: 22,
+  activeEventParticipants: ['door', 'gu'],
+  busyResidentIds: ['xiaoba'],
+});
+assert.ok(!eventExcluded.sleeping.includes('door') && !eventExcluded.sleeping.includes('gu'), 'active event participants never sleep in bed');
+assert.ok(!eventExcluded.sleeping.includes('xiaoba'), 'busy chat resident does not sleep in bed');
+const feastExcluded = sleep.computeSleepingResidents({
+  night: true,
+  day: foundSoloDay.d,
+  wokenIds: [],
+  hour: 22,
+  yardFeastActive: true,
+});
+assert.equal(feastExcluded.sleeping.length, 0, 'nobody sleeps in bed during yard feast');
 
 // Verify FarmResidentEngine respects sleepingResidents without disturbing outdoor tests
 const engine = new FarmResidentEngine(at);

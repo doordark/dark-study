@@ -2,16 +2,15 @@
    Reanimated 共享值（px/py/face 等）本质是跨渲染、跨线程可变的容器，
    在事件回调与 effect 中赋值是官方标准用法，React 编译器的不可变假设不适用 */
 
-import { useIsFocused, useRouter } from "expo-router";
+import { useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   AppState,
+  BackHandler,
   Keyboard,
   ScrollView,
-  StyleSheet,
   TextInput,
-  View,
   useWindowDimensions,
 } from "react-native";
 import Animated, {
@@ -27,11 +26,13 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import type { FarmBagCategory } from "@/components/farm/FarmBagSheet";
 import { FarmBottomDock, farmBottomDockHeight } from "@/components/farm/FarmBottomDock";
 import { FarmMapHud, FarmShopSectionHost, FarmTopHud } from "@/components/farm/FarmHudOverlay";
 import { FarmSheetsHost } from "@/components/farm/FarmSheetsHost";
 import { FarmWorldStage } from "@/components/farm/FarmWorldStage";
 import { prismAlert } from "@/components/prism";
+import { useSheetPresence } from "@/components/prism/PrismSheet";
 import {
   PERIOD_SHORT_LABELS,
   VIEW_H,
@@ -53,9 +54,11 @@ import { warmMarketAssets } from "@/components/farm/marketAssets";
 import type { CropKind } from "@/components/farm/sprites";
 import { useFarmPersistence } from "@/components/farm/useFarmPersistence";
 import { HOUSE, PLAYER_START, POND, RESIDENT_PLACEMENTS, plotApproach } from "@/constants/farmMap";
+import { FARM_ACTOR_HEIGHT, FARM_ACTOR_WIDTH } from "@/components/farm/farmWorldSpriteGeometry";
 import { useAnimationActive } from "@/hooks/useAnimationActive";
 import { useFarmResidents } from "@/hooks/useFarmResidents";
 import { useForegroundClock } from "@/hooks/useForegroundClock";
+import { beginOverlayRouteHandoff, getPageTransitionStyle, PAGE_TRANSITION_CURVE, pageTransitionDuration } from "@/theme/navigationMotion";
 import { FarmChatError, farmChat } from "@/services/farmChat";
 import { NPC_CHAT_UNAVAILABLE } from "@/services/farmVendorChat";
 import { playSfx } from "@/services/soundEffects";
@@ -124,10 +127,16 @@ import {
   recordNpcConversationMemory,
   type NpcConversationMemoryNote,
 } from "@/utils/farmPersonaMemory";
-import { emptyRandomEventState, pickFarmRandomEvent } from "@/utils/farmRandomEvents";
+import {
+  emptyRandomEventState,
+  getRandomEventById,
+  isRandomEventCompatible,
+  pickFarmRandomEvent,
+} from "@/utils/farmRandomEvents";
 import { approachSpotForTarget } from "@/utils/farmResidentSpace";
-import { computeSleepingResidents } from "@/utils/farmSleep";
 import { farmTime } from "@/utils/farmTime";
+import { farmHandoffBlessing, finishFarmHandoff } from "@/utils/farmHandoff";
+import type { SceneVariant } from "@/components/farm/sceneTextures";
 import {
   RESIDENT_DUTIES,
   compileFarmGazette,
@@ -158,8 +167,11 @@ import { farmPlotGrowth as plotGrowth } from "@/utils/farmWatering";
 
 export function FarmScreen() {
   const router = useRouter();
+  const { handoff } = useLocalSearchParams<{ handoff?: string }>();
+  const [blessingWrite] = useState(() => farmHandoffBlessing(handoff));
   const focused = useIsFocused();
   const farmForeground = useAnimationActive(focused);
+  const [entranceFinished, setEntranceFinished] = useState(false);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const apiKey = useSettings((s) => s.apiKey);
@@ -175,17 +187,19 @@ export function FarmScreen() {
   const sceneH = VIEW_H * scale;
   const sceneFrameStyle = { width: sceneW, height: sceneH };
   const hudOverlayH = farmBottomDockHeight(insets.bottom);
-  const chatMaxH = Math.max(150, Math.min(258, Math.round(height * 0.32)));
 
   const now = useForegroundClock(30_000).getTime();
 
   /* ---------------- 交互与抽屉开关状态 ---------------- */
   const [selected, setSelected] = useState<CropKind | null>(null);
   const [bagOpen, setBagOpen] = useState(false);
-  const [bagDetail, setBagDetail] = useState("");
-  const [inspectCan, setInspectCan] = useState(false);
+  const [bagInitialCategory, setBagInitialCategory] = useState<FarmBagCategory>("all");
+  const [pendingPlantPlot, setPendingPlantPlot] = useState<number | null>(null);
+  const [, setBagDetail] = useState("");
+  const [, setInspectCan] = useState(false);
   const [supply, setSupply] = useState<"repellent" | "growth" | null>(null);
   const [fertilizing, setFertilizing] = useState(false);
+  const [resetModalOpen, setResetModalOpen] = useState(false);
   const [lifeOpen, setLifeOpen] = useState(false);
   const [lifeInitialTab, setLifeInitialTab] = useState<"life" | "ai" | "logs">("life");
   const [lifeReportsOnly, setLifeReportsOnly] = useState(false);
@@ -195,7 +209,28 @@ export function FarmScreen() {
   const [gameOpen, setGameOpen] = useState(false);
   const [gameToken, setGameToken] = useState(0);
   const [shopOpen, setShopOpen] = useState(false);
+  const { present: marketPresent, onExited: onMarketExited } = useSheetPresence(shopOpen);
+  const [marketPresented, setMarketPresented] = useState(false);
+  const showMarketHud = shopOpen && marketPresented;
   const [marketOrders, setMarketOrders] = useState(false);
+  const onMarketPresented = useCallback(() => setMarketPresented(true), []);
+  const closeMarket = useCallback(() => setShopOpen(false), []);
+
+  useEffect(() => {
+    if (!focused) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (marketPresent || shopOpen) {
+        closeMarket();
+        return true;
+      }
+      if (recapManuallyOpen) {
+        setRecapManuallyOpen(false);
+        return true;
+      }
+      return false;
+    });
+    return () => subscription.remove();
+  }, [focused, marketPresent, shopOpen, closeMarket, recapManuallyOpen]);
   const [speaker, setSpeaker] = useState<Speaker | null>(null);
   const [followUp, setFollowUp] = useState<ResidentConversation | null>(null);
   const [threads, setThreads] = useState<Record<Speaker, FarmChatMsg[]>>({
@@ -229,6 +264,8 @@ export function FarmScreen() {
     dafeiyu: [], claude: [], gpt: [], gemini: [],
   });
   const [randomEventModalOpen, setRandomEventModalOpen] = useState(false);
+  const [eventChronicleOpen, setEventChronicleOpen] = useState(false);
+  const [replayEventId, setReplayEventId] = useState<string | null>(null);
   const [heroEmotionPose, setHeroEmotionPose] = useState<"neutral" | "happy">("neutral");
   const [wokenNightState, setWokenNightState] = useState<{ day: number; ids: ResidentId[] }>({
     day: 0, ids: [],
@@ -262,13 +299,18 @@ export function FarmScreen() {
   const [decorReady, setDecorReady] = useState(false);
   const [folkReady, setFolkReady] = useState(false);
   useEffect(() => {
-    const a = setTimeout(() => setDecorReady(true), 340);
-    const b = setTimeout(() => setFolkReady(true), 660);
+    if (!entranceFinished || !farmForeground) return;
+    let folkIdle: number | undefined;
+    const decorIdle = requestIdleCallback(() => setDecorReady(true), { timeout: 260 });
+    const folkDelay = setTimeout(() => {
+      folkIdle = requestIdleCallback(() => setFolkReady(true), { timeout: 220 });
+    }, 320);
     return () => {
-      clearTimeout(a);
-      clearTimeout(b);
+      cancelIdleCallback(decorIdle);
+      clearTimeout(folkDelay);
+      if (folkIdle !== undefined) cancelIdleCallback(folkIdle);
     };
-  }, []);
+  }, [entranceFinished, farmForeground]);
 
   const showToast = useCallback((text: string, durationMs = 1800) => {
     setToast({ id: eventTime(), text });
@@ -300,8 +342,8 @@ export function FarmScreen() {
   const playerStyle = useAnimatedStyle(() => ({
     zIndex: Math.round(py.value),
     transform: [
-      { translateX: (px.value - 10) * scale },
-      { translateY: (py.value - 25) * scale },
+      { translateX: (px.value - FARM_ACTOR_WIDTH / 2) * scale },
+      { translateY: (py.value - FARM_ACTOR_HEIGHT) * scale },
     ],
   }));
 
@@ -381,20 +423,50 @@ export function FarmScreen() {
   );
 
   /* ---------------- 持久化状态、学习奖励与星露祝福 Hook ---------------- */
-  const closeBag = useCallback(() => setBagOpen(false), []);
+  const closeBag = useCallback(() => {
+    setBagOpen(false);
+    setPendingPlantPlot(null);
+  }, []);
+  const openBagForPlot = useCallback((plotIndex: number) => {
+    setBagInitialCategory("seed");
+    setPendingPlantPlot(plotIndex);
+    setBagOpen(true);
+  }, []);
   const closeHouse = useCallback(() => setHouseOpen(false), []);
   const closeTown = useCallback(() => setTownOpen(false), []);
-  const openRandomEventModal = useCallback(() => setRandomEventModalOpen(true), []);
-  const closeRandomEventModal = useCallback(() => setRandomEventModalOpen(false), []);
+  const openRandomEventModal = useCallback(() => {
+    setReplayEventId(null);
+    setRandomEventModalOpen(true);
+  }, []);
+  const closeRandomEventModal = useCallback(() => {
+    setRandomEventModalOpen(false);
+    setReplayEventId(null);
+  }, []);
+  const openEventChronicle = useCallback(() => {
+    beginOverlayRouteHandoff();
+    setRandomEventModalOpen(false);
+    setReplayEventId(null);
+    setEventChronicleOpen(true);
+  }, []);
+  const closeEventChronicle = useCallback(() => setEventChronicleOpen(false), []);
+  const handleReplayRandomEvent = useCallback((eventId: string) => {
+    beginOverlayRouteHandoff();
+    setEventChronicleOpen(false);
+    setReplayEventId(eventId);
+    setRandomEventModalOpen(true);
+  }, []);
 
   const farm = useFarmPersistence({
     focused,
+    entranceFinished: entranceFinished && farmForeground,
+    blessingWrite,
     now,
     shopOpen,
     showToast,
     moveTo,
     onHeroHappyPulse: triggerHeroHappyPulse,
     onCloseBag: closeBag,
+    onOpenBagForPlot: openBagForPlot,
     onCloseHouse: closeHouse,
     onCloseTown: closeTown,
     onOpenRandomEventModal: openRandomEventModal,
@@ -410,6 +482,8 @@ export function FarmScreen() {
     setThreads,
     setVisitorThreads,
     setWokenNightState,
+    wokenNightState,
+    busyResident: speaker,
     pestPlotRef: pestPlot,
     gameToken,
     settledGameRef: settledGame,
@@ -422,15 +496,7 @@ export function FarmScreen() {
     [speaker, focused],
   );
 
-  const wokenIdsToday =
-    farm.night && wokenNightState.day === farm.day ? wokenNightState.ids : [];
-  const { sleeping: sleepingResidents, soloEvent: nightSoloEvent } =
-    computeSleepingResidents({
-      night: farm.night,
-      day: farm.day,
-      wokenIds: wokenIdsToday,
-      weather: farm.weather,
-    });
+  const { sleepingResidents, nightSoloEvent } = farm;
 
   function handleConversationMemory(
     recordEntry: ResidentConversation,
@@ -448,11 +514,46 @@ export function FarmScreen() {
     }
   }
 
+  const activeRandomEventContext = useMemo(
+    () => {
+      const ev =
+        farm.activeRandomEvent &&
+        isRandomEventCompatible(farm.activeRandomEvent, {
+          weather: farm.weather,
+          rainbow: farm.rainbow,
+          period: farm.period,
+          season: farm.season,
+          sleepingResidents,
+          activeEventId: farm.randomEventState.activeEventId,
+        })
+          ? farm.activeRandomEvent
+          : null;
+      return ev
+        ? {
+            id: ev.id,
+            hotspot: ev.hotspot,
+            participants: ev.participants,
+            callout: ev.worldCallout,
+          }
+        : null;
+    },
+    [
+      farm.activeRandomEvent,
+      farm.randomEventState.activeEventId,
+      farm.weather,
+      farm.rainbow,
+      farm.period,
+      farm.season,
+      sleepingResidents,
+    ],
+  );
+
   const residents = useFarmResidents({
     enabled: focused && farm.loaded && folkReady && !farm.loadFailed,
     paused:
       shopOpen || houseOpen || gameOpen || bagOpen || groupOpen || focusOpen ||
-      festivalOpen || fishingOpen || storiesOpen || decorOpen || visitorSpeaker !== null,
+      festivalOpen || fishingOpen || storiesOpen || decorOpen || eventChronicleOpen ||
+      randomEventModalOpen || resetModalOpen || visitorSpeaker !== null,
     autonomous: !groupOpen,
     busyResident: speaker,
     night: farm.night,
@@ -462,6 +563,13 @@ export function FarmScreen() {
     farmNeeds: farm.farmNeeds,
     sleepingResidents,
     nightSoloEvent,
+    worldPresence: farm.worldPresence,
+    houseState: farm.houseState,
+    sleepStatus: farm.sleepStatus,
+    yardFeastActive: farm.yardFeastActive,
+    mealLabel: farm.mealWindow.active ? farm.mealWindow.label : undefined,
+    clockNow: now,
+    activeRandomEvent: activeRandomEventContext,
     scene: { day: farm.day, season: farm.seasonName, growing: farm.growing, ripe: farm.ripe },
     onWork: farm.executeResidentWork,
     onAutoWork: farm.executeAutonomousDuty,
@@ -512,7 +620,14 @@ export function FarmScreen() {
         const ev = recordHorrorAftermathToFamily(farm.memories, at).event;
         return {
           ...prev,
-          visitors: { ...curV, horrorActive: true, lastHorrorDay: farm.day, sleepDeprivedDay: farm.day },
+          visitors: {
+            ...curV,
+            horrorActive: true,
+            lastHorrorDay: farm.day,
+            horrorTriggeredAt: at,
+            sleepDeprivedDay: farm.day,
+            sleepDeprivedSeverity: "mild",
+          },
           events: [...prev.events.filter((e) => e.expiresAt > at && e.title !== ev.title), ev].slice(-12),
         };
       });
@@ -655,12 +770,16 @@ export function FarmScreen() {
       if (state !== "active") {
         personalRequest.current?.abort();
         groupRequest.current?.abort();
+        visitorRequest.current?.abort();
         gazetteRequest.current?.abort();
         clearGroupRevealTimers();
       }
     });
     return () => {
       subscription.remove();
+      personalRequest.current?.abort();
+      groupRequest.current?.abort();
+      visitorRequest.current?.abort();
       gazetteRequest.current?.abort();
       clearGroupRevealTimers();
       if (rippleTimer.current) clearTimeout(rippleTimer.current);
@@ -675,34 +794,57 @@ export function FarmScreen() {
     nightV.value = withTiming(farm.night ? 1 : 0, { duration: 700 });
   }, [farm.night, nightV]);
 
-  const [terrainPainted, setTerrainPainted] = useState(false);
-  const [entranceFinished, setEntranceFinished] = useState(false);
-  const entranceCover = useSharedValue(1);
+  const [settledTerrain, setSettledTerrain] = useState<SceneVariant>();
+  const [entranceMode] = useState(() => useSettings.getState().tabAnimation);
+  const entranceProgress = useSharedValue(0);
   const reduceMotion = useReducedMotion();
-  const sceneReady = farm.loaded && decorReady && mapHeight > 0 && terrainPainted;
-  const finishEntrance = useCallback(() => setEntranceFinished(true), []);
-  const entranceStyle = useAnimatedStyle(() => ({ opacity: entranceCover.value }));
+  const sceneReady = mapHeight > 0 && settledTerrain === farm.sceneVariant;
+  const handleTerrainSettled = useCallback((variant: SceneVariant) => {
+    if (!entranceFinished) setSettledTerrain(variant);
+  }, [entranceFinished]);
+  const entranceStyle = useAnimatedStyle(() => getPageTransitionStyle(entranceProgress.get(), entranceMode, 1, width));
 
   useEffect(() => {
-    if (!focused || !sceneReady || entranceFinished) return;
-    entranceCover.value = withTiming(
-      0,
-      { duration: reduceMotion ? 120 : 320, easing: Easing.out(Easing.cubic) },
-      (finished) => {
-        if (finished) runOnJS(finishEntrance)();
-      },
-    );
-    return () => cancelAnimation(entranceCover);
-  }, [entranceCover, entranceFinished, finishEntrance, focused, reduceMotion, sceneReady]);
+    if (entranceFinished || sceneReady || mapHeight <= 0 || !farmForeground) return;
+    // A stalled image callback must still reveal the terrain fallback and back button.
+    const fallback = setTimeout(() => setSettledTerrain(farm.sceneVariant), 2400);
+    return () => clearTimeout(fallback);
+  }, [entranceFinished, farm.sceneVariant, farmForeground, mapHeight, sceneReady]);
+
+  useEffect(() => {
+    if (!farmForeground || !sceneReady || entranceFinished) return;
+    const timing = {
+      duration: reduceMotion ? 0 : pageTransitionDuration(entranceMode),
+      easing: Easing.bezier(...PAGE_TRANSITION_CURVE),
+    };
+    const frame = requestAnimationFrame(() => {
+      entranceProgress.set(withTiming(
+        1,
+        timing,
+        (finished) => {
+          if (finished) runOnJS(setEntranceFinished)(true);
+        },
+      ));
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimation(entranceProgress);
+    };
+  }, [entranceMode, entranceProgress, entranceFinished, farmForeground, reduceMotion, sceneReady]);
+
+  useEffect(() => {
+    if (focused && entranceFinished && handoff) finishFarmHandoff(handoff);
+  }, [entranceFinished, focused, handoff]);
 
   const goToMarket = (showOrders = false) => {
-    if (!farm.loaded || farm.loadFailed || shopOpen) return;
+    if (!farm.loaded || farm.loadFailed || marketPresent) return;
     void warmMarketAssets(farmTime(eventTime(), 0, eventTime()).sceneVariant);
     if (houseTimer.current) clearTimeout(houseTimer.current);
     const travel = moveTo(85, 316) ?? 0;
     houseTimer.current = setTimeout(() => {
       setPlayerMoving(false);
       setMarketOrders(showOrders);
+      setMarketPresented(false);
       setShopOpen(true);
     }, travel);
   };
@@ -734,22 +876,23 @@ export function FarmScreen() {
     weather: farmWeather,
     rainbow: farmRainbow,
     period: farmPeriod,
+    season: farmSeason,
     activeNormalVisitor,
   } = farm;
   const chickenHelpState = useRef({
-    plots: farm.plots, gear: farm.gear, focused, loaded: farmLoaded,
-    loadFailed: farmLoadFailed, shopOpen, houseOpen, gameOpen, bagOpen,
-    lifeOpen, speaker, getResidents: residents.getResidents,
+    plots: farm.plots, gear: farm.gear, maintenanceSuspended: farm.maintenanceSuspended,
+    focused, loaded: farmLoaded, loadFailed: farmLoadFailed, shopOpen, houseOpen,
+    gameOpen, bagOpen, lifeOpen, resetModalOpen, speaker, getResidents: residents.getResidents,
   });
   useEffect(() => {
     chickenHelpState.current = {
-      plots: farm.plots, gear: farm.gear, focused, loaded: farmLoaded,
-      loadFailed: farmLoadFailed, shopOpen, houseOpen, gameOpen, bagOpen,
-      lifeOpen, speaker, getResidents: residents.getResidents,
+      plots: farm.plots, gear: farm.gear, maintenanceSuspended: farm.maintenanceSuspended,
+      focused, loaded: farmLoaded, loadFailed: farmLoadFailed, shopOpen, houseOpen,
+      gameOpen, bagOpen, lifeOpen, resetModalOpen, speaker, getResidents: residents.getResidents,
     };
   }, [
-    farm.plots, farm.gear, focused, farmLoaded, farmLoadFailed, shopOpen,
-    houseOpen, gameOpen, bagOpen, lifeOpen, speaker, residents.getResidents,
+    farm.plots, farm.gear, farm.maintenanceSuspended, focused, farmLoaded, farmLoadFailed, shopOpen,
+    houseOpen, gameOpen, bagOpen, lifeOpen, resetModalOpen, speaker, residents.getResidents,
   ]);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -760,12 +903,12 @@ export function FarmScreen() {
         (AppState.currentState && AppState.currentState !== "active") ||
         !state.focused || !state.loaded || state.loadFailed || state.shopOpen ||
         state.houseOpen || state.gameOpen || state.bagOpen || state.lifeOpen ||
-        state.speaker || !hen || hen.task || hen.state === "talking" || actionBusy.current
+        state.resetModalOpen || state.speaker || !hen || hen.task || hen.state === "talking" || actionBusy.current
       )
         return;
       if (
         !chickenCanHelp(
-          coopComfort(state.gear.coop),
+          state.maintenanceSuspended ? 0 : coopComfort(state.gear.coop),
           at,
           state.gear.lastChickenHelp,
           farmTime(at, 0, at).night,
@@ -794,12 +937,67 @@ export function FarmScreen() {
   }, [actionBusy, setGear, setPlots, workResources, showToast]);
 
   useEffect(() => {
-    if (!focused || !farmLoaded || farmLoadFailed || !randomEventsEnabled) return;
+    if (!focused || !farmLoaded || farmLoadFailed || !randomEventsEnabled || resetModalOpen || randomEventModalOpen) return;
+    if (!randomEventState.activeEventId) return;
+    const currentDef = getRandomEventById(randomEventState.activeEventId);
+    if (
+      currentDef &&
+      isRandomEventCompatible(currentDef, {
+        weather: farmWeather,
+        rainbow: farmRainbow,
+        period: farmPeriod,
+        season: farmSeason,
+        sleepingResidents,
+        activeEventId: randomEventState.activeEventId,
+      })
+    ) {
+      return;
+    }
+    const nowAt = eventTime();
+    const replacement = pickFarmRandomEvent({
+      state: randomEventState,
+      weather: farmWeather,
+      rainbow: farmRainbow,
+      period: farmPeriod,
+      season: farmSeason,
+      sleepingResidents,
+      activeVisitor: activeNormalVisitor,
+      at: nowAt,
+      force: true,
+    });
+    setTown((prev) => ({
+      ...prev,
+      randomEvents: {
+        ...(prev.randomEvents ?? emptyRandomEventState()),
+        activeEventId: replacement?.id ?? null,
+        activeTriggeredAt: replacement ? nowAt : 0,
+      },
+    }));
+  }, [
+    focused,
+    farmLoaded,
+    farmLoadFailed,
+    randomEventsEnabled,
+    resetModalOpen,
+    randomEventModalOpen,
+    randomEventState,
+    farmWeather,
+    farmRainbow,
+    farmPeriod,
+    farmSeason,
+    sleepingResidents,
+    activeNormalVisitor,
+    setTown,
+  ]);
+
+  useEffect(() => {
+    if (!focused || !farmLoaded || farmLoadFailed || !randomEventsEnabled || resetModalOpen) return;
     const id = setInterval(() => {
       if (
         (AppState.currentState && AppState.currentState !== "active") ||
         shopOpen || houseOpen || gameOpen || bagOpen || groupOpen || townOpen ||
-        speaker || visitorSpeaker || randomEventModalOpen || activeRandomEvent
+        speaker || visitorSpeaker || randomEventModalOpen || eventChronicleOpen ||
+        resetModalOpen || activeRandomEvent
       )
         return;
       const nowAt = eventTime();
@@ -808,6 +1006,8 @@ export function FarmScreen() {
         weather: farmWeather,
         rainbow: farmRainbow,
         period: farmPeriod,
+        season: farmSeason,
+        sleepingResidents,
         activeVisitor: activeNormalVisitor,
         at: nowAt,
       });
@@ -826,8 +1026,8 @@ export function FarmScreen() {
   }, [
     focused, farmLoaded, farmLoadFailed, randomEventsEnabled, shopOpen,
     houseOpen, gameOpen, bagOpen, groupOpen, townOpen, speaker, visitorSpeaker,
-    randomEventModalOpen, activeRandomEvent, randomEventState,
-    farmWeather, farmRainbow, farmPeriod, activeNormalVisitor, setTown,
+    randomEventModalOpen, eventChronicleOpen, resetModalOpen, activeRandomEvent, randomEventState,
+    farmWeather, farmRainbow, farmPeriod, farmSeason, sleepingResidents, activeNormalVisitor, setTown,
   ]);
 
   /* ---------------- 居民对话、访客对话与家庭群聊 ---------------- */
@@ -969,7 +1169,7 @@ export function FarmScreen() {
         }
       }
     } catch {
-      // Aborted
+      if (!controller.signal.aborted) setVisitorHint("访客暂时没能回复，请稍后再试。");
     } finally {
       if (visitorRequest.current === controller) {
         visitorRequest.current = null;
@@ -1045,8 +1245,13 @@ export function FarmScreen() {
         },
         studyBrief: farm.studyContext.brief || undefined,
         sleepDeprivedNote: farm.sleepDeprived
-          ? "昨晚黑暗邪恶形态的徐睡阴裹着被子扛电脑来农场疯狂打瓦吵所有人睡觉，今天全员睡眠不足顶着黑眼圈，可以自然吐槽或调侃这件事。"
+          ? `昨晚黑暗邪恶形态的徐睡阴裹着被子扛电脑来农场疯狂打瓦吵大家睡觉，目前全员处于「${farm.sleepStatus.label}」（${farm.sleepStatus.recoveryHint}），可以自然吐槽或调侃这件事。`
           : undefined,
+        worldPresence: farm.worldPresence,
+        houseState: farm.houseState,
+        sleepStatus: farm.sleepStatus,
+        yardFeastActive: farm.yardFeastActive,
+        mealLabel: farm.mealWindow.active ? farm.mealWindow.label : undefined,
         apiKey,
         signal: controller.signal,
         at,
@@ -1297,7 +1502,13 @@ export function FarmScreen() {
                 weather: farm.weather, rainbow: farm.rainbow, period: farm.period, night: farm.night,
                 query, memory, project, recentLife, coop: farm.gear.coop,
                 personaMemoryText, studyBrief: farm.studyContext.brief,
-                sleepDeprived: farm.sleepDeprived, nightSoloEvent, taskReports,
+                sleepDeprived: farm.sleepDeprived,
+                sleepStatus: farm.sleepStatus,
+                worldPresence: farm.worldPresence,
+                houseState: farm.houseState,
+                yardFeastActive: farm.yardFeastActive,
+                mealLabel: farm.mealWindow.active ? farm.mealWindow.label : undefined,
+                nightSoloEvent, taskReports,
                 relayContextHint, familyMemory, at: eventTime(),
               }),
             },
@@ -1532,6 +1743,7 @@ export function FarmScreen() {
       stacks={farm.stacks}
       compost={farm.compost}
       vendorPrice={farm.vendorPrice}
+      vendorPriceDetail={farm.vendorPriceDetail}
       beginVendorAction={farm.beginVendorAction}
       onSmithService={farm.smithService}
       onImproveIrrigation={farm.improveIrrigation}
@@ -1542,28 +1754,162 @@ export function FarmScreen() {
       onUpdateGear={farm.setGear}
       onUpdateJournal={farm.setJournal}
       onSelectCompostFromShop={() => {
-        setFertilizing(true);
-        setSupply(null);
-        setShopOpen(false);
+        farm.equipCompost();
+        closeMarket();
       }}
       onSellStock={farm.sellStock}
       onDeliverOrder={farm.deliverOrder}
       onMakeRecipe={farm.makeRecipe}
       onBuildKitchen={farm.buildKitchen}
       onRescueSeeds={farm.rescueSeeds}
+      onPayMaintenance={farm.payMaintenance}
+      onHostFeast={farm.handleHostFamilyFeast}
+      onBuyCompostPack={farm.buyCompostPack}
     />
   );
 
+  const replayEvent = replayEventId ? getRandomEventById(replayEventId) : null;
+  const randomEventMode = replayEvent ? "replay" : "live";
+  const randomEventTarget = replayEvent ?? farm.activeRandomEvent;
+
+  const resetSummary = useMemo(
+    () => ({
+      day: farm.day,
+      level: farm.level,
+      coins: farm.coins,
+      plantedCount: farm.plots.filter((p) => p.crop !== null).length,
+    }),
+    [farm.day, farm.level, farm.coins, farm.plots],
+  );
+
+  const handleResetFarm = async () => {
+    personalRequest.current?.abort();
+    personalRequest.current = null;
+    groupRequest.current?.abort();
+    groupRequest.current = null;
+    visitorRequest.current?.abort();
+    visitorRequest.current = null;
+    gazetteRequest.current?.abort();
+    gazetteRequest.current = null;
+    clearGroupRevealTimers();
+    if (rippleTimer.current) {
+      clearTimeout(rippleTimer.current);
+      rippleTimer.current = null;
+    }
+    if (toastTimer.current) {
+      clearTimeout(toastTimer.current);
+      toastTimer.current = null;
+    }
+    if (houseTimer.current) {
+      clearTimeout(houseTimer.current);
+      houseTimer.current = null;
+    }
+    if (heroEmotionTimer.current) {
+      clearTimeout(heroEmotionTimer.current);
+      heroEmotionTimer.current = null;
+    }
+    residents.resetHistory();
+    try {
+      await farm.resetFarm();
+      farm.clearTool();
+      setBagOpen(false);
+      setBagInitialCategory("all");
+      setPendingPlantPlot(null);
+      setBagDetail("");
+      setInspectCan(false);
+      setLifeOpen(false);
+      setHouseOpen(false);
+      setGameOpen(false);
+      setShopOpen(false);
+      setGroupOpen(false);
+      setTownOpen(false);
+      setFocusOpen(false);
+      setFestivalOpen(false);
+      setFishingOpen(false);
+      setStoriesOpen(false);
+      setDecorOpen(false);
+      setRandomEventModalOpen(false);
+      setEventChronicleOpen(false);
+      setReplayEventId(null);
+      setSpeaker(null);
+      setFollowUp(null);
+      setDraft("");
+      setChatHint("");
+      setMemoryBookOpen(false);
+      setGiftBarOpen(false);
+      setThreads({
+        door: [],
+        gu: [],
+        chicken: [],
+        xiaoba: [],
+        yujie: [],
+        weigang: [],
+      });
+      setGroupDraft("");
+      setGroupHint("");
+      setGazetteError("");
+      setVisitorSpeaker(null);
+      setVisitorDraft("");
+      setVisitorHint("");
+      setVisitorThreads({
+        huboqi: [],
+        xushuiyin: [],
+        huangbingqi: [],
+        dark_xushuiyin: [],
+        dafeiyu: [],
+        claude: [],
+        gpt: [],
+        gemini: [],
+      });
+      setFollowedId(null);
+      setWokenNightState({ day: 0, ids: [] });
+      setHeroEmotionPose("neutral");
+      setRecapManuallyOpen(false);
+      setWalkRipple(null);
+      cancelAnimation(px);
+      cancelAnimation(py);
+      px.value = PLAYER_START.x;
+      py.value = PLAYER_START.y;
+      face.value = 1;
+      setPlayerAnchor(PLAYER_START);
+      setPlayerMoving(false);
+      manualDismissedSlotRef.current = "";
+      horrorCheckedDayRef.current = -1;
+      lastObservedVisitRef.current = null;
+      visitorCycleReadyRef.current = false;
+      reportedTasks.current.clear();
+      taskReportSince.current = eventTime();
+      pestPlot.current = null;
+      playSfx("farm_door", { volume: 0.72 });
+      showToast("农场已重置，回到第 1 天开局啦", 2400);
+    } finally {
+      setChatBusy(false);
+      setGroupBusy(false);
+      setVisitorBusy(false);
+      setGazettePolishing(false);
+      setResetModalOpen(false);
+    }
+  };
+
   const anySheetBlockingMap =
-    shopOpen || houseOpen || bagOpen || gameOpen || lifeOpen || groupOpen || townOpen || speaker !== null;
+    marketPresent || houseOpen || bagOpen || gameOpen || lifeOpen || groupOpen || townOpen || eventChronicleOpen || randomEventModalOpen || resetModalOpen || speaker !== null;
+  const compositingEntrance = sceneReady && !entranceFinished && !reduceMotion;
 
   return (
-    <View style={st.root}>
-      <StatusBar style={entranceFinished ? "dark" : "light"} />
+    <Animated.View
+      style={[st.root, entranceStyle]}
+      pointerEvents={entranceFinished ? "auto" : "none"}
+      accessibilityElementsHidden={!entranceFinished}
+      importantForAccessibility={entranceFinished ? "auto" : "no-hide-descendants"}
+      needsOffscreenAlphaCompositing={compositingEntrance}
+      renderToHardwareTextureAndroid={compositingEntrance}
+      shouldRasterizeIOS={compositingEntrance}
+    >
+      {focused && entranceFinished ? <StatusBar style="dark" /> : null}
 
       <FarmTopHud
         insetTop={insets.top}
-        shopOpen={shopOpen}
+        shopOpen={showMarketHud}
         level={farm.level}
         day={farm.day}
         seasonName={farm.seasonName}
@@ -1576,7 +1922,11 @@ export function FarmScreen() {
         onLayoutHeight={(next) =>
           setHeaderHeight((prev) => (Math.abs(prev - next) >= 1 ? next : prev))
         }
-        onBack={() => (shopOpen ? setShopOpen(false) : router.back())}
+        onBack={() => {
+          if (marketPresent) closeMarket();
+          else if (router.canGoBack()) router.back();
+          else router.replace("/");
+        }}
         onToggleSfx={toggleSfx}
         onOpenSettings={() => {
           setLifeInitialTab("life");
@@ -1585,7 +1935,7 @@ export function FarmScreen() {
         }}
       />
 
-      <FarmWorldStage
+      {farm.loaded ? <FarmWorldStage
         farm={farm}
         sceneW={sceneW}
         sceneH={sceneH}
@@ -1597,15 +1947,18 @@ export function FarmScreen() {
         skirtTileCount={skirtTileCount}
         farmScrollRef={farmScroll}
         onMapHeightChange={setMapHeight}
-        onTerrainPainted={() => setTerrainPainted(true)}
-        focused={focused}
+        onTerrainSettled={handleTerrainSettled}
+        focused={focused && entranceFinished}
         quality={quality}
         now={now}
         decorReady={decorReady}
         folkReady={folkReady}
         shopOpen={shopOpen}
+        marketPresent={marketPresent}
+        marketPresented={marketPresented}
         marketOrders={marketOrders}
         bagOpen={bagOpen}
+        plantingHighlight={Boolean(selected) && !shopOpen && !bagOpen}
         lifeOpen={lifeOpen}
         houseOpen={houseOpen}
         gameOpen={gameOpen}
@@ -1621,7 +1974,9 @@ export function FarmScreen() {
         visitorSpeaker={visitorSpeaker}
         apiKey={apiKey}
         farmWebSearch={farmWebSearch}
-        onCloseShop={() => setShopOpen(false)}
+        onCloseShop={closeMarket}
+        onMarketPresented={onMarketPresented}
+        onMarketExited={onMarketExited}
         renderShop={renderShop}
         pondNeedsWater={pondNeedsWater}
         weigangAtPond={weigangAtPond}
@@ -1652,6 +2007,7 @@ export function FarmScreen() {
         nightSoloEvent={nightSoloEvent}
         interruptedRequests={interruptedRequests}
         onOpenRecapFromLife={() => {
+          beginOverlayRouteHandoff();
           setLifeOpen(false);
           setRecapManuallyOpen(true);
         }}
@@ -1661,12 +2017,15 @@ export function FarmScreen() {
         onSetDraft={setDraft}
         onResumeRequest={resumeRequest}
         onFollowUp={(recordEntry) => {
+          beginOverlayRouteHandoff();
           setLifeOpen(false);
           openTalk(recordEntry.participants[0]);
           setFollowUp(recordEntry);
         }}
         onOpenVisitorTalk={openVisitorTalk}
         onOpenRandomEventModal={openRandomEventModal}
+        resetSummary={resetSummary}
+        onRequestReset={() => setResetModalOpen(true)}
         mapOverlay={
           <FarmMapHud
             recap={recap}
@@ -1710,11 +2069,11 @@ export function FarmScreen() {
             onStopFollow={() => setFollowedId(null)}
           />
         }
-      />
+      /> : null}
 
       <FarmBottomDock
         insetsBottom={insets.bottom}
-        shopOpen={shopOpen}
+        shopOpen={showMarketHud}
         weather={farm.weather}
         rainbow={farm.rainbow}
         period={farm.period}
@@ -1749,12 +2108,15 @@ export function FarmScreen() {
         bagOpen={bagOpen}
         focusOpen={focusOpen}
         onClearTool={() => {
-          setSelected(null);
-          setFertilizing(false);
-          setSupply(null);
+          farm.clearTool();
           showToast("已收起手持工具");
         }}
-        onMarketPress={() => (shopOpen ? setShopOpen(false) : goToMarket())}
+        onOpenBagSeeds={() => {
+          setBagInitialCategory("seed");
+          setPendingPlantPlot(null);
+          setBagOpen(true);
+        }}
+        onMarketPress={() => (marketPresent ? closeMarket() : goToMarket())}
         onTownPress={() => {
           setGazetteError("");
           setTownOpen(true);
@@ -1763,6 +2125,8 @@ export function FarmScreen() {
         onBagPress={() => {
           setBagDetail("");
           setInspectCan(false);
+          setBagInitialCategory("all");
+          setPendingPlantPlot(null);
           setBagOpen(true);
         }}
         onFocusPress={() => setFocusOpen(true)}
@@ -1792,7 +2156,6 @@ export function FarmScreen() {
         farm={farm}
         now={now}
         selected={selected}
-        chatMaxH={chatMaxH}
         apiKey={apiKey}
         residentHistory={residents.history}
         getResidentPosition={(who) =>
@@ -1806,9 +2169,20 @@ export function FarmScreen() {
         sleepingResidents={sleepingResidents}
         nightSoloEvent={nightSoloEvent}
         bagOpen={bagOpen}
-        bagDetail={bagDetail}
-        inspectCan={inspectCan}
+        bagInitialCategory={bagInitialCategory}
+        promptPlotIndex={pendingPlantPlot}
+        fertilizing={fertilizing}
+        supply={supply}
         onCloseBag={closeBag}
+        onGoToMarket={() => goToMarket()}
+        resetModalOpen={resetModalOpen}
+        resetSummary={resetSummary}
+        onCancelReset={() => {
+          beginOverlayRouteHandoff();
+          setResetModalOpen(false);
+          setLifeOpen(true);
+        }}
+        onConfirmReset={handleResetFarm}
         speaker={speaker}
         chatOffline={chatOffline}
         giftBarOpen={giftBarOpen}
@@ -1931,19 +2305,19 @@ export function FarmScreen() {
         houseOpen={houseOpen}
         onCloseHouse={closeHouse}
         randomEventModalOpen={randomEventModalOpen}
+        randomEventTarget={randomEventTarget}
+        randomEventMode={randomEventMode}
         onDismissRandomEvent={closeRandomEventModal}
+        onAfterResolveRandomEvent={() => setReplayEventId(null)}
+        eventChronicleOpen={eventChronicleOpen}
+        onOpenEventChronicle={openEventChronicle}
+        onCloseEventChronicle={closeEventChronicle}
+        onReplayRandomEvent={handleReplayRandomEvent}
         gameOpen={gameOpen}
         gameToken={gameToken}
         onCloseGame={() => setGameOpen(false)}
       />
 
-      {!entranceFinished ? (
-        <Animated.View
-          accessible={false}
-          importantForAccessibility="no-hide-descendants"
-          style={[StyleSheet.absoluteFill, st.entranceCover, entranceStyle]}
-        />
-      ) : null}
-    </View>
+    </Animated.View>
   );
 }

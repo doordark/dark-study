@@ -383,28 +383,62 @@ export function resolveNightSoloEvent(
   };
 }
 
-/** 计算此刻正在小屋房间里睡觉的居民列表（剔除随机在外活动的人与被玩家叫醒的人）。 */
+/** 计算此刻正在小屋房间里睡觉的居民列表（剔除随机在外活动、正在参与奇遇、聚餐、忙碌与被玩家叫醒的人）。 */
 export function computeSleepingResidents(options: {
   night: boolean;
   day: number;
   wokenIds: readonly ResidentId[];
   weather?: FarmWeather;
-  /** 若提供当前小时，19:00–20:59 为陆续回屋时段，21:00 后全面入睡 */
+  /** 若提供当前小时（与可选分钟），19:00-20:29 晚间休闲清醒，20:30-21:29 错峰入睡，21:30+ 全员入睡 */
   hour?: number;
+  minute?: number;
+  /** 当前户外随机事件参与者：严格不入睡，避免出现床铺与户外分身 */
+  activeEventParticipants?: readonly ResidentId[];
+  /** 院子聚餐进行中：全员在院子聚餐，不回床睡觉 */
+  yardFeastActive?: boolean;
+  /** 当前处于忙碌/聊天状态的居民：暂不入睡 */
+  busyResidentIds?: readonly ResidentId[];
 }): {
   sleeping: IndoorSleeperId[];
   soloEvent: NightSoloEvent | null;
 } {
-  const { night, day, wokenIds, weather = 'clear', hour } = options;
+  const {
+    night,
+    day,
+    wokenIds,
+    weather = 'clear',
+    hour,
+    minute = 0,
+    activeEventParticipants = [],
+    yardFeastActive = false,
+    busyResidentIds = [],
+  } = options;
   if (!night) return { sleeping: [], soloEvent: null };
   const soloEvent = resolveNightSoloEvent(day, night, weather);
-  const wokenSet = new Set(wokenIds);
+  if (yardFeastActive) return { sleeping: [], soloEvent };
+
+  const excludedSet = new Set<ResidentId>([
+    ...wokenIds,
+    ...activeEventParticipants,
+    ...busyResidentIds,
+  ]);
+
+  const clockMinutes = typeof hour === 'number' && Number.isFinite(hour)
+    ? Math.max(0, Math.min(23, Math.floor(hour))) * 60 + Math.max(0, Math.min(59, Math.floor(minute)))
+    : null;
+
   const sleeping = (INDOOR_SLEEPERS as readonly IndoorSleeperId[]).filter(id => {
-    if (wokenSet.has(id)) return false;
+    if (excludedSet.has(id)) return false;
     if (soloEvent && soloEvent.resident === id) return false;
-    // 19 点傍晚入夜初期：唯刚与顾先回屋准备，20 点后全员陆续上床（不提供 hour 时默认全员入睡以兼容既有测试）
-    if (typeof hour === 'number' && hour === 19) {
-      return id === 'weigang' || id === 'gu';
+    if (clockMinutes !== null) {
+      // 06:00 - 18:59 绝不入睡
+      if (clockMinutes >= 6 * 60 && clockMinutes < 19 * 60) return false;
+      // 19:00 - 20:29 晚间休闲时间（客厅看电视/屋里各自放松），尚未就寝
+      if (clockMinutes >= 19 * 60 && clockMinutes < 20 * 60 + 30) return false;
+      // 20:30 - 21:29 错峰上床：顾与唯刚先睡，其余成员 21:30 后全面入睡
+      if (clockMinutes >= 20 * 60 + 30 && clockMinutes < 21 * 60 + 30) {
+        return id === 'gu' || id === 'weigang';
+      }
     }
     return true;
   });

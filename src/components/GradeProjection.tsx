@@ -30,17 +30,21 @@ import { projectGrades, type ProjectionCourse } from "@/utils/gradeProjection";
 import { formatGpa, resolveRuleGpaScale } from "@/utils/grades";
 
 export function GradeProjection({
+  visible = true,
   grades,
   rule,
   types,
   scope,
   onClose,
+  onExited,
 }: {
+  visible?: boolean;
   grades: GradeRecord[];
   rule?: GradeRule;
   types: GradeType[];
   scope: string;
   onClose: () => void;
+  onExited?: () => void;
 }) {
   const { isDark, colorScheme } = usePrismTheme();
   const captionSize = useScaledFont(12);
@@ -135,8 +139,9 @@ export function GradeProjection({
 
   return (
     <PrismSheet
-      visible
+      visible={visible}
       onClose={onClose}
+      onExited={onExited}
       title="绩点目标试算"
       maxHeightRatio={UNIFIED_SHEET_HEIGHT_RATIO}
     >

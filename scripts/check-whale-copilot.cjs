@@ -697,7 +697,7 @@ async function run() {
   assert.match(appearanceDesc, /明暗外观=深色/);
   assert.match(appearanceDesc, /渐变色调=薄荷绿/);
 
-  // 6c. Web search routing: DeepSeek official respects toggle; non-DeepSeek uses fallback web tools
+  // 6c. Web search routing: all providers respect webSearchEnabled (native on DeepSeek, fallback on others)
   const { useWhalePersona: agentPersonaStore } = agentEnv.load("src/store/useWhalePersona.ts");
   const { useSettings: agentSettingsStore } = agentEnv.load("src/store/useSettings.ts");
   await Promise.all([agentPersonaStore.persist.rehydrate(), agentSettingsStore.persist.rehydrate()]);
@@ -709,8 +709,13 @@ async function run() {
   assert.doesNotMatch(dsOffPrompt, /deepseek_web_search/);
 
   agentSettingsStore.getState().setAiProvider("siliconflow");
-  const sfPrompt = whaleAgent.buildWhaleAgentPromptPreview(agentPersonaStore.getState().persona);
-  assert.match(sfPrompt, /fallback_web_search/);
+  const sfOffPrompt = whaleAgent.buildWhaleAgentPromptPreview(agentPersonaStore.getState().persona);
+  assert.doesNotMatch(sfOffPrompt, /fallback_web_search/, "non-DeepSeek fallback web search must be disabled when webSearchEnabled=false");
+  assert.match(sfOffPrompt, /设置 → AI 设置/);
+
+  agentPersonaStore.getState().updateAgent({ webSearchEnabled: true });
+  const sfOnPrompt = whaleAgent.buildWhaleAgentPromptPreview(agentPersonaStore.getState().persona);
+  assert.match(sfOnPrompt, /fallback_web_search/, "non-DeepSeek fallback web search must be enabled when webSearchEnabled=true");
 
   agentSettingsStore.getState().setAiProvider("deepseek");
   agentPersonaStore.getState().updateAgent({ webSearchEnabled: true });
@@ -726,10 +731,10 @@ async function run() {
   assert.ok(whaleSettingsSrc.includes("调整主题与背景"), "WhaleSettingsScreen must expose theme/background skill");
   assert.ok(whaleSettingsSrc.includes("setWhaleShareGrades"), "WhaleSettingsScreen must sync whaleShareGrades with schedule skill");
   assert.ok(
-    aiPetSettingsSrc.includes('aiProvider === "deepseek"') &&
+    !aiPetSettingsSrc.includes('aiProvider === "deepseek"') &&
       aiPetSettingsSrc.includes('title="联网搜索"') &&
       aiPetSettingsSrc.includes("webSearchEnabled"),
-    "AiPetSettings must host DeepSeek web search switch",
+    "AiPetSettings must host web search switch across all providers",
   );
   assert.ok(reminderSettingsSrc.includes("<CourseReminderSettings />"), "ReminderWidgetSettings must render CourseReminderSettings");
   assert.ok(courseReminderSettingsSrc.includes("常驻上课进度通知"), "CourseReminderSettings must expose liveClassNotification toggle");

@@ -1,4 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { Collapse } from "@/components/Collapse";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Pressable,
@@ -20,11 +21,6 @@ import { FocusMiniBanner } from "@/components/FocusMiniBanner";
 import { PrismCard } from "@/components/prism";
 import { PrismPill } from "@/components/prism/PrismPill";
 import { PrismSelectionTrack } from "@/components/prism/PrismSelectionTrack";
-import {
-  undoSchedulePreview,
-  useLastScheduleChange,
-  type ScheduleChange,
-} from "@/services/assistantSchedule";
 import { useStore } from "@/store/useStore";
 import {
   useStudyProgress,
@@ -49,12 +45,6 @@ const WEEK_ITEM_WIDTH = 34;
 const WEEK_ITEM_GAP = 6;
 const WEEK_TRACK_PADDING = 6;
 
-export interface HolidayUndoNotice {
-  scheduleId: string;
-  prevCourses: Course[];
-  summary: string;
-}
-
 export interface ScheduleHeaderProps {
   schedule: Schedule;
   activeScheduleId: string;
@@ -70,7 +60,6 @@ export interface ScheduleHeaderProps {
   secretCharge: number;
   isDark: boolean;
   studyModalOpen: boolean;
-  holidayUndo: HolidayUndoNotice | null;
   nowMs: number;
   onOpenSwitcher: () => void;
   onAfterHoursPlatform: () => void;
@@ -80,102 +69,12 @@ export interface ScheduleHeaderProps {
   onChangeMode: (mode: ScheduleViewMode) => void;
   onClockTap: () => void;
   onSelectWeek: (week: number) => void;
-  onUndoHolidayShift: () => void;
-  onDismissHolidayUndo: () => void;
   onOpenTaskSheet: () => void;
   onOpenStudyModal: (
     targetCourse: Course | null,
     tab: "focus" | "attendance",
   ) => void;
 }
-
-const AssistantUndoBanner = React.memo(function AssistantUndoBanner() {
-  const { isDark, colorScheme } = usePrismTheme();
-  const lastChange = useLastScheduleChange((s) => s.change);
-  const lastChangeLabel = useLastScheduleChange((s) => s.label);
-  const [undoChoice, setUndoChoice] = useState<ScheduleChange | null>(null);
-  const [undoFailed, setUndoFailed] = useState<ScheduleChange | null>(null);
-
-  if (!lastChange) return null;
-
-  return (
-    <View
-      style={[
-        styles.noticeBanner,
-        {
-          backgroundColor: rgba(colorScheme.primary, isDark ? 0.16 : 0.1),
-        },
-      ]}
-    >
-      <View style={styles.noticeRow}>
-        <Text
-          style={[styles.noticeText, { color: colorScheme.onSurface }]}
-          numberOfLines={2}
-        >
-          {lastChangeLabel}
-        </Text>
-        {undoChoice === lastChange ? (
-          <>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setUndoChoice(null)}
-              style={styles.noticeActionBtn}
-            >
-              <Text
-                style={[
-                  styles.noticeActionMuted,
-                  { color: colorScheme.onSurfaceVariant },
-                ]}
-              >
-                取消
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                setUndoChoice(null);
-                if (!undoSchedulePreview(lastChange)) setUndoFailed(lastChange);
-              }}
-              style={styles.noticeActionBtn}
-            >
-              <Text
-                style={[
-                  styles.noticeActionPrimary,
-                  { color: colorScheme.primary },
-                ]}
-              >
-                确认撤销
-              </Text>
-            </Pressable>
-          </>
-        ) : undoFailed !== lastChange ? (
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => setUndoChoice(lastChange)}
-            style={styles.noticeActionBtn}
-          >
-            <Text
-              style={[
-                styles.noticeActionPrimary,
-                { color: colorScheme.primary },
-              ]}
-            >
-              撤销上次变更
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
-      {undoFailed === lastChange ? (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={[styles.noticeWarnText, { color: colorScheme.warning }]}
-        >
-          相关课表已有后续编辑，已保留当前内容。
-        </Text>
-      ) : null}
-    </View>
-  );
-});
 
 const ScheduleFocusBanners = React.memo(function ScheduleFocusBanners({
   courses,
@@ -281,7 +180,6 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
   secretCharge,
   isDark,
   studyModalOpen,
-  holidayUndo,
   nowMs,
   onOpenSwitcher,
   onAfterHoursPlatform,
@@ -291,8 +189,6 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
   onChangeMode,
   onClockTap,
   onSelectWeek,
-  onUndoHolidayShift,
-  onDismissHolidayUndo,
   onOpenTaskSheet,
   onOpenStudyModal,
 }: ScheduleHeaderProps) {
@@ -552,62 +448,6 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
     <>
       {/* ---------- 顶部：日期 + 周次 + 回今天 + 视图切换 ---------- */}
       <View style={styles.headerRoot}>
-        <AssistantUndoBanner />
-
-        {holidayUndo && holidayUndo.scheduleId === activeScheduleId ? (
-          <View
-            style={[
-              styles.holidayBanner,
-              { backgroundColor: colorScheme.warningContainer },
-            ]}
-          >
-            <Ionicons
-              name="swap-horizontal"
-              size={14}
-              color={colorScheme.warning}
-            />
-            <Text
-              style={[
-                styles.holidayText,
-                { color: colorScheme.onWarningContainer },
-              ]}
-              numberOfLines={2}
-            >
-              {holidayUndo.summary}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={onUndoHolidayShift}
-              style={[
-                styles.holidayUndoBtn,
-                { backgroundColor: rgba(colorScheme.warning, 0.2) },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.holidayUndoText,
-                  { color: colorScheme.onWarningContainer },
-                ]}
-              >
-                撤销
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="关闭提示"
-              onPress={onDismissHolidayUndo}
-              hitSlop={6}
-              style={styles.iconHitPad}
-            >
-              <Ionicons
-                name="close"
-                size={14}
-                color={colorScheme.onWarningContainer}
-              />
-            </Pressable>
-          </View>
-        ) : null}
-
         {/* 课表名称 + 学期外状态标签 */}
         <View style={styles.topRow}>
           <View style={styles.schedulePickWrap}>
@@ -733,6 +573,7 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
       {/* ---------- 考试 / DDL 倒计时条（有未完成任务时显示，可折叠） ---------- */}
       {topTask && topCountdown ? (
         <View style={styles.bannerSlot}>
+          <Collapse open>
           {taskBannerCollapsed ? (
             <PrismCard
               radius={17}
@@ -767,6 +608,7 @@ export const ScheduleHeader = React.memo(function ScheduleHeader({
           ) : (
             <PrismCard radius={AppCorner.md}>{taskBannerContent}</PrismCard>
           )}
+          </Collapse>
         </View>
       ) : null}
     </>
@@ -777,58 +619,6 @@ const styles = StyleSheet.create({
   headerRoot: {
     paddingHorizontal: 16,
     paddingTop: 4,
-  },
-  noticeBanner: {
-    marginBottom: 8,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  noticeRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-  noticeText: {
-    flex: 1,
-    fontSize: 12,
-  },
-  noticeActionBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
-  noticeActionMuted: {
-    fontSize: 12,
-  },
-  noticeActionPrimary: {
-    fontSize: 12,
-    fontWeight: "600",
-  },
-  noticeWarnText: {
-    paddingBottom: 4,
-    fontSize: 12,
-  },
-  holidayBanner: {
-    marginBottom: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  holidayText: {
-    flex: 1,
-    fontSize: 12,
-  },
-  holidayUndoBtn: {
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  holidayUndoText: {
-    fontSize: 12,
-    fontWeight: "700",
   },
   iconHitPad: {
     padding: 4,

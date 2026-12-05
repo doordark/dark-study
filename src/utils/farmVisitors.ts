@@ -421,12 +421,24 @@ export interface FarmVisitorState {
   horrorEnabled: boolean;
   /** 恐怖徐睡阴当前是否正在闹觉 */
   horrorActive: boolean;
+  /** 最近一次恐怖徐睡阴触发时间戳 */
+  horrorTriggeredAt?: number;
   /** 最近一次恐怖徐睡阴闹觉所在的农场天数（当晚及次日全员睡眠不足并讨论） */
   sleepDeprivedDay: number;
+  /** 本轮睡眠不足开始时间戳 */
+  sleepDeprivedStartedAt?: number;
+  /** 本轮睡眠不足自然消退截止时间戳 */
+  sleepDeprivedUntil?: number;
+  /** 本轮睡眠不足分级：3 分钟内赶走为轻度，超时或未赶走为重度 */
+  sleepDeprivedSeverity?: 'mild' | 'severe';
+  /** 最近一次彻底消除睡眠不足的时间戳 */
+  sleepRecoveredAt?: number;
   /** 上次自然触发恐怖彩蛋的农场天数（避免同一夜反复弹窗） */
   lastHorrorDay: number;
   /** 已成功劝退/赶走恐怖徐睡阴的次数 */
   horrorBanishedCount: number;
+  /** 最近一次结算过夜未驱逐恐怖徐睡阴扣费的农场天数 */
+  horrorPenaltyDay?: number;
   /** 4 位常规访客各自的持久化好感、情绪与回忆 */
   records: Record<NormalVisitorId, VisitorMemory>;
 }
@@ -824,9 +836,238 @@ export function shouldTriggerNightHorror(options: {
   return r < 0.32;
 }
 
+export type SleepDeprivationSeverity = 'none' | 'mild' | 'severe';
+export type SleepRecoveryKind = 'nap' | 'full_sleep' | 'meal' | 'soup' | 'tuck_in';
+
+export interface HorrorSleepDeprivationOutcome {
+  sleepDeprivedDay: number;
+  horrorTriggeredAt: number;
+  sleepDeprivedStartedAt: number;
+  sleepDeprivedUntil: number;
+  sleepDeprivedSeverity: 'mild' | 'severe';
+  sleepRecoveredAt: number;
+}
+
+export interface SleepDeprivationStatus {
+  active: boolean;
+  severity: SleepDeprivationSeverity;
+  remainingMs: number;
+  label: string;
+  recoveryHint: string;
+}
+
+function nextMorningCutoff(anchorMs: number, hour: number, minute: number): number {
+  const d = new Date(anchorMs);
+  const cutoff = new Date(anchorMs);
+  if (d.getHours() > hour || (d.getHours() === hour && d.getMinutes() >= minute)) {
+    cutoff.setDate(cutoff.getDate() + 1);
+  }
+  cutoff.setHours(hour, minute, 0, 0);
+  return cutoff.getTime();
+}
+
+function formatRemainingDuration(ms: number): string {
+  const mins = Math.max(1, Math.ceil(ms / 60_000));
+  if (mins < 60) return `${mins} 分钟`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return m > 0 ? `${h} 小时 ${m} 分钟` : `${h} 小时`;
+}
+
+/** 根据触发到赶走的耗时分级结算睡眠不足：3 分钟内赶走为轻度，超时或放任过夜为重度（绝不锁死 48 小时）。 */
+export function computeHorrorSleepDeprivation(options: {
+  triggeredAt?: number;
+  banishedAt?: number;
+  day: number;
+  ignored?: boolean;
+}): HorrorSleepDeprivationOutcome {
+  const { day, ignored = false } = options;
+  const end =
+    typeof options.banishedAt === 'number' && Number.isFinite(options.banishedAt) && options.banishedAt > 0
+      ? Math.round(options.banishedAt)
+      : Date.now();
+  const start =
+    typeof options.triggeredAt === 'number' && Number.isFinite(options.triggeredAt) && options.triggeredAt > 0
+      ? Math.round(options.triggeredAt)
+      : 0;
+  const quickBanish = !ignored && start > 0 && end >= start && end - start <= 180_000;
+  const severity: 'mild' | 'severe' = quickBanish ? 'mild' : 'severe';
+  const until = quickBanish
+    ? Math.min(end + 3 * 3_600_000, nextMorningCutoff(end, 9, 30))
+    : Math.min(end + 20 * 3_600_000, nextMorningCutoff(end, 12, 30));
+
+  return {
+    sleepDeprivedDay: day,
+    horrorTriggeredAt: start || end,
+    sleepDeprivedStartedAt: end,
+    sleepDeprivedUntil: until,
+    sleepDeprivedSeverity: severity,
+    sleepRecoveredAt: 0,
+  };
+}
+
+/** 解析全员或单个居民（传入 residentEnergy 时）的实时睡眠不足状态与剩余时长。 */
+export function resolveSleepDeprivationStatus(
+  state: FarmVisitorState | undefined,
+  now: number,
+  day: number,
+  residentEnergy?: number,
+): SleepDeprivationStatus {
+  if (!state) {
+    return { active: false, severity: 'none', remainingMs: 0, label: '精力充沛', recoveryHint: '' };
+  }
+  if (typeof residentEnergy === 'number' && Number.isFinite(residentEnergy) && residentEnergy >= 78) {
+    return { active: false, severity: 'none', remainingMs: 0, label: '精力恢复', recoveryHint: '' };
+  }
+
+  const until = state.sleepDeprivedUntil ?? 0;
+  if (until > 0) {
+    // 严格防止跨 48 小时锁死：超过两天强制清零
+    if (state.sleepDeprivedDay > 0 && day >= state.sleepDeprivedDay + 2) {
+      return { active: false, severity: 'none', remainingMs: 0, label: '精力恢复', recoveryHint: '' };
+    }
+    const remainingMs = Math.max(0, until - now);
+    if (remainingMs <= 0) {
+      return { active: false, severity: 'none', remainingMs: 0, label: '精力恢复', recoveryHint: '' };
+    }
+    const severity: 'mild' | 'severe' = state.sleepDeprivedSeverity === 'mild' ? 'mild' : 'severe';
+    const timeText = formatRemainingDuration(remainingMs);
+    return {
+      active: true,
+      severity,
+      remainingMs,
+      label: severity === 'mild' ? '轻度困倦' : '严重睡眠不足',
+      recoveryHint:
+        severity === 'mild'
+          ? `约 ${timeText} 后自然缓过来；小憩、吃顿饭或喝安神汤可立刻恢复`
+          : `约 ${timeText} 后自然缓过来；喝安神汤或睡一觉可立刻消除，吃饭/小憩可大幅缩短`,
+    };
+  }
+
+  // 兼容旧版仅保存 sleepDeprivedDay 的存档：最迟次日 10:00 自动消退
+  if (!state.sleepDeprivedDay) {
+    return { active: false, severity: 'none', remainingMs: 0, label: '精力充沛', recoveryHint: '' };
+  }
+  if (day !== state.sleepDeprivedDay && day !== state.sleepDeprivedDay + 1) {
+    return { active: false, severity: 'none', remainingMs: 0, label: '精力恢复', recoveryHint: '' };
+  }
+  if (now > 0) {
+    if (day === state.sleepDeprivedDay + 1 && new Date(now).getHours() >= 10) {
+      return { active: false, severity: 'none', remainingMs: 0, label: '精力恢复', recoveryHint: '' };
+    }
+    const legacyUntil = nextMorningCutoff(now, 10, 0);
+    const remainingMs = Math.max(0, legacyUntil - now);
+    if (remainingMs <= 0) {
+      return { active: false, severity: 'none', remainingMs: 0, label: '精力恢复', recoveryHint: '' };
+    }
+    const timeText = formatRemainingDuration(remainingMs);
+    return {
+      active: true,
+      severity: 'mild',
+      remainingMs,
+      label: '轻度困倦',
+      recoveryHint: `约 ${timeText} 后自然缓过来；小憩、吃顿饭或喝安神汤可立刻恢复`,
+    };
+  }
+
+  return {
+    active: true,
+    severity: 'mild',
+    remainingMs: 3 * 3_600_000,
+    label: '轻度困倦',
+    recoveryHint: '小憩、吃顿饭或喝安神汤可立刻恢复',
+  };
+}
+
+/** 主动恢复动作（小憩/整夜睡眠/聚餐吃饭/顾的安神汤/盖被子）削减或消除睡眠不足。 */
+export function applySleepDeprivationRecovery(
+  state: FarmVisitorState,
+  kind: SleepRecoveryKind,
+  now: number,
+): FarmVisitorState {
+  if (kind === 'full_sleep' || kind === 'soup') {
+    return {
+      ...state,
+      sleepDeprivedDay: 0,
+      sleepDeprivedUntil: 0,
+      sleepDeprivedSeverity: undefined,
+      sleepRecoveredAt: now,
+    };
+  }
+
+  const hasTimed = (state.sleepDeprivedUntil ?? 0) > now;
+  const effectiveUntil = hasTimed
+    ? state.sleepDeprivedUntil!
+    : state.sleepDeprivedDay > 0
+      ? nextMorningCutoff(now, state.sleepDeprivedSeverity === 'severe' ? 12 : 10, state.sleepDeprivedSeverity === 'severe' ? 30 : 0)
+      : 0;
+  if (effectiveUntil <= now) {
+    return {
+      ...state,
+      sleepDeprivedDay: 0,
+      sleepDeprivedUntil: 0,
+      sleepDeprivedSeverity: undefined,
+      sleepRecoveredAt: now,
+    };
+  }
+
+  const remaining = effectiveUntil - now;
+  const severity: 'mild' | 'severe' = state.sleepDeprivedSeverity === 'mild' || !state.sleepDeprivedSeverity ? 'mild' : 'severe';
+
+  if (kind === 'nap' || kind === 'meal') {
+    if (severity === 'mild') {
+      return {
+        ...state,
+        sleepDeprivedDay: 0,
+        sleepDeprivedUntil: 0,
+        sleepDeprivedSeverity: undefined,
+        sleepRecoveredAt: now,
+      };
+    }
+    const cut = Math.max(remaining * 0.65, 2.5 * 3_600_000);
+    const nextRemaining = remaining - cut;
+    if (nextRemaining <= 60_000) {
+      return {
+        ...state,
+        sleepDeprivedDay: 0,
+        sleepDeprivedUntil: 0,
+        sleepDeprivedSeverity: undefined,
+        sleepRecoveredAt: now,
+      };
+    }
+    return {
+      ...state,
+      sleepDeprivedUntil: Math.round(now + nextRemaining),
+    };
+  }
+
+  // kind === 'tuck_in': 减少 1 小时
+  const nextRemaining = remaining - 3_600_000;
+  if (nextRemaining <= 60_000) {
+    return {
+      ...state,
+      sleepDeprivedDay: 0,
+      sleepDeprivedUntil: 0,
+      sleepDeprivedSeverity: undefined,
+      sleepRecoveredAt: now,
+    };
+  }
+  return {
+    ...state,
+    sleepDeprivedUntil: Math.round(now + nextRemaining),
+  };
+}
+
 /** 判断当前农场是否处于「昨夜/今夜被恐怖徐睡阴吵到睡眠不足」状态。 */
-export function isFarmSleepDeprived(state: FarmVisitorState | undefined, day: number): boolean {
-  if (!state || !state.sleepDeprivedDay) return false;
+export function isFarmSleepDeprived(state: FarmVisitorState | undefined, day: number, now?: number): boolean {
+  if (!state) return false;
+  if (typeof now === 'number' && Number.isFinite(now) && now > 0) {
+    return resolveSleepDeprivationStatus(state, now, day).active;
+  }
+  if (state.sleepDeprivedUntil && state.sleepDeprivedUntil > 0) {
+    return resolveSleepDeprivationStatus(state, Date.now(), day).active;
+  }
+  if (!state.sleepDeprivedDay) return false;
   return state.sleepDeprivedDay === day || state.sleepDeprivedDay === day - 1;
 }
 
@@ -877,8 +1118,8 @@ export function resolveHorrorBanish(method: HorrorBanishMethod, at: number): Hor
     return {
       reply:
         '（黄白条纹被子猛地一僵，头瞬间正了回来，畸形大小手啪一下合上笔记本）卧槽真的假的？！外国洋妞？！金发碧眼还会夸我帅吗？！这把瓦不打了不打了！哥们先回宿舍洗头换衣服，微信推我推我！！（一阵黑烟散去，飞奔溜走）',
-      toast: '成功用「介绍外国洋妞」瞬间击溃恐怖徐睡阴！+35 dark币，院子恢复安静',
-      rewardCoins: 35,
+      toast: '成功用「介绍外国洋妞」瞬间击溃恐怖徐睡阴！院子恢复安静',
+      rewardCoins: 0,
       rumor: {
         id: `banish-girl-${at}`,
         title: '恐怖徐睡阴听说有外国洋妞连夜跑路',
@@ -895,12 +1136,12 @@ export function resolveHorrorBanish(method: HorrorBanishMethod, at: number): Hor
     return {
       reply:
         '（幽红眼神瞬间变成星星眼，裹着被子腾空弹起）什么？！有个外国洋妞在集市口等我去玩？！还说仰慕我大狙准度？！哈哈哈兄弟够意思！电脑先收着，我这就冲去集市口！！（扛着被子狂奔出院门，结果在集市口吹了一宿冷风）',
-      toast: '成功「骗他有外国洋妞约玩」调虎离山！+35 dark币，明天全家人肯定要笑翻',
-      rewardCoins: 35,
+      toast: '花 12 dark币买了份诱饵零食调虎离山！全家人笑翻、气氛大回暖',
+      rewardCoins: -12,
       rumor: {
         id: `banish-trick-${at}`,
         title: '恐怖徐睡阴被骗去集市口苦等洋妞',
-        detail: '客人急中生智骗半夜打瓦的恐怖徐睡阴说集市口有外国洋妞约他，结果他扛着被子狂奔扑了个空！',
+        detail: '客人花 12 dark币买了包零食骗半夜打瓦的恐怖徐睡阴说集市口有外国洋妞约他，结果他扛着被子狂奔扑了个空！',
         kind: 'rumor',
         knownBy: [...RESIDENT_IDS],
         hotspot: 'marketDoor',
@@ -912,12 +1153,12 @@ export function resolveHorrorBanish(method: HorrorBanishMethod, at: number): Hor
   return {
     reply:
       '（你快步上前一把拔掉电源并合上笔记本，幽蓝屏幕瞬间黑屏）啊啊啊我的排位分！！我的五杀！！你们怎么跟 door 大学宿管阿姨一样狠心啊！！行行行我撤了，明晚……明晚再说！（裹着黄白条纹被子不甘心地飘走了）',
-    toast: '物理断网成功！赶走了恐怖徐睡阴，获得 35 dark币守夜奖励',
-    rewardCoins: 35,
+    toast: '物理拔网线成功赶走恐怖徐睡阴！换保险丝支出 8 dark币',
+    rewardCoins: -8,
     rumor: {
       id: `banish-unplug-${at}`,
       title: '昨夜物理拔网线赶走恐怖徐睡阴',
-      detail: '昨晚黑暗徐睡阴扛电脑来院子打瓦吵翻全员，客人果断拔掉电源才让院子安静下来，大家今天都顶着黑眼圈。',
+      detail: '昨晚黑暗徐睡阴扛电脑来院子打瓦吵翻全员，客人果断拔掉电源并花 8 dark币换好电闸保险丝，院子终于重归安宁。',
       kind: 'rumor',
       knownBy: [...RESIDENT_IDS],
       hotspot: 'houseDoor',
@@ -1635,9 +1876,17 @@ export function restoreVisitorState(raw: unknown): FarmVisitorState {
     lastGreetedSlotKey: typeof v.lastGreetedSlotKey === 'string' ? v.lastGreetedSlotKey.slice(0, 32) : '',
     horrorEnabled: v.horrorEnabled !== false,
     horrorActive: v.horrorActive === true,
+    ...(tsNum(v.horrorTriggeredAt) > 0 ? { horrorTriggeredAt: tsNum(v.horrorTriggeredAt) } : {}),
     sleepDeprivedDay: num(v.sleepDeprivedDay),
+    ...(tsNum(v.sleepDeprivedStartedAt) > 0 ? { sleepDeprivedStartedAt: tsNum(v.sleepDeprivedStartedAt) } : {}),
+    ...(tsNum(v.sleepDeprivedUntil) > 0 ? { sleepDeprivedUntil: tsNum(v.sleepDeprivedUntil) } : {}),
+    ...(v.sleepDeprivedSeverity === 'mild' || v.sleepDeprivedSeverity === 'severe'
+      ? { sleepDeprivedSeverity: v.sleepDeprivedSeverity }
+      : {}),
+    ...(tsNum(v.sleepRecoveredAt) > 0 ? { sleepRecoveredAt: tsNum(v.sleepRecoveredAt) } : {}),
     lastHorrorDay: num(v.lastHorrorDay),
     horrorBanishedCount: num(v.horrorBanishedCount),
+    ...(num(v.horrorPenaltyDay) > 0 ? { horrorPenaltyDay: num(v.horrorPenaltyDay) } : {}),
     records,
   };
 }

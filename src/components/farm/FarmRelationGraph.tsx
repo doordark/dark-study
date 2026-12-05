@@ -4,9 +4,9 @@ import Svg, { Line } from 'react-native-svg';
 import { RESIDENTS, RESIDENT_IDS, type ResidentId } from '@/utils/farmLife';
 import { affinityLabel, type FarmMemories } from '@/utils/farmMemory';
 import { PAIR_DYNAMICS } from '@/utils/farmPersonality';
-import { FarmUiIcon } from './CropSprite';
+import { FarmBoardIcon } from './CropSprite';
 import { FarmPersonSprite } from './FarmPersonSprite';
-import { FarmParchmentCard, FarmSlotFrame, FarmText } from './FarmSkin';
+import { FarmIconBadge, FarmParchmentCard, FarmText } from './FarmSkin';
 
 const NODE_COLORS: Record<ResidentId, string> = {
   door: '#5E7D45',
@@ -112,9 +112,9 @@ export function FarmRelationGraph({
               alignItems: 'center',
             }}
           >
-            <FarmSlotFrame size={48} rarity={2} selected>
+            <FarmIconBadge size={48} tone="blue" selected>
               <FarmPersonSprite who="hero" size={26} active={false} centered />
-            </FarmSlotFrame>
+            </FarmIconBadge>
             <View style={{ marginTop: -5, paddingHorizontal: 7, paddingVertical: 1, borderRadius: 99, backgroundColor: '#5E7F43' }}>
               <FarmText style={{ color: '#FFFDF7', fontSize: 9.5, fontWeight: '800' }}>你</FarmText>
             </View>
@@ -127,7 +127,7 @@ export function FarmRelationGraph({
             const isSel = id === selected;
             const isFollowed = id === followedId;
             const aff = memories[id].affinity;
-            const rarity: 0 | 1 | 2 | 3 | 4 | 5 = isFollowed ? 4 : aff >= 75 ? 5 : aff >= 45 ? 4 : 1;
+            const nodeTone = isFollowed || aff >= 45 ? 'amber' : 'warm';
             const nodeSize = isSel ? 48 : 42;
             return (
               <Pressable
@@ -142,9 +142,9 @@ export function FarmRelationGraph({
                   alignItems: 'center',
                 }}
               >
-                <FarmSlotFrame size={nodeSize} rarity={rarity} selected={isSel || isFollowed}>
+                <FarmIconBadge size={nodeSize} tone={nodeTone} selected={isSel || isFollowed}>
                   <FarmPersonSprite who={id} size={isSel ? 30 : 25} active={false} centered />
-                </FarmSlotFrame>
+                </FarmIconBadge>
                 <View
                   style={{
                     marginTop: -6,
@@ -172,9 +172,9 @@ export function FarmRelationGraph({
       {/* Selected resident detail card */}
       <FarmParchmentCard tone="warm" style={{ gap: 8 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-          <FarmSlotFrame size={50} rarity={mem.affinity >= 60 ? 4 : 1} selected={followedId === selected}>
+          <FarmIconBadge size={50} tone={mem.affinity >= 60 ? 'amber' : 'warm'} selected={followedId === selected}>
             <FarmPersonSprite who={selected} size={32} active={false} centered />
-          </FarmSlotFrame>
+          </FarmIconBadge>
           <View style={{ flex: 1 }}>
             <FarmText style={{ color: '#4E3924', fontSize: 14, fontWeight: '800' }}>
               {RESIDENTS[selected].name} · {affinityLabel(mem.affinity)}（{mem.affinity}/100）
@@ -201,7 +201,7 @@ export function FarmRelationGraph({
               borderColor: followedId === selected ? '#D09446' : '#D9C7AD',
             }}
           >
-            <FarmUiIcon name="camera" size={16} />
+            <FarmBoardIcon name="followCam" size={16} />
             <FarmText style={{ color: '#6E4C24', fontSize: 11.5, fontWeight: '700' }}>
               {followedId === selected ? '正在跟拍（点此退出）' : '跟拍围观'}
             </FarmText>
@@ -221,7 +221,7 @@ export function FarmRelationGraph({
               borderColor: '#B8C79F',
             }}
           >
-            <FarmUiIcon name="groupChat" size={16} />
+            <FarmBoardIcon name="relation" size={16} />
             <FarmText style={{ color: '#425930', fontSize: 11.5, fontWeight: '700' }}>
               去找他聊聊
             </FarmText>
@@ -235,9 +235,9 @@ export function FarmRelationGraph({
             </FarmText>
             {impressions.map(([peer, imp]) => (
               <View key={peer} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <FarmSlotFrame size={24} rarity={1}>
+                <FarmIconBadge size={24} tone="warm">
                   <FarmPersonSprite who={peer} size={16} active={false} centered />
-                </FarmSlotFrame>
+                </FarmIconBadge>
                 <FarmText style={{ flex: 1, color: '#5A4632', fontSize: 11.5, lineHeight: 17 }}>
                   对{RESIDENTS[peer].name}：{imp.note}
                 </FarmText>

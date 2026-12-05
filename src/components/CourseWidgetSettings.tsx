@@ -15,7 +15,7 @@ import {
 
 import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 import { PrismSegmentedControl } from "@/components/prism/PrismSegmentedControl";
-import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import { AppCorner } from "@/theme/prismTokens";
 import { coursePalette } from "@/constants/palette";
 import { WIDGET_ACCENTS, widgetAccent } from "@/constants/widgetPalette";
@@ -42,10 +42,13 @@ import {
   WIDGET_SURFACE_STYLES,
   widgetAccentColors,
   widgetDayLabel,
+  widgetGlowColor,
   widgetMeta,
+  widgetRowSkin,
   type WeekWidgetDay,
   type WidgetCourse,
   type WidgetDisplayMode,
+  type WidgetRowSkin,
   type WidgetShape,
   type WidgetSurfaceStyle,
 } from "@/utils/courseWidget";
@@ -244,8 +247,118 @@ function ShapeMiniDiagram({
   );
 }
 
+/** 预览课程行外壳：按 4 种质感渲染底色/晕染/高光/描边、变形色条与进行中进度条 */
+function PreviewRowShell({
+  surfaceStyle,
+  skin,
+  compactCard,
+  paddingVertical,
+  solidHex,
+  ongoing = false,
+  progressPct = 0,
+  children,
+}: {
+  surfaceStyle: WidgetSurfaceStyle;
+  skin: WidgetRowSkin;
+  compactCard: boolean;
+  paddingVertical: number;
+  solidHex: string;
+  ongoing?: boolean;
+  progressPct?: number;
+  children: React.ReactNode;
+}) {
+  const barWidth = compactCard
+    ? Math.max(2.5, skin.bar.width - 0.5)
+    : skin.bar.width;
+  const barHeight = skin.bar.height
+    ? compactCard
+      ? skin.bar.height - 2
+      : skin.bar.height
+    : undefined;
+  const barStyle = {
+    width: barWidth,
+    ...(barHeight
+      ? { height: barHeight, alignSelf: "center" as const }
+      : { alignSelf: "stretch" as const, marginVertical: compactCard ? 1.5 : 2 }),
+    borderRadius: skin.bar.radius,
+  };
+  const isVerticalGradient = surfaceStyle === "glass";
+
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        borderRadius: skin.radius,
+        overflow: "hidden",
+        paddingHorizontal: compactCard ? 7 : 9,
+        paddingVertical,
+        backgroundColor: skin.baseColor,
+        borderWidth: skin.borderWidth,
+        borderColor: skin.borderColor,
+      }}
+    >
+      {surfaceStyle !== "flat" ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={[skin.tintColors[0], skin.tintColors[1]]}
+          start={isVerticalGradient ? { x: 0.5, y: 0 } : { x: 0, y: 0.5 }}
+          end={isVerticalGradient ? { x: 0.5, y: 1 } : { x: 1, y: 0.5 }}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+      {skin.highlightColors ? (
+        <LinearGradient
+          pointerEvents="none"
+          colors={skin.highlightColors as [string, string, ...string[]]}
+          locations={skin.highlightColors.length === 3 ? [0, 0.45, 1] : [0, 1]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+      {skin.bar.colors[0] !== skin.bar.colors[1] ? (
+        <LinearGradient
+          colors={[skin.bar.colors[0], skin.bar.colors[1]]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={barStyle}
+        />
+      ) : (
+        <View style={[barStyle, { backgroundColor: skin.bar.colors[0] }]} />
+      )}
+      <View style={{ flex: 1, paddingLeft: compactCard ? 6 : 8 }}>
+        {children}
+        {ongoing ? (
+          <View
+            style={{
+              height: 2.5,
+              marginTop: 3,
+              borderRadius: 2,
+              overflow: "hidden",
+              backgroundColor: skin.solidRow
+                ? "rgba(255,255,255,0.25)"
+                : rgba(solidHex, 0.25),
+            }}
+          >
+            <View
+              style={{
+                height: "100%",
+                width: `${progressPct}%`,
+                borderRadius: 2,
+                backgroundColor: skin.solidRow ? "#FFFFFF" : solidHex,
+              }}
+            />
+          </View>
+        ) : null}
+      </View>
+    </View>
+  );
+}
+
 export function CourseWidgetSettings() {
   const { colorScheme } = usePrismTheme();
+  const sectionLabelSize = useScaledFont(13);
   const segBg = usePrismNestedFill("block");
   const { colorScheme: systemScheme } = useColorScheme();
   const systemDark = systemScheme !== "light";
@@ -330,6 +443,7 @@ export function CourseWidgetSettings() {
     accent === "theme" ? colorScheme.primary : widgetAccent(accent).color;
   const widgetDark = theme === "dark" || (theme === "system" && systemDark);
   const colors = widgetAccentColors(accent, theme, systemDark, style, themeColors);
+  const glowColor = widgetGlowColor(style, colors.brand, widgetDark);
 
   const upcoming = useMemo(() => upcomingWidgetCourses(schedule, now), [schedule, now]);
   const todayList = useMemo(() => todayWidgetCourses(upcoming, now), [upcoming, now]);
@@ -460,51 +574,36 @@ export function CourseWidgetSettings() {
     ? ["#0D1829", "#182843", "#121C30"]
     : ["#9FB9C9", "#B9C6B8", "#9DB0BD"];
 
+  const sectionLabelStyle = {
+    fontSize: sectionLabelSize,
+    fontWeight: "600" as const,
+    color: colorScheme.onSurfaceVariant,
+    marginBottom: 8,
+  };
+
+  const canAdd = Platform.OS === "android" && courseWidgetsAvailable;
+  const unsupportedText = Platform.OS === "android"
+    ? "需安装完整版 APK 才能添加到桌面，Expo Go 仅支持预览。"
+    : "桌面课表小组件仅支持 Android。";
+
   return (
-    <View style={{ marginBottom: 16 }}>
-      <PrismListGroup>
-        <View className="px-4 py-4">
-          {/* 顶部标题 + 状态胶囊 */}
-          <View className="flex-row items-center justify-between gap-2">
-            <View className="flex-1 flex-row items-center gap-2.5">
-              <View
-                style={{
-                  width: 34,
-                  height: 34,
-                  borderRadius: 11,
-                  alignItems: "center",
-                  justifyContent: "center",
-                  backgroundColor: colorScheme.primaryContainer,
-                  borderWidth: 1,
-                  borderColor: colorScheme.divider,
-                }}
-              >
-                <Ionicons
-                  name="grid-outline"
-                  size={17}
-                  color={colorScheme.onPrimaryContainer}
-                />
-              </View>
-              <View className="flex-1">
-                <Text className="text-[15px] font-bold" style={{ color: colorScheme.onSurface }}>
-                  桌面课表小组件
-                </Text>
-              </View>
-            </View>
-
-            <PrismChip
-              label={statusLabel}
-              icon="refresh-outline"
-              size="sm"
-              tone="neutral"
-              onPress={() => { void refreshStatus(); }}
-            />
-          </View>
-
+    <View style={{ gap: 14 }}>
+      <PrismListGroup
+        header="桌面小组件"
+        headerTrailing={
+          <PrismChip
+            label={statusLabel}
+            icon="refresh-outline"
+            size="sm"
+            tone="neutral"
+            onPress={() => { void refreshStatus(); }}
+          />
+        }
+      >
+        <View style={{ padding: 16 }}>
           {/* 顶部实时预览舞台（模拟真实澎湃 OS 桌面/负一屏壁纸光影） */}
           <View
             style={{
-              marginTop: 14,
               borderRadius: 22,
               overflow: "hidden",
               borderWidth: 1,
@@ -615,6 +714,21 @@ export function CourseWidgetSettings() {
                       start={{ x: 0, y: 0 }}
                       end={{ x: 1, y: 1 }}
                       style={StyleSheet.absoluteFill}
+                    />
+                  ) : null}
+                  {glowColor ? (
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: "absolute",
+                        right: -50,
+                        top: -60,
+                        width: 160,
+                        height: 160,
+                        borderRadius: 80,
+                        backgroundColor: glowColor,
+                        opacity: 0.72,
+                      }}
                     />
                   ) : null}
                   {/* 单行清爽顶栏（与澎湃 OS 负一屏卡片同级排版） */}
@@ -734,6 +848,7 @@ export function CourseWidgetSettings() {
                         {activeWeekDays.map((day) => {
                           const primary = day.courses[0];
                           const solid = (coursePalette[primary.color] ?? coursePalette.sky).solid;
+                          const skin = widgetRowSkin(style, solid, widgetDark, day.isToday);
                           const readableBadgeInk = widgetDark
                             ? solid
                             : (LIGHT_BADGE_TEXT[primary.color] ?? solid);
@@ -745,88 +860,82 @@ export function CourseWidgetSettings() {
                             : day.courses.length > 1
                               ? `${day.courses.length}节`
                               : day.dayLabel;
+                          const rowInk = skin.solidRow ? "#FFFFFF" : colors.ink;
+                          const rowSubColor = skin.solidRow
+                            ? "rgba(255,255,255,0.95)"
+                            : day.isToday
+                              ? readableBadgeInk
+                              : colors.muted;
 
                           return (
-                            <View
+                            <PreviewRowShell
                               key={day.weekday}
-                              style={{
-                                flexDirection: "row",
-                                alignItems: "center",
-                                borderRadius: 13,
-                                paddingHorizontal: compactCard ? 7 : 9,
-                                paddingVertical: compactCard ? 5.5 : 6,
-                                backgroundColor: day.isToday
-                                  ? `${solid}${widgetDark ? "36" : "2B"}`
-                                  : `${solid}${widgetDark ? "20" : "18"}`,
-                                borderWidth: 1,
-                                borderColor: day.isToday
-                                  ? `${solid}${widgetDark ? "88" : "73"}`
-                                  : `${solid}${widgetDark ? "36" : "2E"}`,
-                              }}
+                              surfaceStyle={style}
+                              skin={skin}
+                              compactCard={compactCard}
+                              paddingVertical={compactCard ? 5.5 : 6}
+                              solidHex={solid}
                             >
-                              <View
-                                style={{
-                                  width: compactCard ? 3 : 3.5,
-                                  alignSelf: "stretch",
-                                  marginVertical: 1.5,
-                                  borderRadius: 4,
-                                  backgroundColor: solid,
-                                }}
-                              />
-                              <View style={{ flex: 1, paddingLeft: compactCard ? 6 : 8 }}>
-                                <View style={{ flexDirection: "row", alignItems: "center" }}>
-                                  <Text
-                                    numberOfLines={1}
-                                    style={{
-                                      flex: 1,
-                                      color: colors.ink,
-                                      fontSize: compactCard ? 11 : 12,
-                                      fontWeight: "700",
-                                    }}
-                                  >
-                                    {compactCard || day.courses.length > 1
-                                      ? `${day.dayLabel} · ${joined}`
-                                      : primary.name}
-                                  </Text>
-                                  {!compactCard ? (
-                                    <View
-                                      style={{
-                                        marginLeft: 6,
-                                        paddingHorizontal: 6,
-                                        paddingVertical: 1.5,
-                                        borderRadius: 8,
-                                        backgroundColor: day.isToday
-                                          ? solid
-                                          : `${solid}${widgetDark ? "30" : "24"}`,
-                                      }}
-                                    >
-                                      <Text
-                                        style={{
-                                          fontSize: 8.5,
-                                          fontWeight: "700",
-                                          color: day.isToday ? "#FFFFFF" : readableBadgeInk,
-                                        }}
-                                      >
-                                        {badgeText}
-                                      </Text>
-                                    </View>
-                                  ) : null}
-                                </View>
+                              <View style={{ flexDirection: "row", alignItems: "center" }}>
                                 <Text
                                   numberOfLines={1}
                                   style={{
-                                    marginTop: 2,
-                                    fontSize: compactCard ? 9.5 : 10,
-                                    color: day.isToday ? readableBadgeInk : colors.muted,
-                                    fontWeight: day.isToday ? "600" : "500",
+                                    flex: 1,
+                                    color: rowInk,
+                                    fontSize: compactCard ? 11 : 12,
+                                    fontWeight: "700",
                                   }}
                                 >
-                                  {day.courses.length === 1
-                                    ? `${compactCard ? "" : `${day.dayLabel} `}${primary.startTime} · ${primary.classroom || "教室待定"}`
-                                    : `${primary.startTime} 起 · 共 ${day.courses.length} 门课`}
+                                  {compactCard || day.courses.length > 1
+                                    ? `${day.dayLabel} · ${joined}`
+                                    : primary.name}
                                 </Text>
+                                {!compactCard ? (
+                                  <View
+                                    style={{
+                                      marginLeft: 6,
+                                      paddingHorizontal: 6,
+                                      paddingVertical: 1.5,
+                                      borderRadius: skin.badge.radius,
+                                      backgroundColor: skin.solidRow
+                                        ? "rgba(255,255,255,0.20)"
+                                        : day.isToday
+                                          ? skin.deepHex
+                                          : skin.badge.bg,
+                                      borderWidth:
+                                        !skin.solidRow && !day.isToday && skin.badge.border ? 1 : 0,
+                                      borderColor: skin.badge.border ?? "transparent",
+                                    }}
+                                  >
+                                    <Text
+                                      style={{
+                                        fontSize: 8.5,
+                                        fontWeight: "700",
+                                        color:
+                                          skin.solidRow || day.isToday
+                                            ? "#FFFFFF"
+                                            : readableBadgeInk,
+                                      }}
+                                    >
+                                      {badgeText}
+                                    </Text>
+                                  </View>
+                                ) : null}
                               </View>
-                            </View>
+                              <Text
+                                numberOfLines={1}
+                                style={{
+                                  marginTop: 2,
+                                  fontSize: compactCard ? 9.5 : 10,
+                                  color: rowSubColor,
+                                  fontWeight: day.isToday ? "600" : "500",
+                                }}
+                              >
+                                {day.courses.length === 1
+                                  ? `${compactCard ? "" : `${day.dayLabel} `}${primary.startTime} · ${primary.classroom || "教室待定"}`
+                                  : `${primary.startTime} 起 · 共 ${day.courses.length} 门课`}
+                              </Text>
+                            </PreviewRowShell>
                           );
                         })}
                       </View>
@@ -889,130 +998,140 @@ export function CourseWidgetSettings() {
                     <View style={{ flex: 1, gap: 6, justifyContent: "center" }}>
                       {effectivePreviewCourses.map((course, idx) => {
                         const solid = (coursePalette[course.color] ?? coursePalette.sky).solid;
-                        const ongoing = course.start <= now.getTime();
+                        const nowMs = now.getTime();
+                        const ongoing = course.start <= nowMs && course.end > nowMs;
+                        const remain = ongoing
+                          ? Math.max(1, Math.ceil((course.end - nowMs) / 60_000))
+                          : 0;
+                        const progressPct =
+                          ongoing && course.end > course.start
+                            ? Math.min(
+                                100,
+                                Math.max(
+                                  0,
+                                  Math.round(((nowMs - course.start) * 100) / (course.end - course.start)),
+                                ),
+                              )
+                            : 0;
                         const isToday = widgetDayLabel(course.start, now) === "今天";
                         const highlightRow = idx === 0 && (ongoing || isToday);
+                        const skin = widgetRowSkin(style, solid, widgetDark, highlightRow);
                         const badgeText = ongoing
-                          ? "上课中"
+                          ? `还剩${remain}分`
                           : idx === 0 && isToday
                             ? "下节课"
                             : widgetDayLabel(course.start, now);
                         const readableBadgeInk = widgetDark
                           ? solid
                           : (LIGHT_BADGE_TEXT[course.color] ?? solid);
+                        const rowInk = skin.solidRow ? "#FFFFFF" : colors.ink;
+                        const rowMuted = skin.solidRow ? "rgba(255,255,255,0.95)" : colors.muted;
+                        const rowDot = skin.solidRow ? "rgba(255,255,255,0.95)" : solid;
 
                         return (
-                          <View
+                          <PreviewRowShell
                             key={course.id}
-                            style={{
-                              flexDirection: "row",
-                              alignItems: "center",
-                              borderRadius: 14,
-                              paddingHorizontal: compactCard ? 7 : 9,
-                              paddingVertical: compactCard ? 6 : 7,
-                              backgroundColor: highlightRow
-                                ? `${solid}${widgetDark ? "36" : "2B"}`
-                                : `${solid}${widgetDark ? "22" : "1A"}`,
-                              borderWidth: 1,
-                              borderColor: highlightRow
-                                ? `${solid}${widgetDark ? "88" : "73"}`
-                                : `${solid}${widgetDark ? "38" : "30"}`,
-                            }}
+                            surfaceStyle={style}
+                            skin={skin}
+                            compactCard={compactCard}
+                            paddingVertical={compactCard ? 6 : 7}
+                            solidHex={solid}
+                            ongoing={ongoing}
+                            progressPct={progressPct}
                           >
-                            <View
-                              style={{
-                                width: compactCard ? 3 : 3.5,
-                                alignSelf: "stretch",
-                                marginVertical: 2,
-                                borderRadius: 4,
-                                backgroundColor: solid,
-                              }}
-                            />
-                            <View style={{ flex: 1, paddingLeft: compactCard ? 6 : 8 }}>
-                              <View style={{ flexDirection: "row", alignItems: "center" }}>
-                                <Text
-                                  numberOfLines={1}
-                                  style={{
-                                    flex: 1,
-                                    color: colors.ink,
-                                    fontSize: compactCard ? 11.5 : 12.5,
-                                    fontWeight: "700",
-                                  }}
-                                >
-                                  {course.name}
-                                </Text>
-                                {!compactCard ? (
-                                  <View
-                                    style={{
-                                      marginLeft: 6,
-                                      paddingHorizontal: 6,
-                                      paddingVertical: 2,
-                                      borderRadius: 8,
-                                      backgroundColor: ongoing
-                                        ? solid
-                                        : `${solid}${widgetDark ? "30" : "24"}`,
-                                    }}
-                                  >
-                                    <Text
-                                      style={{
-                                        fontSize: 9,
-                                        fontWeight: "700",
-                                        color: ongoing ? "#FFFFFF" : readableBadgeInk,
-                                      }}
-                                    >
-                                      {badgeText}
-                                    </Text>
-                                  </View>
-                                ) : null}
-                              </View>
-
-                              {compactCard ? (
-                                <Text
-                                  numberOfLines={1}
-                                  style={{
-                                    marginTop: 2.5,
-                                    fontSize: 9.5,
-                                    color: ongoing ? readableBadgeInk : colors.muted,
-                                    fontWeight: ongoing ? "700" : "500",
-                                  }}
-                                >
-                                  {ongoing
-                                    ? `上课中 · ${course.classroom || "教室待定"}`
-                                    : isToday
-                                      ? `${course.time.split("–")[0] ?? course.time} · ${course.classroom || "教室待定"}`
-                                      : `${badgeText} ${course.time.split("–")[0] ?? course.time}`}
-                                </Text>
-                              ) : (
+                            <View style={{ flexDirection: "row", alignItems: "center" }}>
+                              <Text
+                                numberOfLines={1}
+                                style={{
+                                  flex: 1,
+                                  color: rowInk,
+                                  fontSize: compactCard ? 11.5 : 12.5,
+                                  fontWeight: "700",
+                                }}
+                              >
+                                {course.name}
+                              </Text>
+                              {!compactCard ? (
                                 <View
                                   style={{
-                                    flexDirection: "row",
-                                    alignItems: "center",
-                                    marginTop: 3,
+                                    marginLeft: 6,
+                                    paddingHorizontal: 6,
+                                    paddingVertical: 2,
+                                    borderRadius: skin.badge.radius,
+                                    backgroundColor: skin.solidRow
+                                      ? "rgba(255,255,255,0.20)"
+                                      : ongoing
+                                        ? skin.deepHex
+                                        : skin.badge.bg,
+                                    borderWidth:
+                                      !skin.solidRow && !ongoing && skin.badge.border ? 1 : 0,
+                                    borderColor: skin.badge.border ?? "transparent",
                                   }}
                                 >
-                                  <Text style={{ fontSize: 10, color: colors.muted }}>
-                                    {course.time}
-                                  </Text>
                                   <Text
                                     style={{
-                                      marginHorizontal: 5,
-                                      fontSize: 10,
+                                      fontSize: 9,
                                       fontWeight: "700",
-                                      color: solid,
+                                      color:
+                                        skin.solidRow || ongoing ? "#FFFFFF" : readableBadgeInk,
                                     }}
                                   >
-                                    ·
-                                  </Text>
-                                  <Text
-                                    numberOfLines={1}
-                                    style={{ flex: 1, fontSize: 10, color: colors.muted }}
-                                  >
-                                    {course.classroom || "教室待定"}
+                                    {badgeText}
                                   </Text>
                                 </View>
-                              )}
+                              ) : null}
                             </View>
-                          </View>
+
+                            {compactCard ? (
+                              <Text
+                                numberOfLines={1}
+                                style={{
+                                  marginTop: 2.5,
+                                  fontSize: 9.5,
+                                  color: skin.solidRow
+                                    ? "#FFFFFF"
+                                    : ongoing
+                                      ? readableBadgeInk
+                                      : colors.muted,
+                                  fontWeight: ongoing ? "700" : "500",
+                                }}
+                              >
+                                {ongoing
+                                  ? `还剩${remain}分 · ${course.classroom || "教室待定"}`
+                                  : isToday
+                                    ? `${course.time.split("–")[0] ?? course.time} · ${course.classroom || "教室待定"}`
+                                    : `${badgeText} ${course.time.split("–")[0] ?? course.time}`}
+                              </Text>
+                            ) : (
+                              <View
+                                style={{
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  marginTop: 3,
+                                }}
+                              >
+                                <Text style={{ fontSize: 10, color: rowMuted }}>
+                                  {course.time}
+                                </Text>
+                                <Text
+                                  style={{
+                                    marginHorizontal: 5,
+                                    fontSize: 10,
+                                    fontWeight: "700",
+                                    color: rowDot,
+                                  }}
+                                >
+                                  ·
+                                </Text>
+                                <Text
+                                  numberOfLines={1}
+                                  style={{ flex: 1, fontSize: 10, color: rowMuted }}
+                                >
+                                  {course.classroom || "教室待定"}
+                                </Text>
+                              </View>
+                            )}
+                          </PreviewRowShell>
                         );
                       })}
                     </View>
@@ -1075,259 +1194,205 @@ export function CourseWidgetSettings() {
               </View>
             </LinearGradient>
           </View>
+        </View>
+      </PrismListGroup>
 
-          {/* 尺寸选择（带缩略布局示意） */}
-          <View className="mt-4">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
-                卡片尺寸
-              </Text>
-            </View>
-            <View style={{ flexDirection: "row", gap: 6, marginTop: 8 }}>
-              {WIDGET_SHAPES.map((item) => {
-                const selected = shape === item.key;
-                return (
-                  <PrismCard
-                    key={item.key}
-                    isSelected={selected}
-                    fillsSelection
-                    fill={selected ? undefined : segBg}
-                    accessibilityRole="radio"
-                    accessibilityState={{ checked: selected }}
-                    accessibilityLabel={`${item.label} ${item.size}`}
-                    onPress={() => setShape(item.key)}
-                    haptic
-                    style={{ flex: 1 }}
-                    contentStyle={{ alignItems: "center", gap: 3, padding: 8 }}
-                  >
-                    <ShapeMiniDiagram shapeKey={item.key} active={selected} />
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: "700",
-                        color: selected ? colorScheme.onPrimary : colorScheme.onSurface,
-                      }}
-                    >
-                      {item.label}
-                    </Text>
-                    <Text
-                      style={{
-                        fontSize: 10,
-                        color: selected
-                          ? rgba(colorScheme.onPrimary, 0.84)
-                          : colorScheme.onSurfaceVariant,
-                      }}
-                    >
-                      {item.size}
-                    </Text>
-                  </PrismCard>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* 卡片质感（与课程卡片 4 种样式完全统一：玻璃 / 气泡 / 柔雾 / 扁平） */}
-          <View className="mt-4">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
-                卡片质感
-              </Text>
-            </View>
-            <PrismSegmentedControl
-              style={{ marginTop: 8 }}
-              options={WIDGET_SURFACE_STYLES}
-              value={style}
-              onChange={(next) => {
-                setStyle(next);
-                syncExtraNow(next, mode);
-              }}
-            />
-          </View>
-
-          {/* 深浅外观 */}
-          <View className="mt-4">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
-                深浅外观
-              </Text>
-              <Text className="text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                可独立于应用主题设置小组件明暗
-              </Text>
-            </View>
-            <PrismSegmentedControl
-              style={{ marginTop: 8 }}
-              options={THEME_OPTIONS}
-              value={theme}
-              onChange={setTheme}
-            />
-          </View>
-
-          {/* 展示策略（智能预告 / 仅看今日 / 本周一览） */}
-          <View className="mt-4">
-            <View className="flex-row items-center justify-between gap-2">
-              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
-                展示模式
-              </Text>
-            </View>
-            <PrismSegmentedControl
-              style={{ marginTop: 8 }}
-              options={WIDGET_DISPLAY_MODES}
-              value={mode}
-              onChange={(next) => {
-                setMode(next);
-                syncExtraNow(style, next);
-              }}
-            />
-          </View>
-
-          {/* 主题色板（首位「跟随应用主题」，其后为预设色调） */}
-          <View className="mt-4">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
-                主题色调
-              </Text>
-              <Text className="text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                {accent === "theme" ? "实时跟随当前应用主题色" : widgetAccent(accent).label}
-              </Text>
-            </View>
-
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 10, paddingTop: 10, paddingBottom: 4, paddingHorizontal: 2 }}
-            >
-              <PrismChip
-                key="theme"
-                label="跟随应用主题"
-                leading={
-                  <View
+      <PrismListGroup header="外观">
+        {/* 尺寸选择（带缩略布局示意） */}
+        <View style={{ padding: 16 }}>
+          <Text style={sectionLabelStyle}>卡片尺寸</Text>
+          <View style={{ flexDirection: "row", gap: 6 }}>
+            {WIDGET_SHAPES.map((item) => {
+              const selected = shape === item.key;
+              return (
+                <PrismCard
+                  key={item.key}
+                  isSelected={selected}
+                  fillsSelection
+                  fill={selected ? undefined : segBg}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected }}
+                  accessibilityLabel={`${item.label} ${item.size}`}
+                  onPress={() => setShape(item.key)}
+                  haptic
+                  style={{ flex: 1 }}
+                  contentStyle={{ alignItems: "center", gap: 3, padding: 8 }}
+                >
+                  <ShapeMiniDiagram shapeKey={item.key} active={selected} />
+                  <Text
                     style={{
-                      width: 12,
-                      height: 12,
-                      borderRadius: AppCorner.full,
-                      backgroundColor: colorScheme.primary,
-                      borderColor: accent === "theme" ? colorScheme.onPrimary : colorScheme.divider,
-                      borderWidth: accent === "theme" ? 1.5 : StyleSheet.hairlineWidth,
+                      fontSize: 12,
+                      fontWeight: "700",
+                      color: selected ? colorScheme.onPrimary : colorScheme.onSurface,
                     }}
-                  />
-                }
-                selected={accent === "theme"}
-                accessibilityRole="radio"
-                onPress={() => setAccent("theme")}
-              />
-              {WIDGET_ACCENTS.map((item) => {
-                const isSelected = accent === item.key;
-                return (
-                  <PrismChip
-                    key={item.key}
-                    label={item.label}
-                    leading={
-                      <View
-                        style={{
-                          width: 12,
-                          height: 12,
-                          borderRadius: AppCorner.full,
-                          backgroundColor: item.color,
-                          borderColor: isSelected ? colorScheme.onPrimary : colorScheme.divider,
-                          borderWidth: isSelected ? 1.5 : StyleSheet.hairlineWidth,
-                        }}
-                      />
-                    }
-                    selected={isSelected}
-                    accessibilityRole="radio"
-                    onPress={() => setAccent(item.key)}
-                  />
-                );
-              })}
-            </ScrollView>
+                  >
+                    {item.label}
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 10,
+                      color: selected
+                        ? rgba(colorScheme.onPrimary, 0.84)
+                        : colorScheme.onSurfaceVariant,
+                    }}
+                  >
+                    {item.size}
+                  </Text>
+                </PrismCard>
+              );
+            })}
           </View>
+        </View>
 
-          {/* 最多显示课程数 */}
-          <View className="mt-3.5">
-            <View className="flex-row items-center justify-between">
-              <Text className="text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
-                最多显示课程
-              </Text>
-              <Text className="text-[10.5px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                {mode === "week"
-                  ? "本周一览按卡片高度自动排布每日课程，点击单行直达对应课程"
-                  : count > selectedShape.capacity
-                    ? `${selectedShape.label}默认展示 ${selectedShape.capacity} 门，拉高后可显 ${count} 门`
-                    : `最多显示 ${count} 门 · 点击单行可直达对应课程`}
-              </Text>
-            </View>
-            <PrismSegmentedControl
-              style={{ marginTop: 8 }}
-              options={[1, 2, 3, 4, 5].map((n) => ({
-                key: n, label: String(n), accessibilityLabel: `${n} 门课`,
-              }))}
-              value={count}
-              onChange={setCount}
+        {/* 卡片质感（与课程卡片 4 种样式完全统一：玻璃 / 气泡 / 柔雾 / 扁平） */}
+        <View style={{ padding: 16 }}>
+          <Text style={sectionLabelStyle}>卡片质感</Text>
+          <PrismSegmentedControl
+            options={WIDGET_SURFACE_STYLES}
+            value={style}
+            onChange={(next) => {
+              setStyle(next);
+              syncExtraNow(next, mode);
+            }}
+          />
+        </View>
+
+        {/* 深浅外观 */}
+        <View style={{ padding: 16 }}>
+          <Text style={sectionLabelStyle}>深浅外观</Text>
+          <PrismSegmentedControl
+            options={THEME_OPTIONS}
+            value={theme}
+            onChange={setTheme}
+          />
+        </View>
+
+        {/* 主题色板（首位「跟随应用主题」，其后为预设色调） */}
+        <View style={{ padding: 16 }}>
+          <Text style={sectionLabelStyle}>主题色调</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 10, paddingTop: 0, paddingBottom: 4, paddingHorizontal: 2 }}
+          >
+            <PrismChip
+              key="theme"
+              label="跟随应用主题"
+              leading={
+                <View
+                  style={{
+                    width: 12,
+                    height: 12,
+                    borderRadius: AppCorner.full,
+                    backgroundColor: colorScheme.primary,
+                    borderColor: accent === "theme" ? colorScheme.onPrimary : colorScheme.divider,
+                    borderWidth: accent === "theme" ? 1.5 : StyleSheet.hairlineWidth,
+                  }}
+                />
+              }
+              selected={accent === "theme"}
+              accessibilityRole="radio"
+              onPress={() => setAccent("theme")}
             />
-          </View>
+            {WIDGET_ACCENTS.map((item) => {
+              const isSelected = accent === item.key;
+              return (
+                <PrismChip
+                  key={item.key}
+                  label={item.label}
+                  leading={
+                    <View
+                      style={{
+                        width: 12,
+                        height: 12,
+                        borderRadius: AppCorner.full,
+                        backgroundColor: item.color,
+                        borderColor: isSelected ? colorScheme.onPrimary : colorScheme.divider,
+                        borderWidth: isSelected ? 1.5 : StyleSheet.hairlineWidth,
+                      }}
+                    />
+                  }
+                  selected={isSelected}
+                  accessibilityRole="radio"
+                  onPress={() => setAccent(item.key)}
+                />
+              );
+            })}
+          </ScrollView>
+        </View>
+      </PrismListGroup>
 
-          {/* 反馈提示条 */}
-          {message ? (
-            <View
-              accessibilityLiveRegion="polite"
-              style={{
-                marginTop: 12,
-                flexDirection: "row",
-                alignItems: "center",
-                gap: 8,
-                borderRadius: 14,
-                paddingHorizontal: 12,
-                paddingVertical: 9,
-                backgroundColor: segBg,
-              }}
-            >
-              <Ionicons
-                name={
-                  message.tone === "success"
-                    ? "checkmark-circle"
-                    : message.tone === "warn"
-                      ? "alert-circle"
-                      : "information-circle"
-                }
-                size={16}
-                color={messageColor}
-              />
-              <Text
-                className="flex-1 text-[11.5px] leading-4" style={{ color: colorScheme.onSurface }}
+      <PrismListGroup header="内容" footer={canAdd ? undefined : unsupportedText}>
+        {/* 展示策略（智能预告 / 仅看今日 / 本周一览） */}
+        <View style={{ padding: 16 }}>
+          <Text style={sectionLabelStyle}>展示模式</Text>
+          <PrismSegmentedControl
+            options={WIDGET_DISPLAY_MODES}
+            value={mode}
+            onChange={(next) => {
+              setMode(next);
+              syncExtraNow(style, next);
+            }}
+          />
+        </View>
+
+        {/* 最多显示课程数 */}
+        <View style={{ padding: 16 }}>
+          <Text style={sectionLabelStyle}>最多显示课程</Text>
+          <PrismSegmentedControl
+            options={[1, 2, 3, 4, 5].map((n) => ({
+              key: n, label: String(n), accessibilityLabel: `${n} 门课`,
+            }))}
+            value={count}
+            onChange={setCount}
+          />
+        </View>
+
+        {/* 反馈提示条 + 主操作按钮 */}
+        {canAdd ? (
+          <View style={{ padding: 16, gap: 12 }}>
+            {message ? (
+              <View
+                accessibilityLiveRegion="polite"
+                style={{
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 8,
+                  borderRadius: 14,
+                  paddingHorizontal: 12,
+                  paddingVertical: 9,
+                  backgroundColor: segBg,
+                }}
               >
-                {message.text}
-              </Text>
-            </View>
-          ) : null}
+                <Ionicons
+                  name={
+                    message.tone === "success"
+                      ? "checkmark-circle"
+                      : message.tone === "warn"
+                        ? "alert-circle"
+                        : "information-circle"
+                  }
+                  size={16}
+                  color={messageColor}
+                />
+                <Text
+                  className="flex-1 text-[11.5px] leading-4"
+                  style={{ color: colorScheme.onSurface }}
+                >
+                  {message.text}
+                </Text>
+              </View>
+            ) : null}
 
-          {/* 主操作按钮 */}
-          {Platform.OS === "android" && courseWidgetsAvailable ? (
             <PrismButton
               label={`添加「${selectedShape.label} ${selectedShape.size}」到桌面`}
               icon="add-circle-outline"
               loading={busy}
               fullWidth
-              style={{ marginTop: 14 }}
               onPress={() => { void handleAdd(); }}
             />
-          ) : (
-            <View
-              style={{
-                marginTop: 14,
-                borderRadius: 14,
-                paddingHorizontal: 12,
-                paddingVertical: 10,
-                backgroundColor: segBg,
-              }}
-            >
-              <Text className="text-[11.5px] leading-4" style={{ color: colorScheme.onSurfaceVariant }}>
-                {Platform.OS === "android"
-                  ? "请安装包含原生组件的完整新版 APK 以添加桌面小组件；Expo Go 仅支持样式预览。"
-                  : "桌面课表小组件目前支持 Android，上方可实时预览全部尺寸与配色。"}
-              </Text>
-            </View>
-          )}
-        </View>
+          </View>
+        ) : null}
       </PrismListGroup>
     </View>
   );

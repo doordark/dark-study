@@ -1,11 +1,11 @@
-import { prismAlert, PrismButton, PrismListGroup, PrismSwitch } from "@/components/prism";
-import { usePrismTheme } from "@/theme/PrismThemeProvider";
+import { prismAlert, PrismButton, PrismListGroup, PrismRow, PrismSwitch } from "@/components/prism";
+import { usePrismTheme, useScaledFont } from "@/theme/PrismThemeProvider";
 import * as Notifications from "expo-notifications";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AppState, Linking, Platform, Text, View } from "react-native";
+import { AppState, Linking, Platform, StyleSheet, Text, View } from "react-native";
 
+import { Collapse } from "@/components/Collapse";
 import { PrismSegmentedControl } from "@/components/prism/PrismSegmentedControl";
-import { usePrismNestedFill } from "@/components/prism/PrismLiquidGlass";
 
 import { SystemCourseReminders } from "@/components/SystemCourseReminders";
 import {
@@ -18,9 +18,13 @@ import {
 import { useSettings } from "@/store/useSettings";
 import { useActiveSchedule } from "@/store/useStore";
 
+let cachedSummary: CourseReminderSummary | null = null;
+let cachedPermission: boolean | null = null;
+let cachedExact: boolean | null = null;
+
 export function CourseReminderSettings() {
   const { colorScheme } = usePrismTheme();
-  const panelFill = usePrismNestedFill("block");
+  const sectionLabelSize = useScaledFont(13);
   const schedule = useActiveSchedule();
   const enabled = useSettings((s) => s.reminderEnabled);
   const minutes = useSettings((s) => s.reminderMinutes);
@@ -30,9 +34,9 @@ export function CourseReminderSettings() {
   const setLiveClassNotification = useSettings(
     (s) => s.setLiveClassNotification,
   );
-  const [permission, setPermission] = useState(false);
-  const [exact, setExact] = useState(false);
-  const [summary, setSummary] = useState<CourseReminderSummary | null>(null);
+  const [permission, setPermission] = useState<boolean | null>(() => cachedPermission);
+  const [exact, setExact] = useState<boolean | null>(() => cachedExact);
+  const [summary, setSummary] = useState<CourseReminderSummary | null>(() => cachedSummary);
   const [testing, setTesting] = useState(false);
   const requestingLivePermRef = useRef(false);
   const mountedRef = useRef(true);
@@ -48,14 +52,17 @@ export function CourseReminderSettings() {
     try {
       const p = await Notifications.getPermissionsAsync();
       if (!mountedRef.current) return;
+      cachedPermission = p.granted;
       setPermission(p.granted);
       if (Platform.OS === "android") {
         const ex = await Notifications.getExactAlarmPermissionsAsync();
         if (!mountedRef.current) return;
+        cachedExact = ex.granted;
         setExact(ex.granted);
       }
       const nextSummary = await getCourseReminderSummary(schedule, minutes, count);
       if (!mountedRef.current) return;
+      cachedSummary = nextSummary;
       setSummary(nextSummary);
     } catch (error) {
       console.warn("无法读取课程提醒权限", error);
@@ -168,115 +175,126 @@ export function CourseReminderSettings() {
     ? `${summary.lastDate.getMonth() + 1}月${summary.lastDate.getDate()}日`
     : "";
 
+  const statusTitle = !summary
+    ? "正在检查排程"
+    : summary.scheduledCount > 0
+      ? `已排程 ${summary.scheduledCount} 条提醒`
+      : "暂无待触发的提醒";
+
+  const statusSubtitle = !summary
+    ? "请稍候"
+    : summary.scheduledCount > 0
+      ? `${coverageLabel ? `覆盖至 ${coverageLabel}` : "已按课表排程"}${summary.capped ? " · 达系统上限，稍后续排" : ""}`
+      : "课表中暂无即将开始的课程";
+
+  const sectionLabelStyle = {
+    fontSize: sectionLabelSize,
+    fontWeight: "600" as const,
+    color: colorScheme.onSurfaceVariant,
+    marginBottom: 8,
+  };
+
+  const dividerStyle = {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 16,
+    backgroundColor: colorScheme.divider,
+  };
+
   return (
-    <View style={{ marginBottom: 14 }}>
-      <PrismListGroup>
-        <View className="px-4 py-4">
-          <View className="flex-row items-center justify-between">
-            <View className="flex-1 pr-2">
-              <Text className="text-[14px] font-bold" style={{ color: colorScheme.onSurface }}>
-                上课提醒
-              </Text>
-              <Text className="mt-1 text-[11px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                根据当前课表在上课前发送本地通知
-              </Text>
-            </View>
+    <View style={{ gap: 14 }}>
+      <PrismListGroup
+        header="上课提醒"
+        atTop
+        footer="弹窗、声音及准时性受系统通知与省电策略影响。"
+      >
+        <PrismRow
+          title="上课提醒"
+          trailing={
             <PrismSwitch
               accessibilityLabel="上课提醒"
               value={enabled}
-              onValueChange={() => { void enable(); }}
+              onValueChange={() => {
+                void enable();
+              }}
+            />
+          }
+        />
+
+        <View>
+          <View style={{ padding: 16 }}>
+            <Text style={sectionLabelStyle}>提前时间</Text>
+            <PrismSegmentedControl
+              options={[5, 10, 15, 30, 60].map((n) => ({
+                key: n,
+                label: `${n} 分钟`,
+              }))}
+              value={minutes}
+              onChange={(n) => setReminder({ reminderMinutes: n })}
             />
           </View>
 
-          {/* 提前提醒分钟数抽到上方共用：关闭应用内通知时也能单独给「手机闹钟/日程」调提前量 */}
-          <Text className="mt-4 text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
-            提前提醒时间（应用内通知与手机闹钟/日程共用）
-          </Text>
-          <PrismSegmentedControl
-            style={{ marginTop: 8 }}
-            options={[5, 10, 15, 30, 60].map((n) => ({ key: n, label: `${n} 分钟` }))}
-            value={minutes}
-            onChange={(n) => setReminder({ reminderMinutes: n })}
-          />
-
-          {enabled ? (
-            <>
-              <Text className="mt-4 text-[12px] font-semibold" style={{ color: colorScheme.onSurface }}>
-                单节课提醒次数
-              </Text>
+          <Collapse open={enabled}>
+            <View style={dividerStyle} />
+            <View style={{ padding: 16 }}>
+              <Text style={sectionLabelStyle}>提醒次数</Text>
               <PrismSegmentedControl
-                style={{ marginTop: 8 }}
                 options={[1, 2, 3].map((n) => ({ key: n, label: `${n} 次` }))}
                 value={count}
                 onChange={(n) => setReminder({ reminderCount: n })}
               />
-              <Text className="mt-2 text-[11px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                多次提醒会从首次提醒到上课前均匀分布。
-              </Text>
+            </View>
 
-              {/* 排程状态与一键测试 */}
-              <View className="mt-3 flex-row items-center justify-between rounded-2xl px-3.5 py-2.5" style={{ backgroundColor: panelFill }}>
-                <View className="flex-1 pr-2">
-                  <Text className="text-[11.5px] font-semibold" style={{ color: colorScheme.onSurface }}>
-                    {summary
-                      ? summary.scheduledCount > 0
-                        ? `已排程 ${summary.scheduledCount} 条提醒${coverageLabel ? ` · 覆盖至 ${coverageLabel}` : ""}`
-                        : "当前暂无待触发的上课提醒"
-                      : "正在检查排程状态…"}
-                  </Text>
-                  {summary?.capped ? (
-                    <Text className="mt-0.5 text-[10px]" style={{ color: colorScheme.warning }}>
-                      受系统单应用通知队列上限限制，后续课程会在下次打开应用时自动续排
-                    </Text>
-                  ) : null}
-                </View>
+            <View style={dividerStyle} />
+            <PrismRow
+              minHeight={64}
+              title={statusTitle}
+              subtitle={statusSubtitle}
+              trailing={
                 <PrismButton
-                  label={testing ? "发送中…" : "测试通知"}
+                  label="测试通知"
+                  icon="notifications-outline"
                   size="section"
                   variant="tonal"
-                  disabled={testing}
+                  loading={testing}
+                  style={{ width: 116 }}
                   onPress={() => void handleTest()}
                 />
-              </View>
+              }
+            />
 
-              {!permission ? (
-                <PrismButton
-                  label="通知权限已关闭，点击前往系统设置"
-                  size="section"
-                  variant="text"
+            {permission === false ? (
+              <>
+                <View style={dividerStyle} />
+                <PrismRow
+                  title="开启通知权限"
+                  chevron
                   onPress={() => {
                     void Linking.openSettings();
                   }}
                 />
-              ) : null}
-              {Platform.OS === "android" && !exact ? (
-                <PrismButton
-                  label="允许「闹钟和提醒」可提高准时性，点击设置"
-                  size="section"
-                  variant="text"
+              </>
+            ) : null}
+
+            {Platform.OS === "android" && exact === false ? (
+              <>
+                <View style={dividerStyle} />
+                <PrismRow
+                  title="允许闹钟和提醒以提高准时性"
+                  chevron
                   onPress={() => {
                     void askExact();
                   }}
                 />
-              ) : null}
-              <Text className="mt-2 text-[11px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                弹窗、声音及后台准时性受系统通知渠道与省电策略影响。
-              </Text>
-            </>
-          ) : null}
+              </>
+            ) : null}
+          </Collapse>
+        </View>
+      </PrismListGroup>
 
-          <View
-            className="mt-4 flex-row items-center justify-between border-t pt-3.5"
-            style={{ borderColor: colorScheme.divider }}
-          >
-            <View className="flex-1 pr-2">
-              <Text className="text-[14px] font-bold" style={{ color: colorScheme.onSurface }}>
-                常驻上课进度通知
-              </Text>
-              <Text className="mt-1 text-[11px]" style={{ color: colorScheme.onSurfaceVariant }}>
-                课前准备与上课期间在通知栏实时展示当前课程剩余时间与进度
-              </Text>
-            </View>
+      <PrismListGroup header="常驻通知">
+        <PrismRow
+          title="常驻上课进度通知"
+          trailing={
             <PrismSwitch
               accessibilityLabel="常驻上课进度通知"
               value={liveClassNotification}
@@ -284,11 +302,11 @@ export function CourseReminderSettings() {
                 void toggleLiveClassNotification(v);
               }}
             />
-          </View>
-
-          {Platform.OS === "android" ? <SystemCourseReminders /> : null}
-        </View>
+          }
+        />
       </PrismListGroup>
+
+      {Platform.OS === "android" ? <SystemCourseReminders /> : null}
     </View>
   );
 }

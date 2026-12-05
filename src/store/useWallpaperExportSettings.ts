@@ -6,10 +6,12 @@ import type {
   BackgroundMode,
   BackgroundTint,
 } from "@/constants/backgrounds";
+import type { CardMaterial } from "@/store/useSettings";
 import { coordinatedJSONStorage } from "@/utils/storage";
-import type {
-  WallpaperBgMode,
-  WallpaperCardStyle,
+import {
+  resolveWallpaperCardStyle,
+  type WallpaperBgMode,
+  type WallpaperCardStyle,
 } from "@/utils/scheduleWallpaperExport";
 
 export interface WallpaperPosterStyleState {
@@ -21,6 +23,7 @@ export interface WallpaperPosterStyleState {
   bgImageUri: string | null;
   bgImageDim: number;
   cardStyle: WallpaperCardStyle;
+  showAccentBar: boolean;
   showClassroom: boolean;
   showTeacher: boolean;
   showPeriodTime: boolean;
@@ -32,6 +35,8 @@ export interface BuildAppThemePosterParams {
   backgroundEffect: BackgroundEffect;
   backgroundImage: string | null;
   backgroundDim: number;
+  material?: CardMaterial;
+  showCourseAccentBar?: boolean;
   showWeekend: boolean;
   posterDark: boolean;
 }
@@ -45,6 +50,7 @@ export const DEFAULT_WALLPAPER_POSTER_STYLE: WallpaperPosterStyleState = {
   bgImageUri: null,
   bgImageDim: 0.35,
   cardStyle: "frosted",
+  showAccentBar: true,
   showClassroom: true,
   showTeacher: true,
   showPeriodTime: true,
@@ -75,7 +81,8 @@ export function buildAppThemePosterStyle(
     ),
     bgImageUri: params.backgroundImage,
     bgImageDim: params.backgroundDim,
-    cardStyle: "frosted",
+    cardStyle: resolveWallpaperCardStyle(params.material ?? "frosted"),
+    showAccentBar: params.showCourseAccentBar ?? true,
     showClassroom: true,
     showTeacher: true,
     showPeriodTime: true,
@@ -114,6 +121,42 @@ export const useWallpaperExportSettings = create<WallpaperExportSettingsState>()
     {
       name: "dark-study-wallpaper-export-settings",
       storage: coordinatedJSONStorage("dark-study-wallpaper-export-settings"),
+      merge: (persisted, current) => {
+        const raw =
+          persisted && typeof persisted === "object"
+            ? (persisted as Partial<WallpaperExportSettingsState>)
+            : {};
+        const rawStyle =
+          raw.style && typeof raw.style === "object"
+            ? (raw.style as Omit<
+                Partial<WallpaperPosterStyleState>,
+                "cardStyle"
+              > & {
+                cardStyle?: unknown;
+              })
+            : {};
+        const legacyCardStyle = rawStyle.cardStyle;
+        const normalizedCardStyle = resolveWallpaperCardStyle(legacyCardStyle);
+        const normalizedShowAccentBar =
+          legacyCardStyle === "bar"
+            ? true
+            : typeof rawStyle.showAccentBar === "boolean"
+              ? rawStyle.showAccentBar
+              : current.style.showAccentBar;
+        return {
+          ...current,
+          customized:
+            typeof raw.customized === "boolean"
+              ? raw.customized
+              : current.customized,
+          style: {
+            ...current.style,
+            ...rawStyle,
+            cardStyle: normalizedCardStyle,
+            showAccentBar: normalizedShowAccentBar,
+          },
+        };
+      },
     },
   ),
 );

@@ -76,16 +76,30 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function IconBadge({ icon }: { icon: keyof typeof Ionicons.glyphMap }) {
+function IconBadge({
+  icon,
+  active = false,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  active?: boolean;
+}) {
   const { colorScheme, isDark } = usePrismTheme();
   return (
     <View
       style={[
         styles.iconBadge,
-        { backgroundColor: rgba(colorScheme.primary, isDark ? 0.2 : 0.12) },
+        {
+          backgroundColor: active
+            ? colorScheme.primary
+            : rgba(colorScheme.primary, isDark ? 0.2 : 0.12),
+        },
       ]}
     >
-      <Ionicons name={icon} size={18} color={colorScheme.primary} />
+      <Ionicons
+        name={icon}
+        size={18}
+        color={active ? colorScheme.onPrimary : colorScheme.primary}
+      />
     </View>
   );
 }
@@ -225,6 +239,9 @@ export function WhaleVoiceSettings() {
   const setConfig = useWhaleVoice((s) => s.setConfig);
 
   const [configSheet, setConfigSheet] = useState<ConfigSheetProvider | null>(null);
+  const [retainedSheet, setRetainedSheet] = useState<ConfigSheetProvider | null>(null);
+  if (configSheet !== null && configSheet !== retainedSheet) setRetainedSheet(configSheet);
+  const activeConfigSheet = configSheet ?? retainedSheet;
   const [hasBreezeKey, setHasBreezeKey] = useState(false);
   const [hasSiliconKey, setHasSiliconKey] = useState(false);
   const [breezeVoices, setBreezeVoices] = useState<BreezeVoiceItem[]>([]);
@@ -344,10 +361,11 @@ export function WhaleVoiceSettings() {
           return (
             <PrismRow
               key={opt.key}
-              leading={<IconBadge icon={opt.icon} />}
+              leading={<IconBadge icon={opt.icon} active={active} />}
               title={opt.title}
               value={getOptionStatus(opt.key)}
               selected={active}
+              selectionVariant="highlight"
               chevron={Boolean(opt.configurable)}
               accessibilityRole="radio"
               onPress={() => {
@@ -446,10 +464,11 @@ export function WhaleVoiceSettings() {
       <PrismSheet
         visible={configSheet !== null}
         onClose={() => setConfigSheet(null)}
-        title={configSheet ? SHEET_TITLES[configSheet] : undefined}
+        onExited={() => setRetainedSheet(null)}
+        title={activeConfigSheet ? SHEET_TITLES[activeConfigSheet] : undefined}
       >
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.sheetScroll}>
-          {configSheet === "breezeblue" ? (
+          {activeConfigSheet === "breezeblue" ? (
             <>
               <ApiKeyEditor
                 provider="breezeblue"
@@ -504,7 +523,7 @@ export function WhaleVoiceSettings() {
             </>
           ) : null}
 
-          {configSheet === "siliconflow" ? (
+          {activeConfigSheet === "siliconflow" ? (
             <>
               <ApiKeyEditor
                 provider="siliconflow"
@@ -542,7 +561,7 @@ export function WhaleVoiceSettings() {
             </>
           ) : null}
 
-          {configSheet === "edge" ? (
+          {activeConfigSheet === "edge" ? (
             <PrismListGroup>
               {EDGE_CUTE_VOICES.map((item) => (
                 <PrismRow

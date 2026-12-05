@@ -1,5 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import React, { useId, useMemo, useRef, useState } from "react";
+import React, { useDeferredValue, useId, useMemo, useRef, useState } from "react";
 import {
   Modal,
   Platform,
@@ -11,6 +11,7 @@ import {
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useReducedMotion } from "react-native-reanimated";
 import Svg, {
   Circle,
   Defs,
@@ -75,7 +76,7 @@ interface GradePosterCardProps {
   borderRadius?: number;
 }
 
-function GradePosterCard({
+const GradePosterCard = React.memo(function GradePosterCard({
   data,
   styleState,
   showSummary,
@@ -96,6 +97,7 @@ function GradePosterCard({
         bgImageUri: styleState.bgImageUri,
         bgImageDim: styleState.bgImageDim,
         cardStyle: styleState.cardStyle,
+        showAccentBar: styleState.showAccentBar,
         showSummary,
         showScore,
         showGpa,
@@ -109,6 +111,9 @@ function GradePosterCard({
   const glow1Id = `gpGlow1-${uidPrefix}`;
   const glow2Id = `gpGlow2-${uidPrefix}`;
   const glow3Id = `gpGlow3-${uidPrefix}`;
+  const bubbleDomeId = `gpBubbleDome-${uidPrefix}`;
+  const prismSheenId = `gpPrismSheen-${uidPrefix}`;
+  const isFlatStyle = layout.cardStyle === "flat";
 
   return (
     <View
@@ -170,6 +175,27 @@ function GradePosterCard({
               stopOpacity={0}
             />
           </RadialGradient>
+          <SvgLinearGradient id={bubbleDomeId} x1="50%" y1="0%" x2="50%" y2="100%">
+            <Stop
+              offset="0%"
+              stopColor="#FFFFFF"
+              stopOpacity={layout.posterDark ? 0.28 : 0.72}
+            />
+            <Stop
+              offset="50%"
+              stopColor="#FFFFFF"
+              stopOpacity={layout.posterDark ? 0.05 : 0.14}
+            />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+          </SvgLinearGradient>
+          <SvgLinearGradient id={prismSheenId} x1="0%" y1="0%" x2="90%" y2="90%">
+            <Stop
+              offset="0%"
+              stopColor="#FFFFFF"
+              stopOpacity={layout.posterDark ? 0.16 : 0.48}
+            />
+            <Stop offset="100%" stopColor="#FFFFFF" stopOpacity={0} />
+          </SvgLinearGradient>
         </Defs>
 
         {layout.bgMode === "solid" ? (
@@ -234,9 +260,9 @@ function GradePosterCard({
 
         <SvgText
           x={layout.listCard.x}
-          y={98}
+          y={94}
           fill={layout.inkMuted}
-          fontSize={22}
+          fontSize={21}
           fontWeight="700"
           letterSpacing={3.5}
         >
@@ -244,19 +270,19 @@ function GradePosterCard({
         </SvgText>
         <SvgText
           x={layout.listCard.x}
-          y={158}
+          y={152}
           fill={layout.inkPrimary}
-          fontSize={44}
+          fontSize={42}
           fontWeight="800"
         >
           {layout.scopeLabel}
         </SvgText>
         <SvgText
           x={layout.listCard.x + layout.listCard.width}
-          y={154}
+          y={148}
           textAnchor="end"
           fill={layout.inkMuted}
-          fontSize={24}
+          fontSize={23}
           fontWeight="700"
         >
           {layout.ruleBadge}
@@ -275,51 +301,55 @@ function GradePosterCard({
               stroke={layout.surfaceBorder}
               strokeWidth={2}
             />
-            <SvgText
-              x={layout.summaryCard.x + 36}
-              y={layout.summaryCard.y + 88}
-              fill={layout.inkPrimary}
-              fontSize={74}
-              fontWeight="800"
-            >
-              {layout.gpaText}
-            </SvgText>
-            <SvgText
-              x={layout.summaryCard.x + 36}
-              y={layout.summaryCard.y + 128}
-              fill={layout.inkMuted}
-              fontSize={22}
-              fontWeight="600"
-            >
-              {layout.maxGpaText}
-            </SvgText>
-            <SvgText
-              x={layout.summaryCard.x + 320}
-              y={layout.summaryCard.y + 86}
-              fill={layout.inkPrimary}
-              fontSize={44}
-              fontWeight="700"
-            >
-              {layout.weightedScoreText}
-            </SvgText>
-            <SvgText
-              x={layout.summaryCard.x + 320}
-              y={layout.summaryCard.y + 128}
-              fill={layout.inkMuted}
-              fontSize={22}
-              fontWeight="600"
-            >
-              加权均分
-            </SvgText>
-            <SvgText
-              x={layout.summaryCard.x + 36}
-              y={layout.summaryCard.y + 178}
-              fill={layout.inkMuted}
-              fontSize={22}
-              fontWeight="600"
-            >
-              {layout.metaLine}
-            </SvgText>
+            {layout.summaryMetrics.map((m, idx) => {
+              const colW = layout.summaryCard.width / 4;
+              const cx = layout.summaryCard.x + colW * (idx + 0.5);
+              const lx = layout.summaryCard.x + colW * idx;
+              return (
+                <React.Fragment key={m.label}>
+                  {idx > 0 ? (
+                    <Line
+                      x1={lx}
+                      y1={layout.summaryCard.y + 26}
+                      x2={lx}
+                      y2={layout.summaryCard.y + layout.summaryCard.height - 26}
+                      stroke={layout.gridLine}
+                      strokeWidth={1.5}
+                    />
+                  ) : null}
+                  <SvgText
+                    x={cx}
+                    y={layout.summaryCard.y + 40}
+                    textAnchor="middle"
+                    fill={layout.inkMuted}
+                    fontSize={19}
+                    fontWeight="600"
+                  >
+                    {m.label}
+                  </SvgText>
+                  <SvgText
+                    x={cx}
+                    y={layout.summaryCard.y + 94}
+                    textAnchor="middle"
+                    fill={m.accent ? layout.accentColor : layout.inkPrimary}
+                    fontSize={idx === 0 ? 46 : 40}
+                    fontWeight="800"
+                  >
+                    {m.value}
+                  </SvgText>
+                  <SvgText
+                    x={cx}
+                    y={layout.summaryCard.y + 128}
+                    textAnchor="middle"
+                    fill={layout.inkMuted}
+                    fontSize={18}
+                    fontWeight="500"
+                  >
+                    {m.sublabel}
+                  </SvgText>
+                </React.Fragment>
+              );
+            })}
           </>
         ) : null}
 
@@ -341,69 +371,236 @@ function GradePosterCard({
             y={layout.listCard.y + layout.listCard.height / 2 + 8}
             textAnchor="middle"
             fill={layout.inkMuted}
-            fontSize={26}
+            fontSize={25}
             fontWeight="600"
           >
             当前范围暂无成绩记录
           </SvgText>
         ) : (
           <>
-            {layout.rows.map((row, idx) => {
-              const opacity = row.included ? 1 : 0.52;
-              const leftX =
-                layout.listCard.x + (layout.cardStyle === "bar" ? 46 : 34);
-              const rightX = layout.listCard.x + layout.listCard.width - 34;
+            {layout.groups.map((grp) => (
+              <React.Fragment key={grp.key}>
+                <Rect
+                  x={grp.x}
+                  y={grp.y + 7}
+                  width={6}
+                  height={22}
+                  rx={3}
+                  fill={layout.accentColor}
+                />
+                <SvgText
+                  x={grp.x + 16}
+                  y={grp.y + 26}
+                  fill={layout.inkPrimary}
+                  fontSize={22}
+                  fontWeight="800"
+                >
+                  {grp.title}
+                </SvgText>
+                <SvgText
+                  x={grp.x + grp.width}
+                  y={grp.y + 25}
+                  textAnchor="end"
+                  fill={layout.inkMuted}
+                  fontSize={19}
+                  fontWeight="600"
+                >
+                  {grp.countText}
+                </SvgText>
+              </React.Fragment>
+            ))}
+
+            {layout.rows.map((row) => {
+              const opacity = row.included ? 1 : 0.54;
+              const leftX = row.x + (layout.showAccentBar ? 22 : 16);
+              const rightX = row.x + row.width - 16;
+              const cardInkPrimary = isFlatStyle ? "#FFFFFF" : layout.inkPrimary;
+              const cardInkMuted = isFlatStyle
+                ? "rgba(255,255,255,0.84)"
+                : layout.inkMuted;
+              const cardGpaColor = isFlatStyle ? "#FFFFFF" : row.accentColor;
+
               return (
                 <React.Fragment key={row.id}>
-                  {idx > 0 ? (
-                    <Line
-                      x1={layout.listCard.x + 32}
-                      y1={row.y}
-                      x2={layout.listCard.x + layout.listCard.width - 32}
-                      y2={row.y}
-                      stroke={layout.gridLine}
-                      strokeWidth={1.5}
-                    />
-                  ) : null}
-                  {layout.cardStyle === "bar" ? (
+                  {isFlatStyle ? (
                     <Rect
-                      x={layout.listCard.x + 24}
-                      y={row.y + 20}
-                      width={6}
-                      height={row.height - 40}
-                      rx={3}
-                      fill={row.accentColor}
+                      x={row.x}
+                      y={row.y}
+                      width={row.width}
+                      height={row.height}
+                      rx={row.rx}
+                      ry={row.rx}
+                      fill={row.solidFill}
+                      fillOpacity={opacity * 0.94}
+                    />
+                  ) : layout.cardStyle === "frosted" ? (
+                    <>
+                      <Rect
+                        x={row.x}
+                        y={row.y}
+                        width={row.width}
+                        height={row.height}
+                        rx={row.rx}
+                        ry={row.rx}
+                        fill={
+                          layout.posterDark
+                            ? "rgba(24,33,49,0.58)"
+                            : "rgba(255,255,255,0.72)"
+                        }
+                        fillOpacity={opacity}
+                      />
+                      <Rect
+                        x={row.x}
+                        y={row.y}
+                        width={row.width}
+                        height={row.height}
+                        rx={row.rx}
+                        ry={row.rx}
+                        fill={row.accentColor}
+                        fillOpacity={(layout.posterDark ? 0.14 : 0.08) * opacity}
+                        stroke={
+                          layout.posterDark
+                            ? "rgba(255,255,255,0.18)"
+                            : "rgba(255,255,255,0.9)"
+                        }
+                        strokeWidth={1.5}
+                      />
+                    </>
+                  ) : layout.cardStyle === "glass" ? (
+                    <>
+                      <Rect
+                        x={row.x}
+                        y={row.y}
+                        width={row.width}
+                        height={row.height}
+                        rx={row.rx}
+                        ry={row.rx}
+                        fill={row.accentColor}
+                        fillOpacity={(layout.posterDark ? 0.2 : 0.12) * opacity}
+                        stroke={row.accentColor}
+                        strokeOpacity={(layout.posterDark ? 0.42 : 0.34) * opacity}
+                        strokeWidth={1.8}
+                      />
+                      <Rect
+                        x={row.x + 3}
+                        y={row.y + 2}
+                        width={row.width - 6}
+                        height={row.height * 0.45}
+                        rx={Math.max(4, row.rx - 2)}
+                        ry={Math.max(4, row.rx - 2)}
+                        fill={`url(#${bubbleDomeId})`}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <Rect
+                        x={row.x}
+                        y={row.y}
+                        width={row.width}
+                        height={row.height}
+                        rx={row.rx}
+                        ry={row.rx}
+                        fill={row.accentColor}
+                        fillOpacity={(layout.posterDark ? 0.12 : 0.07) * opacity}
+                        stroke={
+                          layout.posterDark
+                            ? "rgba(255,255,255,0.22)"
+                            : "rgba(255,255,255,0.72)"
+                        }
+                        strokeWidth={1.5}
+                      />
+                      <Rect
+                        x={row.x}
+                        y={row.y}
+                        width={row.width}
+                        height={row.height}
+                        rx={row.rx}
+                        ry={row.rx}
+                        fill={`url(#${prismSheenId})`}
+                      />
+                    </>
+                  )}
+
+                  {layout.showAccentBar ? (
+                    <Rect
+                      x={row.x + 8}
+                      y={row.y + 16}
+                      width={5}
+                      height={row.height - 32}
+                      rx={2.5}
+                      fill={
+                        isFlatStyle ? "rgba(255,255,255,0.76)" : row.accentColor
+                      }
                       fillOpacity={opacity}
                     />
                   ) : null}
-                  <SvgText
-                    x={leftX}
-                    y={row.y + 42}
-                    fill={layout.inkPrimary}
-                    fillOpacity={opacity}
-                    fontSize={28}
-                    fontWeight="700"
-                  >
-                    {row.nameLines[0] ?? ""}
-                  </SvgText>
-                  <SvgText
-                    x={leftX}
-                    y={row.y + 74}
-                    fill={layout.inkMuted}
-                    fillOpacity={opacity}
-                    fontSize={21}
-                    fontWeight="500"
-                  >
-                    {row.metaText}
-                  </SvgText>
+
+                  {row.nameLines.length >= 2 ? (
+                    <>
+                      <SvgText
+                        x={leftX}
+                        y={row.y + 33}
+                        fill={cardInkPrimary}
+                        fillOpacity={opacity}
+                        fontSize={21}
+                        fontWeight="700"
+                      >
+                        {row.nameLines[0] ?? ""}
+                      </SvgText>
+                      <SvgText
+                        x={leftX}
+                        y={row.y + 58}
+                        fill={cardInkPrimary}
+                        fillOpacity={opacity}
+                        fontSize={21}
+                        fontWeight="700"
+                      >
+                        {row.nameLines[1] ?? ""}
+                      </SvgText>
+                      <SvgText
+                        x={leftX}
+                        y={row.y + 85}
+                        fill={cardInkMuted}
+                        fillOpacity={opacity}
+                        fontSize={16}
+                        fontWeight="500"
+                      >
+                        {row.metaText}
+                      </SvgText>
+                    </>
+                  ) : (
+                    <>
+                      <SvgText
+                        x={leftX}
+                        y={row.y + 44}
+                        fill={cardInkPrimary}
+                        fillOpacity={opacity}
+                        fontSize={23}
+                        fontWeight="700"
+                      >
+                        {row.nameLines[0] ?? ""}
+                      </SvgText>
+                      <SvgText
+                        x={leftX}
+                        y={row.y + 78}
+                        fill={cardInkMuted}
+                        fillOpacity={opacity}
+                        fontSize={17}
+                        fontWeight="500"
+                      >
+                        {row.metaText}
+                      </SvgText>
+                    </>
+                  )}
+
                   {row.scoreText ? (
                     <SvgText
                       x={rightX}
-                      y={row.y + 44}
+                      y={row.y + 45}
                       textAnchor="end"
-                      fill={layout.inkPrimary}
+                      fill={cardInkPrimary}
                       fillOpacity={opacity}
-                      fontSize={30}
+                      fontSize={27}
                       fontWeight="800"
                     >
                       {row.scoreText}
@@ -412,11 +609,11 @@ function GradePosterCard({
                   {row.gpaText ? (
                     <SvgText
                       x={rightX}
-                      y={row.y + (row.scoreText ? 76 : 56)}
+                      y={row.y + (row.scoreText ? 77 : 58)}
                       textAnchor="end"
-                      fill={row.accentColor}
+                      fill={cardGpaColor}
                       fillOpacity={opacity}
-                      fontSize={21}
+                      fontSize={17}
                       fontWeight="700"
                     >
                       {row.gpaText}
@@ -428,10 +625,10 @@ function GradePosterCard({
             {layout.hiddenCount > 0 ? (
               <SvgText
                 x={layout.listCard.x + layout.listCard.width / 2}
-                y={layout.listCard.y + layout.listCard.height - 22}
+                y={layout.listCard.y + layout.listCard.height - 20}
                 textAnchor="middle"
                 fill={layout.inkMuted}
-                fontSize={20}
+                fontSize={19}
                 fontWeight="600"
               >
                 另有 {layout.hiddenCount} 门课程，可通过下方文本或 CSV 导出查看完整记录
@@ -445,7 +642,7 @@ function GradePosterCard({
           y={layout.footerY}
           textAnchor="middle"
           fill={layout.inkMuted}
-          fontSize={21}
+          fontSize={20}
           fontWeight="600"
         >
           Dark Study · 成绩单导出
@@ -453,7 +650,7 @@ function GradePosterCard({
       </Svg>
     </View>
   );
-}
+});
 
 export interface GradeExportTabProps {
   styleState: WallpaperPosterStyleState;
@@ -472,6 +669,7 @@ export function GradeExportTab({
 }: GradeExportTabProps) {
   const { isDark, colorScheme } = usePrismTheme();
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const insetSurface = usePrismNestedFill("inset");
   const titleSize = useScaledFont(15);
   const labelSize = useScaledFont(12);
@@ -499,6 +697,11 @@ export function GradeExportTab({
   const [statusMsg, setStatusMsg] = useState("");
   const [cleanPreview, setCleanPreview] = useState(false);
   const posterSvgRef = useRef<Svg | null>(null);
+  const deferredStyleState = useDeferredValue(styleState);
+  const deferredShowSummary = useDeferredValue(showSummary);
+  const deferredShowScore = useDeferredValue(showScore);
+  const deferredShowGpa = useDeferredValue(showGpa);
+  const deferredShowType = useDeferredValue(showType);
 
   const targetRule = useMemo(
     () => gradeRules.find((r) => r.id === selectedRuleId) ?? gradeRules[0],
@@ -528,6 +731,7 @@ export function GradeExportTab({
         bgImageUri: styleState.bgImageUri,
         bgImageDim: styleState.bgImageDim,
         cardStyle: styleState.cardStyle,
+        showAccentBar: styleState.showAccentBar,
         showSummary,
         showScore,
         showGpa,
@@ -555,6 +759,7 @@ export function GradeExportTab({
         bgImageUri: styleState.bgImageUri,
         bgImageDim: styleState.bgImageDim,
         cardStyle: styleState.cardStyle,
+        showAccentBar: styleState.showAccentBar,
         showSummary,
         showScore,
         showGpa,
@@ -661,7 +866,8 @@ export function GradeExportTab({
       <Modal
         visible
         transparent
-        animationType="fade"
+        statusBarTranslucent
+        animationType={reducedMotion ? "none" : "fade"}
         onRequestClose={() => setCleanPreview(false)}
       >
         <Pressable
@@ -737,11 +943,11 @@ export function GradeExportTab({
           >
             <GradePosterCard
               data={exportData}
-              styleState={styleState}
-              showSummary={showSummary}
-              showScore={showScore}
-              showGpa={showGpa}
-              showType={showType}
+              styleState={deferredStyleState}
+              showSummary={deferredShowSummary}
+              showScore={deferredShowScore}
+              showGpa={deferredShowGpa}
+              showType={deferredShowType}
               svgRef={posterSvgRef}
               borderRadius={20}
             />
@@ -878,6 +1084,7 @@ export function GradeExportTab({
         <PrismListGroup header="显示内容">
           <PrismRow
             title="加权绩点与均分总览"
+            haptic={false}
             onPress={() => {
               selectHaptic();
               setShowSummary((v) => !v);
@@ -892,6 +1099,7 @@ export function GradeExportTab({
           />
           <PrismRow
             title="原始分数"
+            haptic={false}
             onPress={() => {
               selectHaptic();
               setShowScore((v) => !v);
@@ -906,6 +1114,7 @@ export function GradeExportTab({
           />
           <PrismRow
             title="单科绩点"
+            haptic={false}
             onPress={() => {
               selectHaptic();
               setShowGpa((v) => !v);
@@ -920,6 +1129,7 @@ export function GradeExportTab({
           />
           <PrismRow
             title="课程类型"
+            haptic={false}
             onPress={() => {
               selectHaptic();
               setShowType((v) => !v);
@@ -1064,11 +1274,13 @@ const styles = StyleSheet.create({
     paddingBottom: 4,
   },
   previewPhoneFrame: {
-    width: 196,
+    width: 224,
+    maxHeight: 320,
     borderRadius: 24,
     borderCurve: "continuous",
     borderWidth: 1,
     padding: 2,
+    overflow: "hidden",
     position: "relative",
   },
   previewExpandBadge: {

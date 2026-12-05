@@ -140,12 +140,16 @@ interface SettingsState {
   hapticsEnabled: boolean;
   /** 液态玻璃渲染档位 */
   liquidGlassMode: LiquidGlassMode;
+  /** 极简模式：隐藏顶层卡片、顶栏与底栏胶囊的玻璃框体，呈现无边框通透质感 */
+  minimalMode: boolean;
   /** 全局字体缩放倍率 (0.8 ~ 1.4) */
   textScale: number;
   /** 高级兼容开关：是否启用旧版极光/自定义壁纸与全卡片玻璃 */
   useLegacyBackdrop: boolean;
   /** 卡片材质：扁平实心 / 液态玻璃（毛玻璃折射） / 柔雾玻璃（奶润磨砂） / 清透（零模糊通透） */
   material: CardMaterial;
+  /** 课程卡片与总览是否显示左侧色条 */
+  showCourseAccentBar: boolean;
   backgroundMode: BackgroundMode;
   backgroundSolidColor: string;
   /** 自定义背景图 uri */
@@ -189,9 +193,11 @@ interface SettingsState {
   setTabAnimation: (anim: TabAnimationMode) => void;
   setHapticsEnabled: (enabled: boolean) => void;
   setLiquidGlassMode: (mode: LiquidGlassMode) => void;
+  setMinimalMode: (enabled: boolean) => void;
   setTextScale: (scale: number) => void;
   setUseLegacyBackdrop: (enabled: boolean) => void;
   setMaterial: (m: SettingsState["material"]) => void;
+  setShowCourseAccentBar: (enabled: boolean) => void;
   setBackgroundMode: (mode: BackgroundMode) => void;
   setBackgroundSolidColor: (hex: string) => void;
   setBackgroundImage: (uri: string | null) => void;
@@ -231,9 +237,11 @@ type PersistedSettingsState = Pick<
   | "tabAnimation"
   | "hapticsEnabled"
   | "liquidGlassMode"
+  | "minimalMode"
   | "textScale"
   | "useLegacyBackdrop"
   | "material"
+  | "showCourseAccentBar"
   | "backgroundMode"
   | "backgroundSolidColor"
   | "backgroundImage"
@@ -324,9 +332,11 @@ function pickPersistedSettings(s: SettingsState): PersistedSettingsState {
     tabAnimation: s.tabAnimation,
     hapticsEnabled: s.hapticsEnabled,
     liquidGlassMode: s.liquidGlassMode,
+    minimalMode: s.minimalMode,
     textScale: s.textScale,
     useLegacyBackdrop: s.useLegacyBackdrop,
     material: s.material,
+    showCourseAccentBar: s.showCourseAccentBar,
     backgroundMode: s.backgroundMode,
     backgroundSolidColor: s.backgroundSolidColor,
     backgroundImage: s.backgroundImage,
@@ -495,9 +505,11 @@ export const useSettings = create<SettingsState>()(
       tabAnimation: "slide",
       hapticsEnabled: true,
       liquidGlassMode: "ultra",
+      minimalMode: false,
       textScale: DEFAULT_TEXT_SCALE,
       useLegacyBackdrop: false,
       material: "flat",
+      showCourseAccentBar: true,
       backgroundMode: "gradient",
       backgroundSolidColor: DEFAULT_SOLID_BACKGROUND,
       backgroundImage: null,
@@ -609,10 +621,14 @@ export const useSettings = create<SettingsState>()(
         set({ hapticsEnabled: Boolean(enabled) }),
       setLiquidGlassMode: (liquidGlassMode) =>
         set({ liquidGlassMode: resolveLiquidGlassMode(liquidGlassMode) }),
+      setMinimalMode: (minimalMode) =>
+        set({ minimalMode: Boolean(minimalMode) }),
       setTextScale: (scale) => set({ textScale: sanitizeTextScale(scale) }),
       setUseLegacyBackdrop: (useLegacyBackdrop) =>
         set({ useLegacyBackdrop: Boolean(useLegacyBackdrop) }),
       setMaterial: (material) => set({ material: resolveMaterial(material) }),
+      setShowCourseAccentBar: (enabled) =>
+        set({ showCourseAccentBar: Boolean(enabled) }),
       setBackgroundMode: (backgroundMode) =>
         set({ backgroundMode: resolveBackgroundMode(backgroundMode) }),
       setBackgroundSolidColor: (hex) => {
@@ -739,6 +755,10 @@ export const useSettings = create<SettingsState>()(
         const mergedMaterial = Object.hasOwn(raw, "material")
           ? resolveMaterial(raw.material)
           : current.material;
+        const mergedShowCourseAccentBar =
+          typeof raw.showCourseAccentBar === "boolean"
+            ? raw.showCourseAccentBar
+            : current.showCourseAccentBar;
         const mergedPrimaryColor = Object.hasOwn(raw, "primaryColor")
           ? sanitizePrimaryColor(raw.primaryColor)
           : current.primaryColor;
@@ -762,6 +782,10 @@ export const useSettings = create<SettingsState>()(
         const mergedLiquidGlassMode = Object.hasOwn(raw, "liquidGlassMode")
           ? resolveLiquidGlassMode(raw.liquidGlassMode)
           : current.liquidGlassMode;
+        const mergedMinimalMode =
+          typeof raw.minimalMode === "boolean"
+            ? raw.minimalMode
+            : current.minimalMode;
         const mergedTextScale = Object.hasOwn(raw, "textScale")
           ? sanitizeTextScale(raw.textScale)
           : current.textScale;
@@ -784,6 +808,7 @@ export const useSettings = create<SettingsState>()(
           ...current,
           ...safePersisted,
           material: mergedMaterial,
+          showCourseAccentBar: mergedShowCourseAccentBar,
           primaryColor: mergedPrimaryColor,
           customColors: mergedCustomColors.includes(mergedPrimaryColor)
             ? mergedCustomColors
@@ -793,6 +818,7 @@ export const useSettings = create<SettingsState>()(
           tabAnimation: mergedTabAnimation,
           hapticsEnabled: mergedHapticsEnabled,
           liquidGlassMode: mergedLiquidGlassMode,
+          minimalMode: mergedMinimalMode,
           textScale: mergedTextScale,
           useLegacyBackdrop: mergedUseLegacyBackdrop,
           backgroundMode: resolveBackgroundMode(raw.backgroundMode, hasPersistedWallpaper),

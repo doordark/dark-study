@@ -219,7 +219,6 @@ for (const symbol of [
 
 const settingsModules = [
   'components/BackupRestoreOptions.tsx',
-  'components/WebdavSyncCard.tsx',
   'components/DesktopPetSettings.tsx',
   'components/WhaleVoiceSettings.tsx',
   'components/PeriodSettings.tsx',
@@ -319,7 +318,7 @@ assert(
   tabsLayoutSrc.includes('PrismGlassHost') &&
     tabsLayoutSrc.includes('PrismNavigationDock') &&
     tabsLayoutSrc.includes('<AssistantFloatingOrb') &&
-    tabsLayoutSrc.includes('slotMotion') &&
+    tabsLayoutSrc.includes('useTabTransition') &&
     tabsLayoutSrc.includes('ScheduleEditSheet') &&
     tabsLayoutSrc.includes('isAction: true'),
   'The tabs glass host must contain the dock, assistant orb, and edit sheet overlay',
@@ -535,14 +534,13 @@ assert(
   'AssistantHeader.tsx must blend directly onto Backdrop without outer GlassContainer box',
 );
 assert(
-  assistantScreenSrc.includes('AssistantOriginTransition') &&
+  !assistantScreenSrc.includes('AssistantOriginTransition') &&
     assistantScreenSrc.includes('UnifiedChatView') &&
     assistantScreenSrc.includes('usePrismTheme'),
-  'AssistantScreen.tsx must integrate AssistantOriginTransition, UnifiedChatView, and usePrismTheme',
+  'AssistantScreen.tsx must use the shared stack transition with UnifiedChatView and usePrismTheme',
 );
 for (const assistantFile of [
   'AssistantFloatingOrb.tsx',
-  'AssistantOriginTransition.tsx',
   'UnifiedChatView.tsx',
 ]) {
   assert(
@@ -607,4 +605,459 @@ for (const modalFile of [
   );
 }
 
-console.log('PASS: liquid glass & frosted optical profiles, 4-material pipeline, FlClash prism_ui AGSL & CAM16 HCT presets, Prism UI upgrades, and Android native contract verified');
+// Verify Phase 7: Native LiquidGlassView state-machine recovery & minimalMode behavioral invariants
+{
+  const targetInit = ktSource.slice(
+    ktSource.indexOf('private class UIManagerCompatibleLiquidBlurTarget'),
+    ktSource.indexOf('class LiquidGlassTargetView'),
+  );
+  assert.match(
+    targetInit,
+    /setWillNotDraw\(false\)/,
+    'UIManagerCompatibleLiquidBlurTarget must clear WILL_NOT_DRAW so target.invalidate() actually triggers dispatchDraw',
+  );
+  assert.match(ktSource, /private var blurCaptureEnabled = false/);
+  const samplingPauseFn = ktSource.slice(
+    ktSource.indexOf('fun setSamplingPaused(paused: Boolean)'),
+    ktSource.indexOf('fun setLensLift'),
+  );
+  assert.match(
+    samplingPauseFn,
+    /if \(!isAttachedToWindow \|\| lensAsleep \|\| !isShown \|\| windowVisibility != View\.VISIBLE\)\s*\{\s*needsWakeRefresh = true\s*return\s*\}/,
+    'setSamplingPaused(false) while hidden/unshown must record needsWakeRefresh before returning',
+  );
+  assert.match(
+    samplingPauseFn,
+    /target\.drawGeneration == 0 \|\| target\.drawGeneration != pausedTargetGeneration/,
+    'setSamplingPaused(false) must refresh BlurTarget when drawGeneration is still 0',
+  );
+  assert.match(
+    samplingPauseFn,
+    /structuralDirty \|\| !blurCaptureEnabled/,
+    'setSamplingPaused(false) must reconfigure when blurCaptureEnabled was disabled while hidden',
+  );
+  assert.match(
+    visibilityRefresh,
+    /configuredTarget != null \|\| configuredSharpTarget != null \|\| preset != "lens"/,
+    'onVisibilityAggregated(true) must bind & configure even if initial mount was paused/unbound',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('fun setBlurTargetId'), ktSource.indexOf('internal inline fun updateRenderFloat')),
+    /if \(resolved === existing\)\s*\{\s*if \(blurCaptureEnabled/,
+    'setBlurTargetId must not short-circuit before blurCaptureEnabled is active on a sized target',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('fun syncGlassState()'), ktSource.indexOf('override fun onAttachedToWindow')),
+    /if \(blurCaptureEnabled && !structuralDirty && !renderEffectDirty\)/,
+    'syncGlassState must still apply theme/structural updates while samplingPaused is true',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('fun syncGlassState()'), ktSource.indexOf('override fun onAttachedToWindow')),
+    /syncPausedSnapshot\(\)/,
+    'syncGlassState must resync pausedTargetGeneration after updating while samplingPaused so Back does not double-invalidate',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('private fun ensureSharpBlur'), ktSource.indexOf('private fun schedulePostBindRefresh')),
+    /if \(configuredSharpTarget != null\)\s*\{\s*sharpBlurView\.setBlurAutoUpdate\(false\)\s*\}[\s\S]+?if \(configuredTarget != null\)\s*\{\s*blurView\.setBlurAutoUpdate\(false\)\s*\}/,
+    'ensureSharpBlur/ensurePrimaryBlur must detach previous RenderNodeBlurController OnPreDrawListener before setupWith',
+  );
+  assert.match(
+    targetInit,
+    /LiquidGlassView\.clearPendingTargetInvalidate\(this\)/,
+    'UIManagerCompatibleLiquidBlurTarget must clear pendingTargets on dispatchDraw and detach',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('private fun requestTargetInvalidate'), ktSource.indexOf('private const val LENS_SHELL_AGSL')),
+    /target\.post\s*\{\s*pendingTargets\.remove\(target\)\s*\}/,
+    'requestTargetInvalidate must clear pendingTargets before next-frame postOnAnimation callbacks',
+  );
+  assert.match(
+    capturePreDraw,
+    /if \(sharpBlurView\.visibility == View\.VISIBLE\) sharpBlurView\.invalidate\(\)/,
+    'capturePreDraw must also invalidate sharpBlurView for two-stage pill surfaces',
+  );
+  assert.doesNotMatch(
+    tabsLayoutSrc,
+    /samplingPaused=\{[^}]*from !== null/,
+    '(tabs)/_layout.tsx must not freeze incoming tab sampling during 190ms slide or trigger a post-transition invalidation storm',
+  );
+  assert.match(ktSource, /private fun hasValidChildBounds\(\)/);
+  assert.match(ktSource, /private fun syncChildBlurBounds\(\)/);
+  assert.match(ktSource, /private fun hasValidCapturedFrame\(/);
+  assert.match(
+    samplingPauseFn,
+    /val missingValidCapture = !hasValidCapturedFrame\(target\)[\s\S]+?shouldInvalidate = needsWakeRefresh \|\| targetRedrew \|\| effectNeedsUpdate \|\|\s*missingValidCapture[\s\S]+?missingValidCapture \|\|[\s\S]+?requestTargetInvalidate\(target\)/,
+    'setSamplingPaused(false) must detect uncaptured paused mounts and refresh target/child bounds on wake',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('fun syncGlassState()'), ktSource.indexOf('override fun onAttachedToWindow')),
+    /if \(!hasValidCapturedFrame\(\)\)\s*\{\s*needsWakeRefresh = true\s*\}[\s\S]+?if \(hasValidCapturedFrame\(\)\)\s*\{\s*needsWakeRefresh = false\s*syncPausedSnapshot\(\)\s*\}\s*else\s*\{\s*needsWakeRefresh = true\s*\}/,
+    'syncGlassState must not clear needsWakeRefresh or stamp paused snapshot before a valid frame is drawn',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('private fun configureBlurTarget()'), ktSource.indexOf('fun syncGlassState()')),
+    /!hasValidCapturedFrame\(target\)[\s\S]+?requestTargetInvalidate\(target\)/,
+    'configureBlurTarget must refresh sized targets when no valid frame has been captured yet',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('private fun runPostBindRefresh()'), ktSource.indexOf('// Underlying sharp capture layer')),
+    /!hasValidCapturedFrame\(target\)[\s\S]+?requestTargetInvalidate\(target\)/,
+    'runPostBindRefresh must refresh sized targets when no valid frame has been captured yet',
+  );
+  assert.match(
+    visibilityRefresh,
+    /!hasValidCapturedFrame\(\)[\s\S]+?schedulePostBindRefresh\(force = true\)/,
+    'onVisibilityAggregated(true) must schedule wake refresh if the view became visible without a valid frame capture',
+  );
+  assert.match(
+    ktSource.slice(ktSource.indexOf('private fun findNearestBlurTarget()'), ktSource.indexOf('private fun resolveBlurTarget')),
+    /depth < 48/,
+    'findNearestBlurTarget depth limit must cover deeply nested TabPage CourseCard trees',
+  );
+  assert.match(
+    dockSrc,
+    /refreshToken=\{refreshToken\}/,
+    'PrismNavigationDock must forward refreshToken to pill PrismLiquidGlass surfaces',
+  );
+  assert.match(
+    tabsLayoutSrc,
+    /refreshToken=\{dockRefreshToken\}/,
+    '(tabs)/_layout.tsx must pass dockRefreshToken to PrismNavigationDock for post-transition and minimalMode wake refraction',
+  );
+
+  // Behavioral evaluation of minimalMode across Prism surfaces, CourseCard (all 4 materials), EmptySlotCard, GradeRowCard & ThemeLivePreview
+  const lightScheme = generatePrismColorScheme({ seedColor: '#007AFF', brightness: 'light', style: 'vivid' });
+  const darkScheme = generatePrismColorScheme({ seedColor: '#007AFF', brightness: 'dark', style: 'vivid' });
+  const mockState = {
+    minimalMode: false,
+    liquidGlassMode: 'ultra',
+    material: 'prism',
+    showCourseAccentBar: true,
+    backgroundMode: 'gradient',
+    backgroundTint: 'sky',
+    backgroundEffect: 'aurora',
+    backgroundImage: null,
+    backgroundDim: 0.18,
+    floatingNavBar: true,
+    tabAnimation: 'slide',
+    surfaceLevel: 'page',
+    inSheet: false,
+    hasTarget: true,
+    isDark: false,
+  };
+  const jsx = (type, props, key) => ({ type, props: key !== undefined ? { ...props, key } : (props || {}) });
+  const flattenStyle = (style) => {
+    const out = {};
+    const visit = (item) => {
+      if (!item || typeof item !== 'object') return;
+      if (Array.isArray(item)) item.forEach(visit);
+      else Object.assign(out, item);
+    };
+    visit(style);
+    return out;
+  };
+  const uiLoad = require('./load-project-ts.cjs')({
+    react: {
+      createElement: (type, props, ...children) => ({
+        type,
+        props: { ...(props || {}), children: children.length <= 1 ? children[0] : children },
+      }),
+      Fragment: 'Fragment',
+      Children: { toArray: (c) => (Array.isArray(c) ? c : c != null ? [c] : []) },
+      memo: (fn) => fn,
+      useMemo: (fn) => fn(),
+      useCallback: (fn) => fn,
+      useState: (init) => [typeof init === 'function' ? init() : init, () => {}],
+      useRef: (init) => ({ current: init }),
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useId: () => 'test-id',
+      createContext: (def) => ({ _currentValue: def, Provider: 'Provider' }),
+      useContext: (ctx) => ctx._currentValue,
+    },
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-native': {
+      Platform: { OS: 'android', Version: 35, select: (o) => o.android ?? o.default },
+      StyleSheet: {
+        create: (s) => s,
+        hairlineWidth: 0.5,
+        absoluteFill: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+      },
+      View: 'View',
+      Text: 'Text',
+      Pressable: 'Pressable',
+      Image: 'Image',
+      ActivityIndicator: 'ActivityIndicator',
+      useWindowDimensions: () => ({ width: 392, height: 844 }),
+      processColor: () => 0xff007aff,
+    },
+    'react-native-reanimated': {
+      __esModule: true,
+      default: {
+        View: 'Animated.View',
+        createAnimatedComponent: (c) => c,
+      },
+      View: 'Animated.View',
+      createAnimatedComponent: (c) => c,
+      Easing: {
+        out: (fn) => fn,
+        inOut: (fn) => fn,
+        cubic: (t) => t,
+        quad: (t) => t,
+        sin: (t) => t,
+      },
+      FadeInDown: { delay: () => ({ duration: () => ({ easing: () => ({}) }) }) },
+      cancelAnimation: () => {},
+      runOnJS: (fn) => fn,
+      useAnimatedProps: (fn) => fn(),
+      useAnimatedStyle: (fn) => fn(),
+      useDerivedValue: (fn) => ({ get: fn, value: fn() }),
+      useReducedMotion: () => false,
+      useSharedValue: (v) => ({ value: v, get: () => v, set: () => {} }),
+      withDelay: (_d, v) => v,
+      withRepeat: (v) => v,
+      withSequence: (v) => v,
+      withSpring: (v) => v,
+      withTiming: (v) => v,
+    },
+    'react-native-gesture-handler': (() => {
+      const makeGesture = () => {
+        const g = new Proxy({}, { get: () => () => g });
+        return g;
+      };
+      return {
+        Gesture: {
+          Tap: makeGesture,
+          LongPress: makeGesture,
+          Pan: makeGesture,
+          Race: () => ({}),
+        },
+        GestureDetector: ({ children }) => children,
+      };
+    })(),
+    'react-native-safe-area-context': {
+      useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    },
+    'expo-blur': { BlurView: 'BlurView', BlurTargetView: 'BlurTargetView' },
+    'expo-linear-gradient': { LinearGradient: 'LinearGradient' },
+    '@expo/vector-icons/Ionicons': Object.assign(function Ionicons() { return null; }, { glyphMap: {} }),
+    '@/components/LiquidGlassNative': {
+      NativeLiquidGlassView: 'NativeLiquidGlassView',
+      NativeDockContentLensView: 'NativeDockContentLensView',
+      supportsNativeLiquidGlassPause: true,
+      hasNativeLiquidGlass: true,
+      hasAgslLiquidGlass: true,
+    },
+    '@/components/prism/GlassTargetContext': {
+      useGlassTarget: () => (mockState.hasTarget ? { current: {} } : undefined),
+      useGlassTargetId: () => (mockState.hasTarget ? 101 : undefined),
+      useGlassSamplingPaused: () => false,
+      useGlassSamplingHidden: () => false,
+      GlassTargetProvider: ({ children }) => children,
+    },
+    '@/hooks/useReducedTransparency': { useReducedTransparency: () => false },
+    '@/hooks/useAnimationActive': { useAnimationActive: () => false },
+    '@/services/soundEffects': { playSfx: () => {} },
+    '@/utils/haptics': { tapHaptic: () => {}, selectHaptic: () => {}, thumpHaptic: () => {} },
+    '@/components/WhaleSummonFX': { reportWhaleDockOrigin: () => {}, triggerWhaleWave: () => {} },
+    '@/components/AmbientCraft': { AmbientCraftModal: 'AmbientCraftModal' },
+    '@/components/GlassContainer': { GlassContainer: 'GlassContainer' },
+    '@/components/Collapse': {
+      CollapseViewport: 'CollapseViewport',
+      SHEET_CLOSE_DURATION: 180,
+      SHEET_OPEN_DURATION: 220,
+      SHEET_EASING: (t) => t,
+    },
+    'react-native-worklets': { scheduleOnRN: (fn) => fn, scheduleOnUI: (fn) => fn() },
+    '@/components/prism': {
+      get PrismCard() {
+        return PrismCard;
+      },
+      SelectionBadge: 'SelectionBadge',
+      getDockBottomClearance: () => 96,
+    },
+    '@/store/useSettings': {
+      useSettings: (sel) => sel(mockState),
+    },
+    '@/store/useWhaleMemory': { useWhaleMemory: (sel) => sel({ active: false }) },
+    '@/store/useWhalePet': { useWhalePet: (sel) => sel({ visible: false }) },
+    '@/theme/PrismThemeProvider': {
+      SurfaceScope: ({ children }) => children,
+      useIsInSheet: () => mockState.inSheet,
+      useSurfaceLevel: () => mockState.surfaceLevel,
+      useRaisedSurfaceLevel: () => 'card',
+      useScaledFont: (s) => s,
+      usePrismTheme: () => ({
+        brightness: mockState.isDark ? 'dark' : 'light',
+        isDark: mockState.isDark,
+        colorScheme: mockState.isDark ? darkScheme : lightScheme,
+        elevatedColorScheme: mockState.isDark ? darkScheme : lightScheme,
+        liquidGlassMode: mockState.liquidGlassMode,
+        minimalMode: mockState.minimalMode,
+        backgroundMode: mockState.backgroundMode,
+        floatingNavBar: mockState.floatingNavBar,
+        tabAnimation: mockState.tabAnimation,
+      }),
+    },
+  });
+
+  const {
+    PrismLiquidGlass,
+    usePrismCardSurface,
+    usePrismSurfaceFill,
+    usePrismNestedFill,
+  } = uiLoad('src/components/prism/PrismLiquidGlass.tsx');
+  const { PrismCard } = uiLoad('src/components/prism/PrismCard.tsx');
+  const { PrismListGroup } = uiLoad('src/components/prism/PrismListGroup.tsx');
+  const { PrismPill } = uiLoad('src/components/prism/PrismPill.tsx');
+  const { PrismButton } = uiLoad('src/components/prism/PrismButton.tsx');
+  const { PrismNavigationDock } = uiLoad('src/components/prism/PrismNavigationDock.tsx');
+  const { CourseCard, EmptySlotCard } = uiLoad('src/components/CourseCard.tsx');
+  const { GradeRowCard } = uiLoad('src/components/grades/GradeRowCard.tsx');
+  const { ThemeLivePreview } = uiLoad('src/components/prism/ThemeLivePreview.tsx');
+
+  const findNodes = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      node.forEach((n) => findNodes(n, pred, out));
+      return out;
+    }
+    if (pred(node)) out.push(node);
+    if (typeof node.type === 'function' && node.type !== PrismLiquidGlass) {
+      try {
+        findNodes(node.type(node.props || {}), pred, out);
+      } catch {
+        // Ignore components requiring unmocked internals
+      }
+    } else if (node.props?.children) {
+      const ch = typeof node.props.children === 'function' ? node.props.children({ pressed: false }) : node.props.children;
+      findNodes(ch, pred, out);
+    }
+    return out;
+  };
+
+  // 1) Default mode (minimalMode = false, ultra): page surfaces & dock mount PrismLiquidGlass
+  assert.equal(usePrismCardSurface().useGlass, true);
+  assert.equal(usePrismCardSurface().minimal, false);
+  const defaultPill = PrismPill({ children: 'pill' });
+  assert.equal(findNodes(defaultPill, (n) => n.type === PrismLiquidGlass).length, 1, 'default PrismPill mounts PrismLiquidGlass');
+  const defaultGlassBtn = PrismButton({ icon: 'chevron-back', variant: 'glass', size: 'bar', onPress: () => {} });
+  assert.equal(findNodes(defaultGlassBtn, (n) => n.type === PrismLiquidGlass).length, 1, 'default page glass PrismButton mounts PrismLiquidGlass');
+  const defaultGroup = PrismListGroup({ header: '偏好与管理', children: ['r1', 'r2'] });
+  assert.equal(findNodes(defaultGroup, (n) => n.type === PrismLiquidGlass).length, 1, 'default PrismListGroup mounts PrismLiquidGlass');
+  const sampleDestinations = [
+    { key: 'index', label: '课表', icon: 'calendar-outline', selectedIcon: 'calendar' },
+    { key: 'settings', label: '设置', icon: 'options-outline', selectedIcon: 'options' },
+  ];
+  const defaultDock = PrismNavigationDock({ destinations: sampleDestinations, selectedIndex: 0, onSelect: () => {}, refreshToken: 2 });
+  const defaultDockPills = findNodes(defaultDock, (n) => n.type === PrismLiquidGlass && n.props.preset === 'pill');
+  assert.ok(
+    defaultDockPills.length === 1 && defaultDockPills[0].props.refreshToken === 2,
+    'default floating PrismNavigationDock mounts pill PrismLiquidGlass and forwards refreshToken',
+  );
+
+  // 2) minimalMode = true: top-level page surfaces & dock become frameless transparent with zero elevation artifacts
+  mockState.minimalMode = true;
+  const minSurface = usePrismCardSurface();
+  assert.equal(minSurface.useGlass, false);
+  assert.equal(minSurface.minimal, true);
+  assert.equal(minSurface.fallbackStyle.backgroundColor, 'transparent');
+  const minGroup = PrismListGroup({ header: '偏好与管理', children: ['r1', 'r2'] });
+  assert.equal(findNodes(minGroup, (n) => n.type === PrismLiquidGlass).length, 0, 'minimalMode PrismListGroup skips PrismLiquidGlass');
+  const minFloatingDock = PrismNavigationDock({ destinations: sampleDestinations, selectedIndex: 0, onSelect: () => {}, refreshToken: 3 });
+  assert.equal(
+    findNodes(minFloatingDock, (n) => n.type === PrismLiquidGlass && n.props.preset === 'pill').length,
+    0,
+    'minimalMode floating PrismNavigationDock skips pill PrismLiquidGlass',
+  );
+  const minAttachedDock = PrismNavigationDock({ destinations: sampleDestinations, selectedIndex: 0, floating: false, onSelect: () => {} });
+  assert.equal(
+    findNodes(minAttachedDock, (n) => n.type === PrismLiquidGlass && n.props.preset === 'pill').length,
+    0,
+    'minimalMode attached PrismNavigationDock skips pill PrismLiquidGlass',
+  );
+
+  const minShadowCard = PrismCard({ shadow: true, children: 'tile' });
+  const minCardStyle = flattenStyle(minShadowCard.props.style);
+  assert.equal(minCardStyle.backgroundColor, 'transparent');
+  assert.equal(minCardStyle.elevation, undefined, 'minimalMode PrismCard must omit Android elevation on transparent surface');
+  assert.equal(minCardStyle.borderWidth, undefined, 'minimalMode PrismCard must omit card border');
+
+  // Error, filled selection, explicit fill, nested, and inSheet cards preserve legible surfaces
+  const errCardStyle = flattenStyle(PrismCard({ isError: true, children: 'err' }).props.style);
+  assert.equal(errCardStyle.backgroundColor, lightScheme.errorContainer);
+  const selCardStyle = flattenStyle(PrismCard({ isSelected: true, fillsSelection: true, children: 'sel' }).props.style);
+  assert.equal(selCardStyle.backgroundColor, lightScheme.primary);
+
+  mockState.inSheet = true;
+  assert.notEqual(usePrismCardSurface().fallbackStyle.backgroundColor, 'transparent', 'inSheet cards must stay legible in minimalMode');
+  const sheetPillStyle = flattenStyle(PrismPill({ children: 'sheet-pill' }).props.style);
+  assert.ok(sheetPillStyle.backgroundColor && sheetPillStyle.backgroundColor !== 'transparent', 'inSheet PrismPill retains nested fill');
+  mockState.inSheet = false;
+
+  const minPill = PrismPill({ children: 'page-pill' });
+  assert.equal(findNodes(minPill, (n) => n.type === PrismLiquidGlass).length, 0, 'minimalMode page PrismPill skips PrismLiquidGlass');
+  assert.equal(flattenStyle(minPill.props.style).backgroundColor, undefined, 'minimalMode page PrismPill is frameless');
+  const minGlassBtn = PrismButton({ icon: 'chevron-back', variant: 'glass', size: 'bar', onPress: () => {} });
+  assert.equal(findNodes(minGlassBtn, (n) => n.type === PrismLiquidGlass).length, 0, 'minimalMode page glass PrismButton skips PrismLiquidGlass');
+  assert.equal(flattenStyle(minGlassBtn.props.style).backgroundColor, 'transparent', 'minimalMode page glass PrismButton is frameless transparent');
+  const tintedGlassBtn = PrismButton({ label: '保存', variant: 'glass', tintColor: lightScheme.primary, onPress: () => {} });
+  assert.equal(findNodes(tintedGlassBtn, (n) => n.type === PrismLiquidGlass).length, 1, 'tinted glass PrismButton preserves tinted surface');
+
+  // Nested fills stay translucent in minimalMode even when liquidGlassMode === 'none'
+  mockState.liquidGlassMode = 'none';
+  assert.match(usePrismSurfaceFill('block'), /^rgba\(/);
+  assert.match(usePrismNestedFill('block'), /^rgba\(/);
+
+  // EmptySlotCard omits dashed outline in minimalMode even when liquidGlassMode === 'none'
+  const emptyCardTree = EmptySlotCard({ label: '空闲' });
+  const emptyPrismCards = findNodes(emptyCardTree, (n) => n.type === PrismCard);
+  assert.equal(emptyPrismCards.length, 1);
+  assert.equal(emptyPrismCards[0].props.style, undefined, 'minimalMode EmptySlotCard must omit dashed outline');
+
+  // CourseCard across all 4 materials in minimalMode skips PrismLiquidGlass, GlassContainer, and opaque flat PrismCard
+  const sampleCourse = {
+    id: 'c1', name: '离散数学', teacher: '王老师', classroom: '计C403',
+    weekday: 5, startPeriod: 6, endPeriod: 7, weeks: [1, 2, 3], color: 'violet',
+  };
+  const samplePeriods = Array.from({ length: 8 }, (_, idx) => ({
+    index: idx + 1, startTime: '08:00', endTime: '08:45',
+  }));
+  mockState.liquidGlassMode = 'ultra';
+  for (const mat of ['prism', 'glass', 'frosted', 'flat']) {
+    mockState.material = mat;
+    const tree = CourseCard({ course: sampleCourse, periods: samplePeriods, active: true });
+    assert.equal(findNodes(tree, (n) => n.type === PrismLiquidGlass).length, 0, `minimalMode CourseCard (${mat}) must skip PrismLiquidGlass`);
+    assert.equal(findNodes(tree, (n) => n.type === 'GlassContainer').length, 0, `minimalMode CourseCard (${mat}) must skip GlassContainer`);
+    assert.equal(findNodes(tree, (n) => n.type === PrismCard).length, 0, `minimalMode CourseCard (${mat}) must skip opaque flat PrismCard`);
+  }
+
+  // GradeRowCard in minimalMode uses frameless transparent shell
+  const gradeTree = GradeRowCard({
+    grade: { id: 'g1', name: '高等数学', credit: 4, score: '95', scoreType: 'numeric', gpa: 4.0, typeId: 'req', yearId: 'y1', semester: 'fall' },
+    typeLabel: '必修',
+    termLabel: '大一上',
+    included: true,
+    isOverridden: false,
+    selectMode: false,
+    selected: false,
+    onPressEdit: () => {},
+    onToggleSelect: () => {},
+    onLongPressSelect: () => {},
+  });
+  const gradeStyle = flattenStyle(gradeTree.props.style);
+  assert.equal(gradeStyle.backgroundColor, 'transparent');
+  assert.equal(gradeStyle.borderTopWidth, 0);
+  assert.equal(gradeStyle.borderBottomWidth, 0);
+
+  // ThemeLivePreview in minimalMode renders transparent card/pill/bar while preserving legible edit sheet
+  const previewTree = ThemeLivePreview();
+  const previewViews = findNodes(previewTree, (n) => n.type === 'View');
+  assert.ok(
+    previewViews.some((v) => flattenStyle(v.props.style).backgroundColor === 'transparent'),
+    'minimalMode ThemeLivePreview must render transparent mini surfaces',
+  );
+  assert.match(settingsScreenSource, /accessibilityLabel="极简模式"/, 'AppearanceSettings must expose the 极简模式 switch');
+}
+
+console.log('PASS: liquid glass & frosted optical profiles, 4-material pipeline, FlClash prism_ui AGSL & CAM16 HCT presets, Prism UI upgrades, minimalMode surfaces, and Android native contract verified');

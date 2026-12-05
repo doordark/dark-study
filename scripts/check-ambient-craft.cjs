@@ -192,6 +192,12 @@ const craft = load("src/utils/ambientCraft.ts");
   for (const id of usedIds) {
     assert.ok(validSfx.has(id), `Unknown SFX id referenced: ${id}`);
   }
+  assert.ok(uiSrc.includes("神秘八音盒"), "MusicBoxCraft renamed to 神秘八音盒");
+  assert.ok(uiSrc.includes("MYSTERY CHIME"), "MusicBoxCraft eyebrow updated to MYSTERY CHIME");
+  assert.ok(!uiSrc.includes("午夜八音盒"), "Legacy 午夜八音盒 name removed");
+  assert.ok(!uiSrc.includes("MIDNIGHT CHIME"), "Legacy MIDNIGHT CHIME eyebrow removed");
+  assert.ok(uiSrc.includes("preloadStarScaleNotes"), "MusicBoxCraft preloads star scale notes");
+  assert.ok(uiSrc.includes("onPressIn={() => handleKeyPress"), "MusicBoxCraft triggers key sound onPressIn");
 }
 
 console.log("PASS: ambient craft helpers and asset references verified.");

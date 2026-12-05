@@ -5,7 +5,7 @@ function load(relative) {
   const filename = path.resolve(root, relative);
   if (cache.has(filename)) return cache.get(filename).exports;
   const m = new Module(filename, module); cache.set(filename, m);
-  m.require = name => name === './deepseek' ? { TEXT_MODEL: 'mock-model' } : name === './whaleTools' ? { searchWeb: async () => { throw new Error('mock-search-offline'); } } : name.startsWith('@/') ? load('src/' + name.slice(2) + '.ts') : name.startsWith('.') ? load(path.relative(root, path.resolve(path.dirname(filename), name + '.ts'))) : require(name);
+  m.require = name => name === './deepseek' ? {getRuntimeConfig:()=>({baseUrl:'https://api.deepseek.com/v1',textModel:'mock-model',requiresApiKey:true,supportsServerTools:true}),assertAiRuntimeCurrent:()=>{},buildAuthHeaders:(key)=>({Authorization:'Bearer '+key,'Content-Type':'application/json'})} : name === './whaleTools' ? { searchWeb: async () => { throw new Error('mock-search-offline'); } } : name.startsWith('@/') ? load('src/' + name.slice(2) + '.ts') : name.startsWith('.') ? load(path.relative(root, path.resolve(path.dirname(filename), name + '.ts'))) : require(name);
   m._compile(ts.transpileModule(fs.readFileSync(filename, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, filename);
   return m.exports;
 }
@@ -24,7 +24,7 @@ async function main() {
   assert(payload.messages.some(message => message.content === '可以谈谈，你想买什么？'));
   assert(payload.messages.some(message => message.role === 'system' && message.content.includes('真实报价')));
   assert(payload.messages.some(message => message.role === 'system' && message.content.includes('细雨绵绵')));
-  const before = calls; result = await vendorChat({ ...options, apiKey: '' });
+  const before = calls; result = await vendorChat({ ...options, text: '最近生意怎么样？', apiKey: '' });
   assert.equal(result.reply, NPC_CHAT_UNAVAILABLE); assert(result.unavailable); assert.equal(calls, before);
   // A recoverable HTTP error really retries instead of substituting an unrelated greeting.
   let attempts = 0;
@@ -60,8 +60,18 @@ async function main() {
     assert.equal(pricing.vendorQuotedPrice(vendor, 100, upset, at, deal), pricing.vendorQuotedPrice(vendor, 100, upset, at));
     assert.deepEqual(pricing.restoreGear({ priceDeals: { [vendor]: deal } }).priceDeals[vendor], deal);
     const close = { affinity: 100, mood: '开心' };
-    assert.equal(pricing.vendorQuotedPrice(vendor, 100, close, at, pricing.negotiateVendorDeal(vendor, close, 99, at)), 75);
+    const closeBreakdown = pricing.vendorPriceBreakdown(vendor, 100, close, at);
+    assert(closeBreakdown.autoPercent <= 10, 'auto discount capped to preserve haggling headroom');
+    const maxDeal = pricing.negotiateVendorDeal(vendor, close, 99, at);
+    assert.equal(pricing.vendorQuotedPrice(vendor, 100, close, at, maxDeal), 75);
+    assert(pricing.vendorQuotedPrice(vendor, 8, close, at, maxDeal) < 8, 'low price items still get at least 1 coin off');
+    const lowerOffer = pricing.negotiateVendorDeal(vendor, state, 1, at, deal);
+    assert.equal(lowerOffer.discountPercent, deal.discountPercent, 'friendly re-negotiation does not downgrade active deal');
+    const thirdAttempt = pricing.negotiateVendorDeal(vendor, state, 99, at, lowerOffer);
+    assert.equal(pricing.haggleRemainingAttempts(thirdAttempt, at), 0);
   }
+  const offlineHaggle = await vendorChat({ ...options, apiKey: '', text: '老板能便宜点吗？' });
+  assert(!offlineHaggle.unavailable && offlineHaggle.localHaggle && offlineHaggle.discountPercent > 0, 'offline haggle provides local personality discount');
   const failed = memory.recordFarmChatTurn(options.memory, { id: 'fail', player: '谢谢你帮忙', reply: NPC_CHAT_UNAVAILABLE, unavailable: true }, 'warm', 'farmer');
   assert.equal(failed.affinity, options.memory.affinity);
   assert(!memory.farmChatContext(failed, '谢谢你帮忙').some(turn => turn.id === 'fail'));

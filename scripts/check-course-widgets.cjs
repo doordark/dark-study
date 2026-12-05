@@ -67,6 +67,8 @@ async function run() {
     WIDGET_SURFACE_STYLES,
     resolveWidgetSurfaceStyle,
     buildWidgetThemeColors,
+    widgetRowSkin,
+    widgetGlowColor,
   } = load("src/utils/courseWidget.ts");
 
   const base = {
@@ -147,6 +149,16 @@ async function run() {
   assert(greenFrosted.background.startsWith("rgba("), "frosted style produces translucent milky tint");
   assert.deepEqual(widgetAccentColors("unknown", "dark"), widgetAccentColors("default", "dark"));
 
+  // Row skin & glow parity checks across 4 surface styles
+  assert.equal(widgetGlowColor("flat", "#0284C7", false), null);
+  assert(widgetGlowColor("glass", "#0284C7", false).startsWith("rgba("));
+  assert.equal(widgetRowSkin("glass", "#38BDF8", false, true).radius, 18);
+  assert.equal(widgetRowSkin("glass", "#38BDF8", false, true).bar.width, 6);
+  assert.equal(widgetRowSkin("glass", "#38BDF8", false, true).bar.height, 16);
+  assert.equal(widgetRowSkin("frosted", "#38BDF8", false, false).borderWidth, 2);
+  assert.equal(widgetRowSkin("flat", "#38BDF8", false, true).solidRow, true);
+  assert.equal(widgetRowSkin("flat", "#38BDF8", false, false).solidRow, false);
+
   // Native Kotlin & Config Plugin HyperOS / Android 12+ compatibility checks
   const kt = fs.readFileSync(path.resolve(__dirname, "..", "plugins/course-widget/CourseWidget.kt"), "utf8");
   assert(kt.includes('nonBlank(course, "startTime")') && kt.includes('nonBlank(course, "endTime")'), "native widget reads exact course startTime/endTime");
@@ -161,6 +173,9 @@ async function run() {
   assert(kt.includes("WIDE_MIN_ROW_HEIGHT = 48"), "wide cards enforce >= 48dp slot height to avoid CJK clipping");
   assert(kt.includes("COMPACT_MIN_ROW_HEIGHT = 46"), "compact cards enforce >= 46dp slot height to avoid CJK clipping");
   assert(kt.includes(".coerceIn(44f, 74f)") && kt.includes(".coerceIn(42f, 64f)"), "row card height floors prevent vertical clipping");
+  assert(kt.includes("setProgressBar("), "native widget updates progress bar for ongoing course");
+  assert(kt.includes("还剩"), "native widget shows remaining minutes for ongoing course");
+  assert(kt.includes("5 * 60_000L"), "native widget refreshes every 5 minutes while a course is ongoing");
 
   const settingsSrc = fs.readFileSync(path.resolve(__dirname, "..", "src/components/CourseWidgetSettings.tsx"), "utf8");
   assert(settingsSrc.includes("mountedRef") && settingsSrc.includes("pollTimerRef"), "CourseWidgetSettings guards polling loop against unmount");
@@ -175,6 +190,7 @@ async function run() {
   assert(!pluginSrc.includes('name="miuiWidget"'), "sideloaded APK must not declare miuiWidget=true which hides it from Android widgets picker");
   assert(!pluginSrc.includes("hide_from_picker"), "widgetFeatures must not hide widgets from picker");
   assert(!/<View\b/.test(pluginSrc), "RemoteViews layouts must not use bare <View> elements");
+  assert(pluginSrc.includes('type="radial"') || pluginSrc.includes('type: "radial"'), "config plugin generates radial glow layer");
 
   // Full config-plugin dry-run: verify manifest upsert and every generated XML / Kotlin R.* reference
   const os = require("node:os");
